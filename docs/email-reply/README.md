@@ -296,17 +296,39 @@ local-user-restricted run tree:
 
 ## Configuring directories and models
 
-Override input/output storage and base-model profiles directly from the CLI without editing code
-(`--revision` and `--judge-revision` are optional and accept any valid branch, tag, or commit hash
-when you want to pin a specific snapshot):
+Override input/output storage and swap in any local or Hugging Face instruct model directly from
+the CLI without editing code. When `--end-token` and `--target-modules` are omitted, the pipeline
+auto-detects the chat template's end-of-turn token (for example `<|eot_id|>`, `<|end|>`,
+`<end_of_turn>`, or `<|im_end|>`) and matching LoRA attention modules (`q_proj/k_proj/v_proj/o_proj`,
+`qkv_proj/o_proj`, etc.), disables thinking tags when supported, and falls back cleanly for chat
+templates without a separate `system` role. Both Hugging Face repo IDs and local model directories
+are supported (`--revision` and `--judge-revision` are optional).
+
+For example, to substitute an ungated 3B open-weight model with Unsloth support
+(`unsloth/Llama-3.2-3B-Instruct`) instead of the default `Qwen/Qwen3-4B-Instruct-2507`:
+
+```powershell
+# 1. Baseline + QLoRA SFT with unsloth/Llama-3.2-3B-Instruct (auto-detects <|eot_id|> and LoRA targets)
+.\.venv\Scripts\python.exe -m sft.experiment `
+  --model-id unsloth/Llama-3.2-3B-Instruct `
+  --eval-steps 50
+
+# 2. GRPO inherits the SFT adapter's base model, revision, and LoRA targets automatically;
+#    optionally pass --judge-model-id to swap the frozen local judge as well.
+.\.venv\Scripts\python.exe -m grpo.experiment `
+  --sft-run output\sft\<sft-run-id> `
+  --judge-model-id unsloth/Llama-3.2-3B-Instruct `
+  --eval-steps 25
+```
+
+Pass `--target-modules` or `--end-token` explicitly only when overriding auto-detection for a
+non-standard architecture, or pass `--input-dir` / `--output-dir` to relocate data and artifacts:
 
 ```powershell
 .\.venv\Scripts\python.exe -m sft.experiment `
   --input-dir input\enron `
   --output-dir output `
-  --model-id Qwen/Qwen3-4B-Instruct-2507 `
-  --target-modules q_proj k_proj v_proj o_proj `
-  --end-token "<|im_end|>"
+  --model-id unsloth/Llama-3.2-3B-Instruct
 ```
 
 Relative `--input-dir` and `--output-dir` overrides resolve from the caller's working directory;

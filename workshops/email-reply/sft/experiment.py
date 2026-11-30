@@ -24,6 +24,7 @@ from util.evaluation import (
     sample_drafts,
     save_baseline_run,
 )
+from util.models import resolve_model_profile
 from util.monitoring import (
     plot_losses,
     plot_sft_diagnostics,
@@ -190,6 +191,7 @@ def run(
 
     notify(f"Loading base model {format_model_ref(profile.model_id, profile.revision)}...")
     model, tokenizer = load_model(profile, hardware)
+    profile = resolve_model_profile(model, tokenizer, profile)
     heldout = select(tokenizer, "holdout")
     if not heldout:
         raise ValueError("No holdout example available for this run.")
@@ -399,14 +401,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of held-out comparisons to write with --show-private (default: 3).",
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--model-id", default=defaults_model.model_id)
+    parser.add_argument(
+        "--model-id",
+        default=defaults_model.model_id,
+        help="Hugging Face instruct model ID or local model directory.",
+    )
     parser.add_argument(
         "--revision",
         default=defaults_model.revision,
         help="Optional base model revision (branch, tag, or commit hash).",
     )
-    parser.add_argument("--target-modules", nargs="+", default=list(defaults_model.target_modules))
-    parser.add_argument("--end-token", default=defaults_model.end_token)
+    parser.add_argument(
+        "--target-modules",
+        nargs="+",
+        default=None,
+        help="LoRA target module names (space- or comma-separated; auto-detected when omitted).",
+    )
+    parser.add_argument(
+        "--end-token",
+        default=None,
+        help="Chat end-of-turn token (auto-detected from the tokenizer chat template when omitted).",
+    )
     parser.add_argument("--max-length", type=int, default=defaults_hw.max_length)
     parser.add_argument("--completion-tokens", type=int, default=defaults_hw.completion_tokens)
     parser.add_argument("--batch-size", type=int, default=defaults_hw.batch_size)
@@ -438,11 +453,21 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--eval-steps must be a positive integer.")
     if args.baseline_only and args.baseline_run is not None:
         parser.error("--baseline-only cannot be combined with --baseline-run.")
+    parsed_targets = (
+        tuple(
+            part.strip()
+            for token in args.target_modules
+            for part in token.split(",")
+            if part.strip()
+        )
+        if args.target_modules is not None
+        else None
+    )
     try:
         profile = ModelProfile(
             model_id=args.model_id,
             revision=args.revision,
-            target_modules=tuple(args.target_modules),
+            target_modules=parsed_targets,
             end_token=args.end_token,
         )
         hardware = Hardware(
@@ -491,6 +516,7 @@ def main(argv: list[str] | None = None) -> None:
             else hardware
         )
         model, tokenizer = load_model(profile, effective_hw)
+        profile = resolve_model_profile(model, tokenizer, profile)
         cases = prepare_evaluation(splits["holdout"], tokenizer, profile, effective_hw)
         heldout = [c for c in cases if c.reference is not None][:2] if args.smoke else cases
         if not heldout:

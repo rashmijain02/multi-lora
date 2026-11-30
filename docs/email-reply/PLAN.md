@@ -76,8 +76,15 @@ never retune hyperparameters on the final holdout.
 `util/prompts.py`, `util/models.py`, `util/monitoring.py`, and `sft/trainer.py` separate model
 identity from hardware limits and instrument live progress:
 
-- **Default base model (`ModelProfile`):** `Qwen/Qwen3-4B-Instruct-2507` (with optional `--revision`
-  defaulting to `None`), LoRA rank 8 (`alpha=16`) on `q_proj`, `k_proj`, `v_proj`, `o_proj`.
+- **Default base model & drop-in substitution (`ModelProfile`):** defaults to
+  `Qwen/Qwen3-4B-Instruct-2507` (with optional `--revision`), LoRA rank 8 (`alpha=16`). Any local
+  or Hugging Face instruct model (such as `unsloth/Llama-3.2-3B-Instruct`,
+  `microsoft/Phi-4-mini-instruct`, or a local model directory) can be substituted via `--model-id`:
+  when `--target-modules` and `--end-token` are omitted, the loader auto-detects matching LoRA
+  attention targets (`q_proj/k_proj/v_proj/o_proj`, `qkv_proj/o_proj`, etc.) and the chat
+  template's assistant end-of-turn token, disables thinking tags when supported, and falls back when
+  a template rejects a separate `system` role. `grpo\experiment.py` automatically inherits the SFT
+  adapter's `base_model`, `revision`, and `target_modules` when `--model-id` is omitted.
 - **12 GB preset (`Hardware`):** 4-bit quantization, BF16 compute, Unsloth gradient checkpointing,
   batch size 1, gradient accumulation 8, 2,048 max sequence tokens with 384 reserved for completion.
 - **Newest-first prompt truncation:** conversations place the newest message at the top. Prompt

@@ -34,7 +34,13 @@ from util.evaluation import build_comparison_identity
 from util.models import adapter_fingerprint, adapter_identity
 from util.monitoring import read_metrics
 from util.paths import REPO_ROOT, WORKSHOP_ROOT
-from util.prompts import Hardware, ModelProfile, prepare_prompt
+from util.prompts import (
+    DEFAULT_TARGET_MODULES,
+    Hardware,
+    ModelProfile,
+    effective_target_modules,
+    prepare_prompt,
+)
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 ALT_SHA = "1111111111111111111111111111111111111111"
@@ -103,7 +109,7 @@ def _write_fake_sft_adapter(adapter_dir: Path, profile: ModelProfile, *, init_va
                 "peft_type": "LORA",
                 "r": 4,
                 "lora_alpha": 8,
-                "target_modules": list(profile.target_modules),
+                "target_modules": list(effective_target_modules(profile)),
             },
             indent=2,
         ),
@@ -153,7 +159,7 @@ def _build_dual_adapter_toy_model(
             self._gen_idx = 0
 
         def named_modules(self, *args, **kwargs):
-            target_names = ModelProfile().target_modules
+            target_names = DEFAULT_TARGET_MODULES
             yield "", self
             for t_name in target_names:
                 yield f"layers.0.{t_name}", self
@@ -604,9 +610,10 @@ class GRPOTests(unittest.TestCase):
             )
 
             profile = ModelProfile()
+            resolved_sft_profile = ModelProfile(end_token="<|im_end|>")
             hw = Hardware(max_length=256, completion_tokens=32)
             sft_run_dir = sft_stage_root / "smoke-sft0001"
-            sft_adapter = _write_fake_sft_adapter(sft_run_dir / "adapter", profile, init_value=0.6)
+            sft_adapter = _write_fake_sft_adapter(sft_run_dir / "adapter", resolved_sft_profile, init_value=0.6)
 
             tokenizer = ToyTokenizer()
             heldout_lines = [p.line for p in loaded_splits["holdout"][:2]]
@@ -614,7 +621,7 @@ class GRPOTests(unittest.TestCase):
                 dataset_sha256=data_report["source_sha256"],
                 split_sha256=split_sha,
                 holdout_lines=heldout_lines,
-                profile=profile,
+                profile=resolved_sft_profile,
                 hardware=Hardware(max_length=256, completion_tokens=32, accumulation=1),
             )
             (sft_run_dir / "summary.json").write_text(
@@ -734,8 +741,12 @@ class GRPOTests(unittest.TestCase):
             )
 
             # Verify CLI main() requires neither --revision nor --judge-model-id/--judge-revision,
-            # and inherits a saved SFT adapter's explicit revision when --revision is omitted.
-            pinned_profile = ModelProfile(revision=ALT_SHA)
+            # and inherits a saved SFT adapter's explicit base_model, revision, and target_modules.
+            pinned_profile = ModelProfile(
+                model_id="microsoft/Phi-4-mini-instruct",
+                revision=ALT_SHA,
+                target_modules=("qkv_proj", "o_proj"),
+            )
             pinned_sft_dir = custom_out / "sft" / "sft-pinned"
             pinned_adapter = pinned_sft_dir / "adapter"
             pinned_adapter.mkdir(parents=True, exist_ok=True)
@@ -769,7 +780,10 @@ class GRPOTests(unittest.TestCase):
                         "--smoke",
                     ]
                 )
+            self.assertEqual(captured_call["profile"].model_id, "microsoft/Phi-4-mini-instruct")
             self.assertEqual(captured_call["profile"].revision, ALT_SHA)
+            self.assertEqual(captured_call["profile"].target_modules, ("o_proj", "qkv_proj"))
+            self.assertIsNone(captured_call["profile"].end_token)
             self.assertEqual(captured_call["judge_profile"].model_id, JudgeProfile().model_id)
             self.assertIsNone(captured_call["judge_profile"].revision)
 

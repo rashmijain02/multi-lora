@@ -15,7 +15,7 @@ from util.monitoring import (
     save_figure,
 )
 from util.paths import ensure_unlinked_path, restrict_directory
-from util.prompts import Hardware, ModelProfile
+from util.prompts import Hardware, ModelProfile, effective_target_modules
 
 
 def collate(examples: list[dict[str, list[int]]], pad: int) -> dict:
@@ -120,7 +120,7 @@ def fit(
         model,
         r=8,
         lora_alpha=16,
-        target_modules=list(profile.target_modules),
+        target_modules=list(effective_target_modules(profile)),
         use_gradient_checkpointing="unsloth",
         random_state=seed,
     )

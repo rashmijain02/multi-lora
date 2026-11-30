@@ -37,7 +37,13 @@ from util.evaluation import (
     sample_drafts,
     save_baseline_run,
 )
-from util.models import check_adapter, load_model, read_adapter_identity, runtime
+from util.models import (
+    check_adapter,
+    load_model,
+    read_adapter_identity,
+    resolve_model_profile,
+    runtime,
+)
 from util.monitoring import plot_stage_comparison, save_figure
 from util.paths import (
     REPO_ROOT,
@@ -285,6 +291,7 @@ def run(
     # unless a saved baseline run already provides compatible metrics and judge scores.
     notify(f"Loading base model {format_model_ref(profile.model_id, profile.revision)}...")
     base_model, base_tokenizer = load_model(profile, hardware)
+    profile = resolve_model_profile(base_model, base_tokenizer, profile)
     heldout = select(base_tokenizer, "holdout")
     if not heldout:
         raise ValueError("No holdout example available for GRPO comparison.")
@@ -540,8 +547,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--model-id",
         "--base-model",
         dest="model_id",
-        default=defaults_model.model_id,
-        help="Base Hugging Face model ID.",
+        default=None,
+        help=(
+            "Base Hugging Face model ID or local model directory "
+            f"(inherits the SFT adapter's base model when omitted; default: {defaults_model.model_id})."
+        ),
     )
     parser.add_argument(
         "--revision",
@@ -550,12 +560,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=defaults_model.revision,
         help="Optional base model revision (branch, tag, or commit hash).",
     )
-    parser.add_argument("--end-token", default=defaults_model.end_token, help="Chat end-of-turn token.")
+    parser.add_argument(
+        "--end-token",
+        default=None,
+        help="Chat end-of-turn token (auto-detected from the tokenizer chat template when omitted).",
+    )
     parser.add_argument(
         "--target-modules",
         nargs="+",
         default=None,
-        help="LoRA target module names (space- or comma-separated).",
+        help="LoRA target module names (space- or comma-separated; inherits from SFT adapter when omitted).",
     )
     parser.add_argument(
         "--judge-model-id",
@@ -660,23 +674,18 @@ def main(argv: list[str] | None = None) -> int:
     if sample_count < 1:
         parser.error("--sample-count must be positive.")
 
-    if args.target_modules is not None:
-        parsed_targets = tuple(
+    parsed_targets = (
+        tuple(
             part.strip()
             for token in args.target_modules
             for part in token.split(",")
             if part.strip()
         )
-    else:
-        parsed_targets = ModelProfile().target_modules
+        if args.target_modules is not None
+        else None
+    )
 
     try:
-        profile = ModelProfile(
-            model_id=args.model_id,
-            revision=args.revision,
-            end_token=args.end_token,
-            target_modules=parsed_targets,
-        )
         hardware = Hardware(
             max_length=args.max_length,
             completion_tokens=args.completion_tokens,
@@ -711,13 +720,27 @@ def main(argv: list[str] | None = None) -> int:
             split_manifest=args.split_manifest,
             seed=args.seed,
         )
-        if args.revision is None:
-            saved_meta = read_adapter_identity(sft_adapter_dir)
-            if (
-                saved_meta.get("base_model") == profile.model_id
-                and saved_meta.get("revision") is not None
-            ):
-                profile = replace(profile, revision=saved_meta["revision"])
+        saved_meta = read_adapter_identity(sft_adapter_dir)
+        effective_model_id = (
+            args.model_id if args.model_id is not None else saved_meta["base_model"]
+        )
+        same_base = saved_meta.get("base_model") == effective_model_id
+        effective_revision = (
+            args.revision
+            if args.revision is not None
+            else (saved_meta.get("revision") if same_base else None)
+        )
+        effective_targets = (
+            parsed_targets
+            if parsed_targets is not None
+            else (tuple(saved_meta["target_modules"]) if same_base else None)
+        )
+        profile = ModelProfile(
+            model_id=effective_model_id,
+            revision=effective_revision,
+            end_token=args.end_token,
+            target_modules=effective_targets,
+        )
         rows, excluded, digest = load_pairs(dataset_path)
         splits, _manifest, split_sha256 = load_frozen_split(manifest_path, rows, digest)
         data_report = {

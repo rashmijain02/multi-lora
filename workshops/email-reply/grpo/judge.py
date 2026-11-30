@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from statistics import pstdev
 
 from util.models import disable_external_telemetry
+from util.prompts import apply_chat_template_compat, detect_end_token_id
 
 DEFAULT_JUDGE_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
 REVISION_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -271,6 +272,15 @@ def _resolve_stop_ids(tokenizer, profile: JudgeProfile) -> list[int]:
         encoded = tokenizer.encode(profile.end_token, add_special_tokens=False)
         if len(encoded) == 1 and encoded[0] not in stop_ids:
             stop_ids.append(encoded[0])
+    elif callable(getattr(tokenizer, "apply_chat_template", None)) and callable(
+        getattr(tokenizer, "encode", None)
+    ):
+        try:
+            detected = detect_end_token_id(tokenizer)
+        except (ValueError, RuntimeError, TypeError):
+            detected = None
+        if isinstance(detected, int) and detected not in stop_ids:
+            stop_ids.append(detected)
     return stop_ids
 
 
@@ -285,7 +295,7 @@ def load_judge_model(profile: JudgeProfile):
             f"Judge device {profile.device!r} requested, but CUDA is not available."
         )
 
-    tok_kwargs: dict[str, object] = {}
+    tok_kwargs: dict[str, object] = {"trust_remote_code": False}
     if profile.revision is not None:
         tok_kwargs["revision"] = profile.revision
     tokenizer = AutoTokenizer.from_pretrained(profile.model_id, **tok_kwargs)
@@ -306,6 +316,7 @@ def load_judge_model(profile: JudgeProfile):
 
     load_kwargs: dict[str, object] = {
         "torch_dtype": torch_dtype,
+        "trust_remote_code": False,
     }
     if profile.revision is not None:
         load_kwargs["revision"] = profile.revision
@@ -372,9 +383,9 @@ class LocalJudge:
 
     def prepare_judge_ids(self, visible_conversation: str, candidate_reply: str) -> list[int]:
         messages = build_judge_messages(visible_conversation, candidate_reply)
-        rendered = self.tokenizer.apply_chat_template(
+        rendered = apply_chat_template_compat(
+            self.tokenizer,
             messages,
-            tokenize=False,
             add_generation_prompt=True,
         )
         input_ids = self.tokenizer.encode(rendered, add_special_tokens=False)

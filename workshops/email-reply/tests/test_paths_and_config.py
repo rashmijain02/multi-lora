@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from sft import experiment as sft_experiment
-from util.models import validate_model_targets
+from util.models import resolve_model_profile, validate_model_targets
 from util.paths import (
     DEFAULT_INPUT_DIR,
     DEFAULT_OUTPUT_ROOT,
@@ -148,6 +148,119 @@ class PathsAndConfigTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "no chat template"):
             validate_model_targets(valid_model, SimpleNamespace(chat_template=""), profile)
+
+        # Auto-detection picks fused qkv_proj/o_proj on Phi-style models and rejects unknown architectures.
+        phi_model = SimpleNamespace(
+            named_modules=lambda: [
+                ("layers.0.self_attn.qkv_proj", object()),
+                ("layers.0.self_attn.o_proj", object()),
+            ]
+        )
+        phi_resolved = resolve_model_profile(
+            phi_model,
+            CustomTemplateTokenizer(),
+            ModelProfile(model_id="microsoft/Phi-4-mini-instruct"),
+        )
+        self.assertEqual(phi_resolved.target_modules, ("qkv_proj", "o_proj"))
+
+        unknown_model = SimpleNamespace(
+            named_modules=lambda: [("layers.0.mystery_proj", object())]
+        )
+        with self.assertRaisesRegex(ValueError, "Could not auto-detect LoRA target modules"):
+            validate_model_targets(
+                unknown_model,
+                SimpleNamespace(chat_template="{{ messages }}"),
+                ModelProfile(model_id="org/mystery-model"),
+            )
+
+        # ModelProfile accepts local model directories and rejects hosted API endpoints.
+        with tempfile.TemporaryDirectory() as local_model_dir:
+            local_profile = ModelProfile(model_id=local_model_dir)
+            self.assertEqual(local_profile.model_id, local_model_dir)
+        for bad_id in ("https://api.example.com/v1/model", "openai:gpt-4o", "not-a-valid-path"):
+            with self.assertRaisesRegex(ValueError, "Hugging Face model ID"):
+                ModelProfile(model_id=bad_id)
+
+    def test_drop_in_model_substitution_auto_detects_end_token_and_targets(self):
+        rows = [
+            {"conversation": "Project alpha status?", "reply": "On track for Monday."},
+            {"conversation": "Budget review room?", "reply": "Conference Room B."},
+            {"conversation": "Travel receipt deadline?", "reply": "Submit by Friday noon."},
+            {"conversation": "Hardware order update?", "reply": "Arriving next week."},
+        ]
+        mock_torch = Mock()
+        mock_torch.cuda.max_memory_allocated.return_value = 256 * 2**20
+        mock_torch.cuda.max_memory_reserved.return_value = 512 * 2**20
+
+        class LlamaLikeTokenizer(CustomTemplateTokenizer):
+            all_special_ids = (3,)
+
+            def convert_ids_to_tokens(self, token_id):
+                return "<|eot_id|>" if token_id == 3 else chr(token_id)
+
+        llama_model = SimpleNamespace(
+            named_modules=lambda: [
+                ("layers.0.self_attn.q_proj", object()),
+                ("layers.0.self_attn.k_proj", object()),
+                ("layers.0.self_attn.v_proj", object()),
+                ("layers.0.self_attn.o_proj", object()),
+            ]
+        )
+
+        def fake_load(prof, hw, *, adapter=None):
+            return llama_model, LlamaLikeTokenizer()
+
+        def fake_fit(model, tokenizer, prof, hw, train, val, output, **kwargs):
+            output.mkdir(parents=True, exist_ok=True)
+            adapter = output / "adapter"
+            adapter.mkdir()
+            return adapter, [{"step": 1, "loss": 1.8}, {"step": 1, "eval_loss": 1.6}]
+
+        def fake_eval(model, tokenizer, cases, prof, hw):
+            return {
+                "holdout_rows": len(cases),
+                "valid_drafts": len(cases),
+                "generation_failures": 0,
+                "reference_tokens": 8,
+                "mean_reply_words": 3.0,
+                "reference_token_loss": 1.5,
+            }, ["Short draft."] * len(cases)
+
+        with tempfile.TemporaryDirectory() as external_root:
+            ext = Path(external_root).resolve()
+            custom_in = ext / "in"
+            custom_out = ext / "out"
+            custom_in.mkdir()
+            (custom_in / "reply-conversations.jsonl").write_text(
+                "\n".join(json.dumps(r) for r in rows) + "\n",
+                encoding="utf-8",
+            )
+            stdout_buf = io.StringIO()
+            with patch("util.paths.restrict_directory"), \
+                    patch("sft.experiment.runtime", return_value=(mock_torch, Mock())), \
+                    patch("sft.experiment.load_model", side_effect=fake_load), \
+                    patch("sft.experiment.fit", side_effect=fake_fit), \
+                    patch("sft.experiment.evaluate_model", side_effect=fake_eval), \
+                    contextlib.redirect_stdout(stdout_buf), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                # Only --model-id is supplied; no --end-token or --target-modules needed.
+                sft_experiment.main([
+                    "--smoke",
+                    "--input-dir",
+                    str(custom_in),
+                    "--output-dir",
+                    str(custom_out),
+                    "--model-id",
+                    "unsloth/Llama-3.2-3B-Instruct",
+                ])
+
+            summary = json.loads(stdout_buf.getvalue())
+            self.assertEqual(summary["model"]["model_id"], "unsloth/Llama-3.2-3B-Instruct")
+            self.assertEqual(summary["model"]["end_token"], "<|eot_id|>")
+            self.assertEqual(
+                summary["model"]["target_modules"],
+                ["q_proj", "k_proj", "v_proj", "o_proj"],
+            )
 
     def test_custom_external_io_and_custom_model_leave_default_output_untouched(self):
         before_default_entries = (
