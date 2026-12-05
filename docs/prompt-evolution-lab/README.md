@@ -194,14 +194,28 @@ Phase 2 adds, still offline:
   **fake LM** (`lm: "fake"`): it answers from the prompt it receives, makes no network call and
   loads no model, and its text is a placeholder. The output says nothing about draft quality.
   The context is the target incoming message plus earlier messages of the same thread in an
-  approved synthetic snapshot; later messages (and same-timestamp siblings) are excluded. A
-  deterministic wrapper rejects invalid typed output, a `do_not_reply` plan, and any citation
-  outside that context, without retrying or repairing. Each draft records the program ID and
-  version, LM ID, input snapshot digest, context digest, cutoff and cited message IDs.
+  approved synthetic snapshot; later messages (and same-timestamp siblings) are excluded, and
+  so is every causal descendant of the target or of an excluded message (its `In-Reply-To`/
+  `References` chain reaches one), whatever its timestamp. Validation flags a reply dated
+  before its parent (`CAUSAL_ORDER`). Structured outputs (lists, the disposition) are plain
+  text fields parsed by the wrapper with strict `json.loads` and exact values, because DSPy's
+  adapter would repair or coerce typed fields; the wrapper rejects malformed output, a
+  `do_not_reply` plan, and any citation outside the context, without retrying or repairing
+  (the job is `failed`, no draft is saved). Each draft records the program ID and version,
+  LM ID, input snapshot digest, context digest, cutoff, cited message IDs and `network`
+  (`false` only for the in-process fake LM, otherwise the LM's declared value or
+  `"unknown"`). A `draft` job left `running` by a crash is recovered on the next `draft`
+  call: at once if this process started it, otherwise only after 15 minutes without progress
+  (a saved draft moves it to review; otherwise it is failed and retried). PersonaDesk
+  `reconcile` refuses ReplyOps jobs.
 - **Revise, review, history**: every revision is retained. `revise` must name the latest
   revision's hash (optimistic concurrency); a stale or unknown hash is rejected, never merged.
   `review` approves or rejects exactly the presented hash; a later revision re-opens the job,
-  so an earlier approval no longer applies (`approval_valid` in receipts). Operator edits are
+  so an earlier approval no longer applies (`approval_valid` in receipts). An approval also
+  records a ReplyOps digest of the whole draft record (subject, plan, reason codes, input
+  class, uncertainties, evidence, blocked actions), and `approval_valid` is true only while
+  that digest still matches; PersonaDesk's `artifact_hash` and legacy fixture jobs are
+  unchanged. Operator edits are
   treated as real text and are never learning material. `history` lists revisions, reviews
   and corrections as metadata only.
 - **Corrections** (`correct`): correction text is real by default and is stored only in the
@@ -214,6 +228,12 @@ Phase 2 adds, still offline:
 - **Purge** (`purge`): deletes a quarantined real import (registry rows and private records)
   or a quarantined correction after the operator confirms its digest. The audit entry keeps
   only the actor, handle and outcome.
+- **Withdraw** (`withdraw <handle> --confirm-digest <file_digest|text_digest>`): any
+  authorized operator of the account can take back a pending or approved synthetic import or
+  correction. It is re-classified real and quarantined (`WITHDRAWN`), its snapshot, private
+  records or feedback file are deleted, jobs drafted from it lose `approval_valid`
+  (`SNAPSHOT_MISSING`), and its digests join the real-history index. The audit keeps no
+  content.
 - Model-callable tools are unchanged: `pd_ro_job_status` additionally reports the revision
   number, the review decision's hash binding and `approval_valid`, still metadata only.
 
@@ -238,7 +258,8 @@ a declaration it is still classified real and quarantined. To exercise the synth
 <thread-id>` (Phase 1) or `draft <dataset> --thread <thread-id> [--message <message-id>]`
 (Phase 2, fake LM), then `show <job>`, `revise <job> --expected-hash <hash> --body-file <file>`,
 `review <job> --draft-hash <hash> --decision approve|reject`, `history <job>`,
-`correct <job> --draft-hash <hash> --text-file <file> --reason-code <code>` and
+`correct <job> --draft-hash <hash> --text-file <file> --reason-code <code>`,
+`withdraw <handle> --confirm-digest <digest>` and
 `purge <handle> --confirm-digest <digest>`. Inside Hermes the same commands run as
 `hermes -p <profile> replyops ...`. Runtime state stays in the git-ignored
 `workshops/prompt-evolution-lab/artifacts/` folder.
@@ -256,23 +277,63 @@ without DSPy it fails with `DSPY_UNAVAILABLE`.
   `operators.json` and re-pin it) can act as both. Genuine separation of importer and
   approver needs a separate per-operator credential, planned before any real-data phase.
 - **Pinned authorization config.** The commands always read `config/accounts.json` and
-  `config/operators.json` from this workshop (there is no environment override). The
-  registry records their digest on first use and refuses a different configuration with
-  `CONFIG_CHANGED` (also when pointed at another folder). After a deliberate edit, an operator
-  listed in the *pinned* allowlist runs `config-pin --confirm-digest <config_digest>`; the
-  re-pin is audited. A different `REPLYOPS_HOME` is a separate, empty registry.
+  `config/operators.json` from this workshop (there is no environment override). Each file
+  is read once per open; the digest, the account view and the operator allowlist all come
+  from those same bytes. The registry records the digest on first use and refuses a
+  different configuration with `CONFIG_CHANGED` (also when pointed at another folder). After
+  a deliberate edit, `config-pin --confirm-digest <config_digest>` re-pins it, audited, under
+  three rules checked against the *pinned* allowlist: the principal must be a pinned
+  operator; for every account whose entry or operator list changes, the principal must be a
+  pinned operator of that account; and the principal may not grant themselves any account
+  (`SELF_GRANT`; another pinned operator of that account must make the change). A brand-new
+  account has no pinned operators, so it cannot be added to an existing registry by re-pin:
+  start a new `REPLYOPS_HOME` (a separate, empty registry). One person able to act as two
+  pinned OS users can still combine their rights (see Operator identity).
+- **Disabled and removed accounts.** A profile named anywhere in `accounts.json` (enabled or
+  not), or in any configuration ever pinned to the registry, stays ReplyOps-bound: the guard
+  blocks every tool not granted to an *enabled* account, so a disabled or deleted account's
+  profile is denied everything rather than released. Such a profile may not be a PersonaDesk
+  persona profile.
 - **No retry after rejection.** A synthetic import, declaration or approval is refused with
-  `OVERLAPS_REAL_INPUT` when any record's content digest already belongs to a real import of
-  the account (default/explicit real, a rejected synthetic declaration, or a purged import;
-  only one-way digests are kept after a purge). Editing a record changes its digest, so this
-  stops verbatim reuse only.
+  `OVERLAPS_REAL_INPUT` when any record matches real input of the account (default/explicit
+  real, a rejected synthetic declaration, a purged or a withdrawn import), either by exact
+  content digest or by a normalized overlap digest: sender, recipients, UTC send time, subject
+  and body after NFKC, case folding and whitespace/line-ending collapsing, ignoring
+  Message-IDs and thread IDs. IDs assigned to records without a Message-ID derive from the
+  record's own content, never the file digest. Only one-way digests remain after a purge.
+  Registries created earlier are backfilled from records still present; imports purged before
+  this index existed keep only their exact digests. Any change to the keyed fields beyond
+  those normalizations (a reworded sentence, a shifted timestamp) still evades it: it is not
+  near-duplicate detection.
+- **Correction history.** Every real, default, rejected-synthetic, purged or withdrawn
+  correction leaves keyed one-way fingerprints (HMAC of the folded text and of its word
+  3-grams; no text). A synthetic correction is refused with `OVERLAPS_REAL_INPUT`, at
+  submission and at approval, when its folded text matches one or at least half of its
+  3-grams occur in a single indexed correction, so a rejected text cannot come back with the
+  flagged token removed. Heavier rewording evades this; corrections purged before this index
+  existed left nothing to compare.
 - **Heuristic detectors.** The identifier/secret checks are bounded, linear-time regular
-  expressions (international and NANP phones, labelled 9-digit SSNs, any-case IBANs,
+  expressions over NFKC-normalized text (fullwidth `＠`, letters and dots fold; Unicode/IDN
+  addresses are checked): international, NANP and UK/DE national-format phones (Ofcom drama
+  ranges allowed), labelled 9-digit SSNs, labelled dates of birth, UK NINO, Canadian SIN
+  (spaced with Luhn, or labelled), labelled Aadhaar and passport numbers, cards (space, dash
+  or dot separators, Luhn), IBANs (any case, spaces or dashes), BTC/ETH addresses, cloud and
+  API keys (including `ya29.`, `github_pat_`, `sk_live_`/`rk_live_`), JWTs (also unsigned and
+  `eyA`/`ewo` headers), `Authorization`/`Bearer` tokens, AWS secret-key lines, Azure
+  `AccountKey=`, password assignments and "password is ..." phrasing, public IPv4/IPv6,
   obfuscated `name (at) host (dot) tld` addresses, bare `host.tld/path`, URL userinfo, port
-  and `\` tricks). They are heuristics, not anonymization; receipts carry a
-  `validation_note` saying so.
+  and `\` tricks. A field over 200,000 characters (before or after normalization) is refused
+  unscanned (`FIELD_TOO_LARGE`). Personal names and street addresses are not
+  pattern-detectable and are not attempted; Phase 3 Presidio recognizers will be best effort
+  only. They are heuristics, not anonymization; receipts carry a `validation_note` saying so.
 - **Opaque job references.** Job `source_ref`/`source_key` values (visible in tool receipts)
-  use keyed SHA-256 handles for thread and message IDs, never the IDs themselves.
+  use HMAC handles for thread and message IDs under a per-registry secret generated once and
+  kept owner-only at `<REPLYOPS_HOME>/private/handle.key` (never in receipts), so knowing a
+  receipt's `source_digest` does not confirm a guessed thread ID. Jobs created before this
+  change keep their old handles; drafting the same thread again creates a new job.
+- **Upgrade notes.** Approvals recorded before the approval digest existed have no binding,
+  so their `approval_valid` is now false; revise and review again to re-approve. The program
+  version is now 2.1.0 (strict structured outputs), so a new `draft` creates a new job.
 - **Integrity.** Snapshot `messages.jsonl` and `manifest.json` (identity, grants,
   `approved_by`) are checked against digests recorded at approval on every load; dataset and
   job receipts report `integrity`/`snapshot_integrity`, and a draft cannot be approved while

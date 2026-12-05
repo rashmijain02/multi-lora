@@ -70,6 +70,10 @@ def register_replyops(ctx: Any, *, settings: dict[str, Any], persona_root: Path,
     for account in accounts.accounts.values():
         if account.account_id in persona_ids or account.hermes_profile in persona_profiles:
             raise ValueError("A ReplyOps account reuses a PersonaDesk persona ID or profile.")
+    # Disabled ReplyOps accounts stay bound (their profile is denied everything), so they
+    # may not name a persona profile either.
+    if set(getattr(accounts, "named_profiles", ())) & persona_profiles:
+        raise ValueError("A ReplyOps account reuses a PersonaDesk persona ID or profile.")
 
     rt = ro_hermes.ToolRuntime(profile_name=profile_name, workspace_factory=workspace,
                                store_factory=store_factory)

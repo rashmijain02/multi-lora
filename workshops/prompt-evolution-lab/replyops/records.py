@@ -10,9 +10,12 @@ fields, so the same message imported twice has the same digest.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import re
 import unicodedata
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 SCHEMA = "replyops.email/1"
@@ -34,6 +37,48 @@ def digest_json(value: Any) -> str:
 
 def normalize_text(text: str) -> str:
     return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+OVERLAP_SCHEMA = "replyops.overlap/1"
+_WHITESPACE = re.compile(r"\s+")
+
+
+def fold_text(text: str) -> str:
+    """Comparison form for the real-history index: unified line endings, NFKC, casefold,
+    whitespace runs collapsed to one space, stripped. Lossy on purpose: texts that differ only
+    in case, compatibility forms (fullwidth letters), line endings or spacing fold the same."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+    return _WHITESPACE.sub(" ", text).strip()
+
+
+def _utc(value: str) -> str:
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return fold_text(value)
+    if parsed.tzinfo is None:
+        return parsed.isoformat(timespec="seconds")
+    return parsed.astimezone(UTC).isoformat(timespec="seconds")
+
+
+SHINGLE_WORDS = 3
+_WORD = re.compile(r"\w+")
+
+
+def correction_fingerprint(text: str, key: bytes) -> tuple[str, set[str]]:
+    """Keyed one-way fingerprint of a correction text: the HMAC of its folded form and the
+    HMACs of its overlapping word 3-grams (one gram for shorter texts). Used only to compare
+    a synthetic declaration against real correction history; no text is recoverable without
+    the registry's private key."""
+    def mac(value: str) -> str:
+        return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    folded = fold_text(text)
+    words = _WORD.findall(folded)
+    grams = {" ".join(words[i:i + SHINGLE_WORDS])
+             for i in range(max(1, len(words) - SHINGLE_WORDS + 1))} if words else set()
+    return mac("text:" + folded), {mac("gram:" + g) for g in grams}
 
 
 @dataclass(frozen=True)
@@ -65,6 +110,18 @@ class EmailMessage:
             "from": self.from_addr, "to": list(self.to), "cc": list(self.cc),
             "sent_at": self.sent_at, "subject": self.subject, "body_text": self.body_text,
         }
+
+    def overlap_digest(self) -> str:
+        """Normalized digest for the real-history (overlap) index.
+
+        Excludes ``message_id``/``thread_id``/linkage (rewritable without touching content)
+        and folds sender, recipients, UTC send time, subject and body (:func:`fold_text`), so
+        re-encoded, re-cased, re-spaced or re-identified copies of a record collide.
+        """
+        return digest_json({
+            "schema": OVERLAP_SCHEMA, "from": fold_text(self.from_addr),
+            "to": sorted(fold_text(a) for a in self.to), "sent_at": _utc(self.sent_at),
+            "subject": fold_text(self.subject), "body": fold_text(self.body_text)})
 
     def with_digest(self) -> EmailMessage:
         data = asdict(self)

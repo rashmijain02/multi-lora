@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sqlite3
 import tempfile
 from dataclasses import dataclass
@@ -31,15 +32,16 @@ from .accounts import (
     ACCOUNTS_FILE,
     OPERATORS_FILE,
     Accounts,
+    accounts_from_raw,
     authorize_operator,
-    load_accounts,
-    load_operators,
+    operators_from_raw,
 )
 from .errors import PermissionDenied, ReplyOpsError
 from .paths import config_dir, private_mkdir, replyops_home, restrict_file, safe_child
 from .records import (
     EmailMessage,
     canonical_json,
+    correction_fingerprint,
     digest_json,
     load_records,
     records_digest,
@@ -148,7 +150,48 @@ CREATE TABLE IF NOT EXISTS config_pins (
     pinned_at TEXT NOT NULL,
     pinned_by TEXT NOT NULL
 );
+-- Hardening round 2. Normalized overlap digests (records.EmailMessage.overlap_digest) of
+-- every imported record; like record_digests they outlive a purge or withdrawal.
+CREATE TABLE IF NOT EXISTS record_overlap (
+    import_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    overlap_digest TEXT NOT NULL,
+    PRIMARY KEY (import_id, overlap_digest)
+);
+CREATE INDEX IF NOT EXISTS record_overlap_by_digest
+    ON record_overlap (account_id, overlap_digest);
+CREATE TABLE IF NOT EXISTS overlap_indexed_imports (
+    import_id TEXT PRIMARY KEY
+);
+-- One-way real-history index for corrections: keyed digests of the folded text and of its
+-- word shingles, for every real, quarantined, rejected, purged or withdrawn correction.
+CREATE TABLE IF NOT EXISTS correction_history (
+    account_id TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('text', 'shingle')),
+    digest TEXT NOT NULL,
+    PRIMARY KEY (account_id, entry_id, kind, digest)
+);
+CREATE INDEX IF NOT EXISTS correction_history_by_digest
+    ON correction_history (account_id, kind, digest);
+-- Every Hermes profile ever named in a pinned accounts.json (enabled or not). The guard
+-- treats them as ReplyOps-bound even after removal from the config.
+CREATE TABLE IF NOT EXISTS bound_profiles (
+    profile TEXT PRIMARY KEY,
+    first_seen TEXT NOT NULL
+);
+-- ReplyOps approval binding: digest of the whole approved draft record (subject, plan,
+-- uncertainties, input class...), checked by approval_valid.
+CREATE TABLE IF NOT EXISTS review_bindings (
+    review_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    draft_hash TEXT NOT NULL,
+    approval_digest TEXT NOT NULL,
+    bound_at TEXT NOT NULL
+);
 """
+HANDLE_KEY_FILE = "handle.key"
 CONFIG_PIN = "authorization"
 SNAPSHOT_GRANTS = ("synthetic_drafting",)
 
@@ -176,13 +219,42 @@ def atomic_write(path: Path, data: bytes, base: Path | None = None) -> None:
 
 
 def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else None
+    """Read the file's bytes exactly once and parse those bytes (``None`` if absent)."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    return json.loads(data.decode("utf-8-sig"))
 
 
 def config_document(config: Path) -> dict[str, Any]:
-    """The authorization configuration as pinned: both files, parsed (``None`` if absent)."""
+    """The authorization configuration as pinned: both files, parsed (``None`` if absent).
+
+    Each file is read once; the caller derives the digest, the account view and the operator
+    allowlist from this one document, so an edit between reads cannot split them."""
     return {"accounts": _read_json(config / ACCOUNTS_FILE),
             "operators": _read_json(config / OPERATORS_FILE)}
+
+
+def _account_operators(document: dict[str, Any]) -> dict[str, set[str]]:
+    """``{account_id: operators listed for it}`` in a config document."""
+    out: dict[str, set[str]] = {}
+    for user, ids in operators_from_raw(document.get("operators")).items():
+        for account_id in ids:
+            out.setdefault(account_id, set()).add(user)
+    return out
+
+
+def changed_accounts(old: dict[str, Any], new: dict[str, Any]) -> set[str]:
+    """Accounts whose binding (any field of the account entry) or operator list differs."""
+    old_accounts = (old.get("accounts") or {}).get("accounts", {})
+    new_accounts = (new.get("accounts") or {}).get("accounts", {})
+    changed = {a for a in set(old_accounts) | set(new_accounts)
+               if old_accounts.get(a) != new_accounts.get(a)}
+    old_ops, new_ops = _account_operators(old), _account_operators(new)
+    changed |= {a for a in set(old_ops) | set(new_ops)
+                if old_ops.get(a, set()) != new_ops.get(a, set())}
+    return changed
 
 
 @dataclass(frozen=True)
@@ -211,9 +283,12 @@ class Workspace:
     def __init__(self, home: Path, config: Path, *, verify_config: bool = True):
         self.home = home
         self.config = config
-        self.accounts: Accounts = load_accounts(config)
-        self.operators = load_operators(config)
+        # One read of each config file: the digest, accounts and operators all come from the
+        # same parsed document, so authorization uses exactly what the pin check compared.
         document = config_document(config)
+        self.document = document
+        self.accounts: Accounts = accounts_from_raw(document["accounts"])
+        self.operators = operators_from_raw(document["operators"])
         self.config_digest = digest_json(document)
         db = home / "registry.db"
         self.conn = sqlite3.connect(db, timeout=30)
@@ -233,7 +308,11 @@ class Workspace:
                     "(replyops config-pin --confirm-digest <config_digest>).",
                     {"pinned_digest": self.pinned["digest"],
                      "config_digest": self.config_digest})
+            self._record_bound_profiles(json.loads(self.pinned["content"]))
+            if not self.config_changed:
+                self._record_bound_profiles(document)
             self._backfill_record_index()
+            self._backfill_correction_history()
         except BaseException:
             self.conn.close()
             raise
@@ -282,24 +361,46 @@ class Workspace:
         return self.pinned["digest"] != self.config_digest
 
     def repin_config(self, principal: str, confirm_digest: str | None) -> dict[str, Any]:
-        """Pin the current configuration. Only an operator of the *pinned* allowlist may."""
+        """Pin the current configuration.
+
+        Rules (all against the *pinned* configuration): the principal must be a pinned
+        operator; for every account whose binding or operator list changes, the principal
+        must be one of that account's pinned operators (so a brand-new account, which has no
+        pinned operators, cannot be added by a re-pin of an existing registry); and the
+        principal may not gain access to any account they were not already pinned for
+        (self-grants are refused outright, ``SELF_GRANT``). The stored content and digest come
+        from the same single read the authorization check used.
+        """
         pinned = json.loads(self.pinned["content"])
-        operators = (pinned.get("operators") or {}).get("operators", {})
-        if not operators.get(principal):
-            self.audit(principal, None, "config_pin", None, "denied", "PERMISSION_DENIED")
-            raise PermissionDenied(None, "Only an operator in the pinned allowlist may re-pin.")
+        operators = operators_from_raw(pinned.get("operators"))
+
+        def deny(code: str, message: str) -> ReplyOpsError:
+            self.audit(principal, None, "config_pin", None, "denied", code)
+            if code == "PERMISSION_DENIED":
+                return PermissionDenied(None, message)
+            return ReplyOpsError(code, message)
+
+        mine = set(operators.get(principal, ()))
+        if not mine:
+            raise deny("PERMISSION_DENIED", "Only an operator in the pinned allowlist may re-pin.")
         if confirm_digest != self.config_digest:
-            self.audit(principal, None, "config_pin", None, "denied", "CONFIG_PIN_UNCONFIRMED")
-            raise ReplyOpsError("CONFIG_PIN_UNCONFIRMED",
-                                "Re-pinning must confirm the new config_digest.")
+            raise deny("CONFIG_PIN_UNCONFIRMED", "Re-pinning must confirm the new config_digest.")
+        document = self.document
+        if set(operators_from_raw(document.get("operators")).get(principal, ())) - mine:
+            raise deny("SELF_GRANT", "A re-pin may not grant its own operator new accounts; "
+                       "another pinned operator of the account must make that change.")
+        if changed_accounts(pinned, document) - mine:
+            raise deny("PERMISSION_DENIED", "Only a pinned operator of every changed account "
+                       "may re-pin this change.")
         previous = self.pinned["digest"]
         self.conn.execute(
             "UPDATE config_pins SET digest = ?, content = ?, pinned_at = ?, pinned_by = ?"
             " WHERE name = ? AND digest = ?",
-            (self.config_digest, canonical_json(config_document(self.config)), now(),
-             principal, CONFIG_PIN, previous))
+            (self.config_digest, canonical_json(document), now(), principal, CONFIG_PIN,
+             previous))
         self.conn.commit()
         self.pinned = self._pin({})
+        self._record_bound_profiles(document)
         self.audit(principal, None, "config_pin", None, "pinned")
         return {"ok": True, "previous_digest": previous, "config_digest": self.config_digest,
                 "pinned": self.pinned["digest"] == self.config_digest}
@@ -339,17 +440,31 @@ class Workspace:
     # ---- record digest index (retry-after-rejection guard) ------------------------------
     def index_records(self, import_id: str, account_id: str,
                       records: list[EmailMessage]) -> None:
-        """Record content digests (no commit: callers commit with the import row)."""
+        """Record exact and normalized overlap digests (no commit: callers commit with the
+        import row)."""
         self.conn.executemany(
             "INSERT OR IGNORE INTO record_digests (import_id, account_id, content_digest)"
             " VALUES (?, ?, ?)", [(import_id, account_id, r.content_digest) for r in records])
         self.conn.execute("INSERT OR IGNORE INTO indexed_imports (import_id) VALUES (?)",
                           (import_id,))
+        self._index_overlap(import_id, account_id, records)
+
+    def _index_overlap(self, import_id: str, account_id: str,
+                       records: list[EmailMessage]) -> None:
+        self.conn.executemany(
+            "INSERT OR IGNORE INTO record_overlap (import_id, account_id, overlap_digest)"
+            " VALUES (?, ?, ?)", [(import_id, account_id, r.overlap_digest()) for r in records])
+        self.conn.execute("INSERT OR IGNORE INTO overlap_indexed_imports (import_id) VALUES (?)",
+                          (import_id,))
 
     def _backfill_record_index(self) -> None:
+        """Index imports created before an index existed, from their private records.
+
+        Purged imports of older registries have no records left: only their exact
+        ``record_digests`` rows remain, and those are still checked."""
         rows = self.conn.execute(
             "SELECT * FROM imports WHERE import_id NOT IN (SELECT import_id FROM indexed_imports)"
-        ).fetchall()
+            " OR import_id NOT IN (SELECT import_id FROM overlap_indexed_imports)").fetchall()
         for row in rows:
             item = dict(row)
             try:
@@ -360,30 +475,137 @@ class Workspace:
             self.conn.commit()
 
     def overlaps_real_input(self, account_id: str, digests: list[str],
-                            exclude_import_id: str | None = None) -> bool:
-        """Whether any digest belongs to a real (quarantined, rejected, or purged) import.
+                            exclude_import_id: str | None = None,
+                            overlap_digests: list[str] | None = None) -> bool:
+        """Whether any record belongs to real input (a quarantined, rejected, purged or
+        withdrawn import): an exact ``content_digest`` match, or a normalized
+        ``overlap_digest`` match (case, spacing, compatibility forms, Message-/thread IDs and
+        timestamp formatting are ignored).
 
         Fails closed: a real import whose records could not be indexed counts as overlap.
         """
         unindexed = self.conn.execute(
             "SELECT 1 FROM imports WHERE account_id = ? AND input_class = 'real'"
-            " AND import_id IS NOT ? AND import_id NOT IN"
-            " (SELECT import_id FROM indexed_imports) LIMIT 1",
+            " AND import_id IS NOT ? AND (import_id NOT IN"
+            " (SELECT import_id FROM indexed_imports) OR import_id NOT IN"
+            " (SELECT import_id FROM overlap_indexed_imports)) LIMIT 1",
             (account_id, exclude_import_id)).fetchone()
         if unindexed:
             return True
-        unique = sorted(set(digests))
+        for table, column, values in (("record_digests", "content_digest", digests),
+                                      ("record_overlap", "overlap_digest",
+                                       overlap_digests or [])):
+            unique = sorted(set(values))
+            for start in range(0, len(unique), 500):
+                chunk = unique[start:start + 500]
+                marks = ", ".join("?" * len(chunk))
+                hit = self.conn.execute(
+                    f"SELECT 1 FROM {table} d LEFT JOIN imports i ON i.import_id = d.import_id"
+                    f" WHERE d.account_id = ? AND d.{column} IN ({marks})"
+                    " AND d.import_id IS NOT ? AND (i.import_id IS NULL"
+                    " OR i.input_class = 'real') LIMIT 1",
+                    (account_id, *chunk, exclude_import_id)).fetchone()
+                if hit:
+                    return True
+        return False
+
+    # ---- correction real-history index (one-way, keyed) ----------------------------------
+    def index_correction_text(self, account_id: str, entry_id: str, text: str) -> None:
+        """Add a real/quarantined/rejected/withdrawn correction text to the history index
+        (keyed digests only; no commit)."""
+        text_digest, shingles = correction_fingerprint(text, self.handle_key())
+        self.conn.executemany(
+            "INSERT OR IGNORE INTO correction_history (account_id, entry_id, kind, digest)"
+            " VALUES (?, ?, ?, ?)",
+            [(account_id, entry_id, "text", text_digest),
+             *((account_id, entry_id, "shingle", s) for s in shingles)])
+
+    def correction_overlaps_history(self, account_id: str, text: str,
+                                    threshold: float = 0.5) -> bool:
+        """Exact folded-text match, or near duplicate: at least ``threshold`` of the text's
+        word shingles occur in one indexed real correction."""
+        text_digest, shingles = correction_fingerprint(text, self.handle_key())
+        if self.conn.execute(
+                "SELECT 1 FROM correction_history WHERE account_id = ? AND kind = 'text'"
+                " AND digest = ? LIMIT 1", (account_id, text_digest)).fetchone():
+            return True
+        hits: dict[str, int] = {}
+        unique = sorted(shingles)
         for start in range(0, len(unique), 500):
             chunk = unique[start:start + 500]
             marks = ", ".join("?" * len(chunk))
-            hit = self.conn.execute(
-                "SELECT 1 FROM record_digests d LEFT JOIN imports i ON i.import_id = d.import_id"
-                f" WHERE d.account_id = ? AND d.content_digest IN ({marks})"
-                " AND d.import_id IS NOT ? AND (i.import_id IS NULL OR i.input_class = 'real')"
-                " LIMIT 1", (account_id, *chunk, exclude_import_id)).fetchone()
-            if hit:
-                return True
-        return False
+            for row in self.conn.execute(
+                    "SELECT entry_id, COUNT(*) AS n FROM correction_history"
+                    f" WHERE account_id = ? AND kind = 'shingle' AND digest IN ({marks})"
+                    " GROUP BY entry_id", (account_id, *chunk)):
+                hits[row["entry_id"]] = hits.get(row["entry_id"], 0) + row["n"]
+        return bool(unique) and any(n >= threshold * len(unique) for n in hits.values())
+
+    def _backfill_correction_history(self) -> None:
+        """Index real corrections stored before the history index existed. Corrections purged
+        before then left no text and cannot be indexed (documented limitation)."""
+        rows = self.conn.execute(
+            "SELECT * FROM corrections WHERE input_class = 'real' AND correction_id NOT IN"
+            " (SELECT entry_id FROM correction_history)").fetchall()
+        for row in rows:
+            try:
+                data = self.private_correction_path(row["account_id"],
+                                                    row["correction_id"]).read_bytes()
+                if sha256_bytes(data) != row["store_digest"]:
+                    continue
+                text = json.loads(data)["text"]
+            except (OSError, ValueError, KeyError):
+                continue
+            self.index_correction_text(row["account_id"], row["correction_id"], text)
+            self.conn.commit()
+
+    # ---- pinned profiles and the private handle key -------------------------------------
+    def _record_bound_profiles(self, document: dict[str, Any]) -> None:
+        accounts = (document.get("accounts") or {}).get("accounts", {})
+        profiles = sorted({item["hermes_profile"] for item in accounts.values()
+                           if isinstance(item, dict)
+                           and isinstance(item.get("hermes_profile"), str)})
+        missing = [p for p in profiles if p not in self.ever_bound_profiles()]
+        if missing:  # write only when needed (every tool call opens a workspace)
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO bound_profiles (profile, first_seen) VALUES (?, ?)",
+                [(p, now()) for p in missing])
+            self.conn.commit()
+
+    def ever_bound_profiles(self) -> set[str]:
+        """Every profile any pinned configuration of this registry named."""
+        return {r["profile"] for r in self.conn.execute("SELECT profile FROM bound_profiles")}
+
+    def handle_key(self) -> bytes:
+        """Per-registry secret for opaque handles and correction fingerprints.
+
+        Generated once, stored owner-only under ``private/`` (never in receipts or the
+        registry rows). Concurrent first use is safe: the key is published with an atomic
+        link, and the loser reads the winner's key."""
+        cached = getattr(self, "_handle_key", None)
+        if cached is not None:
+            return cached
+        path = safe_child(self.home, "private", HANDLE_KEY_FILE)
+        try:
+            value = path.read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            private_mkdir(path.parent, self.home)
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
+            try:
+                with os.fdopen(fd, "w", encoding="ascii") as handle:
+                    handle.write(secrets.token_hex(32))
+                try:
+                    os.link(tmp, path)
+                except FileExistsError:
+                    pass
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+            value = path.read_text(encoding="ascii").strip()
+        if len(value) != 64:
+            raise ReplyOpsError("HANDLE_KEY_INVALID", "The registry's private handle key is "
+                                "damaged; restore it from backup.")
+        self._handle_key = bytes.fromhex(value)
+        return self._handle_key
 
     # ---- reads ---------------------------------------------------------------------------
     def get_import(self, import_id: str, account_id: str) -> dict[str, Any]:

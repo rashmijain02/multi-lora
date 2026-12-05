@@ -7,6 +7,11 @@ thread in the same approved snapshot. A message sent at or after the target's ti
 than the target itself) is excluded: later replies are the hidden answer, and a message with
 the same timestamp has uncertain availability, so strict mode leaves it out.
 
+Timestamps alone are not trusted: every causal descendant of the target, or of any excluded
+message, is excluded too (its ``in_reply_to``/``references`` chain reaches one of them), even
+when it is stamped before the cutoff. Validation also flags a reply dated before its parent
+(``CAUSAL_ORDER``), so such snapshots are not approved in the first place.
+
 Messages are shown to the program under opaque context IDs (``ctx-1`` ... in chronological
 order); a deterministic wrapper maps cited IDs back to message IDs and rejects any citation
 outside the context. This module is standard-library only (no DSPy).
@@ -73,6 +78,31 @@ class DraftContext:
         return "\n\n---\n\n".join(blocks)
 
 
+def _parents(message: EmailMessage) -> set[str]:
+    return {*message.references, *((message.in_reply_to,) if message.in_reply_to else ())}
+
+
+def descendants_of(messages: list[EmailMessage] | tuple[EmailMessage, ...],
+                   roots: set[str]) -> set[str]:
+    """Message IDs whose reply chain (``in_reply_to``/``references``) reaches ``roots``.
+
+    Walks the reply graph from the roots, so a reply to a reply to a root is included even
+    when the intermediate ``references`` list is incomplete. The roots themselves are not
+    returned unless they also descend from another root."""
+    children: dict[str, list[str]] = {}
+    for m in messages:
+        for parent in _parents(m):
+            children.setdefault(parent, []).append(m.message_id)
+    found: set[str] = set()
+    queue = list(roots)
+    while queue:
+        for child in children.get(queue.pop(), ()):
+            if child not in found:
+                found.add(child)
+                queue.append(child)
+    return found
+
+
 def build_context(snapshot: Snapshot, thread_id: str,
                   target_message_id: str | None = None) -> DraftContext:
     messages = snapshot.thread(thread_id)
@@ -92,7 +122,10 @@ def build_context(snapshot: Snapshot, thread_id: str,
         if target.direction == "outbound":
             raise ReplyOpsError("TARGET_NOT_INCOMING", "The target must be an incoming message.")
     cutoff = _instant(target.sent_at)
-    before = [m for m in messages if m is not target and _instant(m.sent_at) < cutoff]
+    hidden = descendants_of(messages, {target.message_id} | {
+        m.message_id for m in messages if m is not target and _instant(m.sent_at) >= cutoff})
+    before = [m for m in messages if m is not target and _instant(m.sent_at) < cutoff
+              and m.message_id not in hidden]
     context = (*before, target)
     # Defense in depth: nothing after the cutoff may ever reach the program.
     if any(_instant(m.sent_at) > cutoff for m in context):

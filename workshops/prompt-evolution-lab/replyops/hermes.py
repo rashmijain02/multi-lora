@@ -139,6 +139,11 @@ def make_pre_tool_call(rt: ToolRuntime, accounts: Accounts | None = None):
     """Block every tool a ReplyOps-bound profile is not explicitly granted (defense in depth;
     other profiles are left to their own guards).
 
+    A profile is ReplyOps-bound when the current ``accounts.json`` names it (enabled or not)
+    or any configuration ever pinned to the registry named it (``bound_profiles``), so
+    disabling or deleting an account denies its profile everything instead of releasing it.
+    A disabled or removed account has no grants: every tool is blocked.
+
     The account view is reloaded on every call through ``rt.workspace_factory`` (the same
     path, config pin included, the tool handlers use), so the guard and the handlers never
     disagree. If the configuration cannot be loaded or verified, the guard fails closed and
@@ -154,11 +159,14 @@ def make_pre_tool_call(rt: ToolRuntime, accounts: Accounts | None = None):
             ws = rt.workspace_factory()
             try:
                 current = ws.accounts
+                ever_bound = ws.ever_bound_profiles()
             finally:
                 ws.close()
-            if not current.is_bound_profile(profile):
+            if not (current.is_bound_profile(profile) or profile in ever_bound):
                 return None
-            if tool_name in current.for_profile(profile).tools:
+            account = next((a for a in current.accounts.values()
+                            if a.hermes_profile == profile), None)  # enabled accounts only
+            if account is not None and tool_name in account.tools:
                 return None
         except Exception:  # noqa: BLE001 - fail closed
             return blocked("ReplyOps: configuration unavailable; tool call blocked.")

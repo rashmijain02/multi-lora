@@ -27,7 +27,7 @@ from typing import Any
 from .adapters import parse_export
 from .errors import ReplyOpsError
 from .mapping import FieldMapping
-from .records import digest_json, dump_records, records_digest, sha256_bytes
+from .records import EmailMessage, digest_json, dump_records, records_digest, sha256_bytes
 from .registry import SNAPSHOT_GRANTS, Workspace, atomic_write, now
 from .validation import DETECTOR_NOTE, validate_synthetic
 
@@ -63,11 +63,13 @@ def dataset_view(ws: Workspace, item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _refuse_real_overlap(ws: Workspace, principal: str, account_id: str, action: str,
-                         subject: str | None, digests: list[str],
+                         subject: str | None, records: list[EmailMessage],
                          exclude_import_id: str | None = None) -> None:
     """A synthetic claim may not cover records already held as real input (quarantined,
-    rejected-declaration, or purged). The error carries a code only, never content."""
-    if ws.overlaps_real_input(account_id, digests, exclude_import_id):
+    rejected-declaration, purged, or withdrawn), exactly or after normalization
+    (:meth:`EmailMessage.overlap_digest`). The error carries a code only, never content."""
+    if ws.overlaps_real_input(account_id, [r.content_digest for r in records],
+                              exclude_import_id, [r.overlap_digest() for r in records]):
         ws.audit(principal, account_id, action, subject, "denied", "OVERLAPS_REAL_INPUT")
         raise ReplyOpsError(
             "OVERLAPS_REAL_INPUT",
@@ -112,8 +114,7 @@ def import_file(
             ws.audit(principal, account_id, "import", None, "rejected", exc.code)
             raise
         if declared == "synthetic":
-            _refuse_real_overlap(ws, principal, account_id, "import", None,
-                                 [r.content_digest for r in records])
+            _refuse_real_overlap(ws, principal, account_id, "import", None, records)
         stored = dump_records(records)
         path = ws.private_records_path(account_id, import_id)
         # Registry row first, raw file second, one commit: a UNIQUE conflict (a concurrent
@@ -197,8 +198,8 @@ def declare_import(
         return dataset_view(ws, ws.get_import(import_id, account_id))
 
     records = ws.read_private_records(item)
-    _refuse_real_overlap(ws, principal, account_id, "declare", import_id,
-                         [r.content_digest for r in records], exclude_import_id=import_id)
+    _refuse_real_overlap(ws, principal, account_id, "declare", import_id, records,
+                         exclude_import_id=import_id)
     report = validate_synthetic(records, provenance)
     ws.conn.execute(
         "INSERT INTO validations (import_id, ran_at, passed, report_digest, findings, counts)"
@@ -265,8 +266,8 @@ def approve_import(
         " ORDER BY validation_id DESC LIMIT 1", (import_id,)).fetchone()
     if not report.passed or latest is None or latest["report_digest"] != report.digest:
         raise deny("VALIDATION_CHANGED", "Validation no longer matches the declared content.")
-    _refuse_real_overlap(ws, principal, account_id, "approve", import_id,
-                         [r.content_digest for r in records], exclude_import_id=import_id)
+    _refuse_real_overlap(ws, principal, account_id, "approve", import_id, records,
+                         exclude_import_id=import_id)
 
     snapshot_id = "snap-" + uuid.uuid4().hex[:12]
     data = dump_records(records)

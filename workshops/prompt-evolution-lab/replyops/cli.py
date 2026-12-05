@@ -11,7 +11,7 @@ script ``replyops --profile <profile> <command>`` runs the same handlers for tes
 Commands: ``digest``, ``import``, ``declare``, ``approve``, ``list``, ``status``,
 ``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer with the offline
 fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-correction``,
-``purge``, ``config-pin``. Nothing here
+``purge``, ``withdraw``, ``config-pin``. Nothing here
 sends mail or calls a networked model.
 """
 
@@ -119,6 +119,12 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     pin.add_argument("--confirm-digest", required=True,
                      help="config_digest reported by the CONFIG_CHANGED refusal")
 
+    withdraw = subs.add_parser("withdraw", help="Withdraw a pending/approved synthetic import "
+                               "or correction (re-classified real; files deleted)")
+    withdraw.add_argument("handle", help="imp-... or cor-...")
+    withdraw.add_argument("--confirm-digest", required=True,
+                          help="The import's file_digest or the correction's text_digest")
+
     purge = subs.add_parser("purge", help="Delete a quarantined real import or correction")
     purge.add_argument("handle", help="imp-... or cor-...")
     purge.add_argument("--confirm-digest", required=True,
@@ -175,7 +181,8 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
     command = getattr(args, "ro_command", None)
     if command is None:
         cc.out("Usage: replyops {digest,import,declare,approve,list,status,fake-draft,draft,"
-               "show,revise,review,history,correct,purge} ...")
+               "show,revise,review,history,correct,approve-correction,purge,withdraw,"
+               "config-pin} ...")
         return 1
     if command == "config-pin":
         ws = cc.workspace_factory(verify_config=False)
@@ -219,6 +226,9 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
         elif command == "purge":
             result = corrections.purge(ws, principal=cc.principal, account_id=account_id,
                                        handle=args.handle, confirm_digest=args.confirm_digest)
+        elif command == "withdraw":
+            result = corrections.withdraw(ws, principal=cc.principal, account_id=account_id,
+                                          handle=args.handle, confirm_digest=args.confirm_digest)
         else:
             ws.authorize(cc.principal, account_id, command, getattr(args, "job", None))
             store = cc.store_factory()

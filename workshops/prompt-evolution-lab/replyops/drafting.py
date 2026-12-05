@@ -18,6 +18,8 @@ in the private review ledger and are never learning material. Nothing is sent.
 
 from __future__ import annotations
 
+import time
+from datetime import datetime
 from typing import Any
 
 from .context import build_context
@@ -25,6 +27,7 @@ from .drafter import (
     BLOCKED_ACTIONS,
     SOURCE_TYPE,
     TASK,
+    approval_digest,
     job_receipt,
     job_snapshot_problem,
     opaque_handle,
@@ -33,9 +36,36 @@ from .drafter import (
 )
 from .errors import ReplyOpsError
 from .records import normalize_text
-from .registry import Workspace
+from .registry import Workspace, now
 
 MAX_REVISION_CHARS = 20000
+# A draft job left ``running`` longer than this (or one this process started and is no longer
+# running) is recovered on the next ``draft`` call. A live run of the offline program takes
+# seconds; the threshold keeps recovery from racing a slow live run in another process.
+STALE_RUNNING_SECONDS = 900
+_ACTIVE: set[str] = set()  # jobs this process is running right now
+_STARTED: set[str] = set()  # jobs this process has started
+
+
+def _recover_running(store: Any, job: dict[str, Any]) -> dict[str, Any]:
+    """Resolve a job found ``running``: refuse if it may be live, else recover it.
+
+    A saved draft means the run finished but crashed before its last transition (moved to
+    review); no draft means it failed (then retried by the caller). The transitions are
+    conditional on the job still being ``running``, so a concurrent finisher wins cleanly.
+    """
+    from hermes_plugin.store import InvalidTransition
+
+    job_id = job["job_id"]
+    age = time.time() - datetime.fromisoformat(job["updated_at"]).timestamp()
+    if job_id in _ACTIVE or (job_id not in _STARTED and age < STALE_RUNNING_SECONDS):
+        raise ReplyOpsError("JOB_RUNNING", "The draft job is running; try again later.")
+    try:
+        if store.latest_draft(job_id) is not None:
+            return store.transition(job_id, "awaiting_review")
+        return store.transition(job_id, "failed", error="STALE_RUNNING_RECOVERED")
+    except InvalidTransition:
+        return store.get_job(job_id)
 
 
 def _ledger_error(exc: Exception) -> ReplyOpsError:
@@ -69,52 +99,70 @@ def draft_reply(
         raise
     lm = lm if lm is not None else dspy_program.FakeReplyLM()
     lm_id = getattr(lm, "lm_id", "custom")
-    source_ref = (f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id)}"
-                  f"@{opaque_handle('msg', snapshot, context.target.message_id)}")
+    key = ws.handle_key()
+    source_ref = (f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id, key=key)}"
+                  f"@{opaque_handle('msg', snapshot, context.target.message_id, key=key)}")
     job, created = store.create_job(
         source_key=(f"replyops:{account_id}:{source_ref}:{TASK}:"
                     f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}:{lm_id}"),
         principal=principal, client_id=account_id, profile=account.hermes_profile, task=TASK,
         release_id=None, source_type=SOURCE_TYPE, source_ref=source_ref,
         source_digest=snapshot.snapshot_digest)
+    if job["status"] == "running":  # a crashed or stale earlier attempt
+        job = _recover_running(store, job)
     if job["status"] == "failed":  # an explicit retry of a failed attempt
         job = store.transition(job["job_id"], "queued")
     if job["status"] == "queued":
         store.transition(job["job_id"], "running")
+        _STARTED.add(job["job_id"])
+        _ACTIVE.add(job["job_id"])
         try:
-            result = dspy_program.run_program(context, lm)
-        except ReplyOpsError as exc:
-            store.transition(job["job_id"], "failed", error=exc.code)
-            ws.audit(principal, account_id, "draft", dataset_id, "failed", exc.code)
-            raise
-        except Exception:
-            store.transition(job["job_id"], "failed", error="PROGRAM_FAILED")
-            ws.audit(principal, account_id, "draft", dataset_id, "failed", "PROGRAM_FAILED")
-            raise
-        ids = context.context_ids()
-        evidence = [{"kind": SOURCE_TYPE, "context_id": cid, "snapshot_id": snapshot.snapshot_id,
-                     "snapshot_digest": snapshot.snapshot_digest, "thread_id": thread_id,
-                     "message_id": ids[cid].message_id, "content_digest": ids[cid].content_digest}
-                    for cid in result.cited]
-        writer = {**result.writer,
-                  "input_snapshot_id": snapshot.snapshot_id,
-                  "input_snapshot_digest": snapshot.snapshot_digest,
-                  "context_digest": context.digest,
-                  "cutoff": {"target_message_id": context.target.message_id,
-                             "sent_at": context.cutoff,
-                             "context_message_ids": [m.message_id for m in context.messages],
-                             "excluded_later_messages": context.excluded_count},
-                  "subject": result.subject, "plan": result.plan,
-                  "reason_codes": result.reason_codes, "input_class": "synthetic"}
-        store.save_draft(
-            job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
-            uncertainties=[*result.plan["unresolved_questions"], *result.unresolved,
-                           "Offline fake LM output: placeholder text, not a quality claim."],
-            blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
-        job = store.transition(job["job_id"], "awaiting_review")
+            job = _run_and_save(ws, store, job, snapshot, context, lm, thread_id,
+                                principal=principal, account_id=account_id,
+                                dataset_id=dataset_id)
+        finally:
+            _ACTIVE.discard(job["job_id"])
     ws.audit(principal, account_id, "draft", dataset_id, job["status"])
     return {"ok": True, "created": created, **job_receipt(store, job, ws),
             "note": "Unsent draft from the fake LM; nothing was sent."}
+
+
+def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], snapshot: Any, context: Any,
+                  lm: Any, thread_id: str, *, principal: str, account_id: str,
+                  dataset_id: str) -> dict[str, Any]:
+    from . import dspy_program
+
+    try:
+        result = dspy_program.run_program(context, lm)
+    except ReplyOpsError as exc:
+        store.transition(job["job_id"], "failed", error=exc.code)
+        ws.audit(principal, account_id, "draft", dataset_id, "failed", exc.code)
+        raise
+    except Exception:
+        store.transition(job["job_id"], "failed", error="PROGRAM_FAILED")
+        ws.audit(principal, account_id, "draft", dataset_id, "failed", "PROGRAM_FAILED")
+        raise
+    ids = context.context_ids()
+    evidence = [{"kind": SOURCE_TYPE, "context_id": cid, "snapshot_id": snapshot.snapshot_id,
+                 "snapshot_digest": snapshot.snapshot_digest, "thread_id": thread_id,
+                 "message_id": ids[cid].message_id, "content_digest": ids[cid].content_digest}
+                for cid in result.cited]
+    writer = {**result.writer,
+              "input_snapshot_id": snapshot.snapshot_id,
+              "input_snapshot_digest": snapshot.snapshot_digest,
+              "context_digest": context.digest,
+              "cutoff": {"target_message_id": context.target.message_id,
+                         "sent_at": context.cutoff,
+                         "context_message_ids": [m.message_id for m in context.messages],
+                         "excluded_later_messages": context.excluded_count},
+              "subject": result.subject, "plan": result.plan,
+              "reason_codes": result.reason_codes, "input_class": "synthetic"}
+    store.save_draft(
+        job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
+        uncertainties=[*result.plan["unresolved_questions"], *result.unresolved,
+                       "Offline fake LM output: placeholder text, not a quality claim."],
+        blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
+    return store.transition(job["job_id"], "awaiting_review")
 
 
 def revise_draft(
@@ -163,6 +211,8 @@ def review_draft(
         raise ReplyOpsError("SNAPSHOT_INTEGRITY_FAILED",
                             "The source snapshot changed after approval; the draft cannot be "
                             "approved.", {"integrity": problem})
+    presented = next((d for d in store.drafts(job_id) if d["artifact_hash"] == presented_hash),
+                     None)
     try:
         review = store.review_snapshot_draft(
             job_id=job_id, client_id=account_id, reviewer=principal,
@@ -173,6 +223,15 @@ def review_draft(
         err = _ledger_error(exc)
         ws.audit(principal, account_id, "review", job_id, "denied", err.code)
         raise err from None
+    if decision == "approve" and presented is not None:
+        # Bind the whole approved record (subject, plan, uncertainties, input class...); if
+        # this write fails the approval exists without a binding and approval_valid is False.
+        ws.conn.execute(
+            "INSERT INTO review_bindings (review_id, account_id, job_id, draft_hash,"
+            " approval_digest, bound_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (review["review_id"], account_id, job_id, presented_hash,
+             approval_digest(presented), now()))
+        ws.conn.commit()
     ws.audit(principal, account_id, "review", job_id, decision)
     return {"ok": True, "review_id": review["review_id"], "draft_hash": review["draft_hash"],
             "job": job_receipt(store, store.get_job(job_id), ws),
