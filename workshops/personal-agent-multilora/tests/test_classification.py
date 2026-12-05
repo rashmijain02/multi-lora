@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import threading
@@ -58,6 +59,14 @@ class StubCLM:
         self.server.shutdown()
 
 
+# The CLM client ships in the external/CLM submodule; installing the full package pulls in
+# torch and vllm, so it is not a workshop dependency. Install only the light client with
+# `uv pip install --no-deps -e ../../external/CLM` (from this folder) to run these tests.
+requires_clm = pytest.mark.skipif(
+    importlib.util.find_spec("clm") is None,
+    reason="CLM client not installed (uv pip install --no-deps -e ../../external/CLM)",
+)
+
 HEALTHY = {"ok": True, "embedder": True, "models": ["clm-latest"]}
 
 
@@ -104,6 +113,7 @@ def test_unhealthy_or_mock_server_is_rejected(stub):
     assert stub.requests == []  # rejected at health, before any content is sent
 
 
+@requires_clm
 @pytest.mark.parametrize("stub", [
     ({**HEALTHY, "mock": True}, lambda n, q: yes(PICKS.get(n, 0.1))),
 ], indirect=True)
@@ -112,6 +122,7 @@ def test_mock_only_with_explicit_opt_in_and_flagged(stub):
     assert record["status"] == "ok" and record["real_backend"] is False
 
 
+@requires_clm
 @pytest.mark.parametrize("stub", [(HEALTHY, lambda n, q: yes(PICKS.get(n, 0.1)))],
                          indirect=True)
 def test_c10_keeps_every_positive_label(stub):
@@ -126,6 +137,7 @@ def test_c10_keeps_every_positive_label(stub):
     assert sent["state"] == {"subject": "Invoice due", "body": "Please pay by Friday."}
 
 
+@requires_clm
 @pytest.mark.parametrize("stub", [(HEALTHY, lambda n, q: yes(0.05))], indirect=True)
 def test_c10_empty_prediction_is_reported(stub):
     record = classify("C10", "s", "b", clm_settings(stub))
@@ -141,12 +153,14 @@ def c6_answer(top, p):
     return answer
 
 
+@requires_clm
 @pytest.mark.parametrize("stub", [(HEALTHY, c6_answer("verify_code", 0.8))], indirect=True)
 def test_c6_confident_label(stub):
     record = classify("C6", "Your code", "123456", clm_settings(stub))
     assert (record["label"], record["abstained"]) == ("verify_code", False)
 
 
+@requires_clm
 @pytest.mark.parametrize("stub", [(HEALTHY, c6_answer("spam", 0.3))], indirect=True)
 def test_c6_abstains_below_threshold(stub):
     record = classify("C6", "s", "b", clm_settings(stub))
@@ -154,6 +168,7 @@ def test_c6_abstains_below_threshold(stub):
     assert record["top2"][0] == "spam"
 
 
+@requires_clm
 @pytest.mark.parametrize("stub", [
     (HEALTHY, lambda n, q: {"choice": "yes", "confidence": 1,
                             "probabilities": {"yes": 0.9, "no": 0.9}}),
