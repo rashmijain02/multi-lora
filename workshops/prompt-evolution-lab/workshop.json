@@ -4,10 +4,10 @@
   "order": 11,
   "label": "Theme G (provisional)",
   "title": "ReplyOps: Personal Email Drafting and Continuous Improvement",
-  "summary": "Bring CSV/JSON email history, build personal drafts, and approve synthetic emails before any DSPy/GEPA work. Phase 1 runs offline: import defaults to real and is quarantined; an operator-declared synthetic export is validated, approved by a second operator, and fake-drafted into the PersonaDesk ledger. No model calls, real-mail conversion, or sending.",
+  "summary": "Bring CSV/JSON email history and approve synthetic emails before any DSPy/GEPA work. Phase 1: import defaults to real and is quarantined; declared-synthetic exports are validated and approved by a second operator. Phase 2 runs a DSPy planner/writer with an offline fake LM only (no quality claims), hash-bound revisions/reviews, quarantined corrections, and purge. No sending.",
   "status": "partial",
   "optional": true,
-  "hardware": "CPU only for Phase 1 (import, validation, fake drafts); approved local or hosted model endpoints for future drafting",
+  "hardware": "CPU only for phases 1-2 (import, validation, fake drafts, DSPy with a fake LM); approved local or hosted model endpoints for future drafting",
   "builds_on": [
     "personal-agent-multilora",
     "persona-portal"
@@ -86,6 +86,27 @@
       "label": "List datasets (metadata only)",
       "cwd": "workshops/prompt-evolution-lab",
       "run": "uv run replyops --profile ro-demo list"
+    },
+    {
+      "kind": "try",
+      "label": "DSPy draft with the offline fake LM (approved synthetic dataset only)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo draft <dataset> --thread <thread-id>",
+      "note": "Fake LM only: deterministic placeholder text, no model or network call, no quality claim. Context stops at the target message. Then show, revise --expected-hash, review --draft-hash, history."
+    },
+    {
+      "kind": "try",
+      "label": "Record a correction (default real: quarantined)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo correct <job> --draft-hash <hash> --text-file <file> --reason-code tone",
+      "note": "Only --declare synthetic with --confirm-digest and --provenance, after validation, enters the synthetic feedback ledger."
+    },
+    {
+      "kind": "try",
+      "label": "Purge a quarantined real import or correction",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo purge <imp-or-cor-handle> --confirm-digest <digest>",
+      "note": "Deletes registry rows and private files; the audit entry keeps no content."
     },
     {
       "kind": "check",

@@ -6,7 +6,10 @@ Layout under the runtime home (git-ignored ``artifacts/replyops`` by default)::
 
     registry.db                                 metadata only (digests, counts, codes)
     private/<account>/<import>/records.jsonl    canonical imported records; never downstream
+    private/<account>/corrections/<id>.json     default-real operator corrections (quarantine)
     synthetic/<account>/<snapshot>/             approved immutable snapshots only
+    feedback/<account>/<id>.json                validated, explicitly declared synthetic
+                                                corrections (the synthetic feedback ledger)
 
 Downstream code (the fake drafter, model-callable tools) reaches records only through
 :meth:`Workspace.load_snapshot`, which reads the ``synthetic`` tree after verifying approval and
@@ -79,6 +82,23 @@ CREATE TABLE IF NOT EXISTS snapshots (
     approved_at TEXT NOT NULL,
     message_count INTEGER NOT NULL,
     thread_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS corrections (
+    correction_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    draft_hash TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    text_digest TEXT NOT NULL,
+    input_class TEXT NOT NULL CHECK (input_class IN ('real', 'synthetic')),
+    class_source TEXT NOT NULL CHECK (class_source IN ('default', 'explicit')),
+    stage TEXT NOT NULL CHECK (stage IN ('quarantined', 'synthetic_feedback')),
+    blocking_codes TEXT NOT NULL,
+    provenance_digest TEXT,
+    report_digest TEXT,
+    store_digest TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit (
     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -164,6 +184,13 @@ class Workspace:
     # ---- storage paths -------------------------------------------------------------------
     def private_records_path(self, account_id: str, import_id: str) -> Path:
         return safe_child(self.home, "private", account_id, import_id, "records.jsonl")
+
+    def private_correction_path(self, account_id: str, correction_id: str) -> Path:
+        return safe_child(self.home, "private", account_id, "corrections",
+                          f"{correction_id}.json")
+
+    def feedback_path(self, account_id: str, correction_id: str) -> Path:
+        return safe_child(self.home, "feedback", account_id, f"{correction_id}.json")
 
     def snapshot_dir(self, account_id: str, snapshot_id: str) -> Path:
         return safe_child(self.home, "synthetic", account_id, snapshot_id)

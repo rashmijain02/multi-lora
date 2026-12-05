@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+"""Phase 2 draft lifecycle: DSPy draft, immutable revisions, hash-bound reviews, history.
+
+All records live in PersonaDesk's job/draft/review ledger (one approval authority):
+
+* ``draft_reply`` runs the two-stage program (:mod:`replyops.dspy_program`) on the
+  point-in-time context of one approved synthetic snapshot thread and saves revision 1;
+* ``revise_draft`` appends revision n+1 only if the operator presents the latest revision's
+  hash (optimistic concurrency); a stale hash is rejected, never merged. Any new revision
+  re-opens the job, so an earlier approval stops applying;
+* ``review_draft`` approves or rejects exactly the presented hash, atomically;
+* ``draft_history`` lists every revision, review, and correction (metadata, no bodies).
+
+Operator edits are typed by a person and are treated as real (default-real rule): they stay
+in the private review ledger and are never learning material. Nothing is sent.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .context import build_context
+from .drafter import BLOCKED_ACTIONS, SOURCE_TYPE, TASK, job_receipt, owned_job, resolve_snapshot
+from .errors import ReplyOpsError
+from .records import normalize_text
+from .registry import Workspace
+
+MAX_REVISION_CHARS = 20000
+
+
+def _ledger_error(exc: Exception) -> ReplyOpsError:
+    """Map PersonaDesk ledger exceptions to stable codes without echoing content."""
+    from hermes_plugin.store import InvalidTransition, StaleRevision
+
+    if isinstance(exc, StaleRevision):
+        return ReplyOpsError("STALE_REVISION",
+                             "The presented draft hash is not the latest revision.")
+    if isinstance(exc, InvalidTransition):
+        return ReplyOpsError("INVALID_STATE", "The job is not in a state that allows this.")
+    if isinstance(exc, PermissionError):
+        return ReplyOpsError("UNKNOWN_HANDLE", "No such job for this account.")
+    raise exc
+
+
+def draft_reply(
+    ws: Workspace, store: Any, *, principal: str, account_id: str, dataset_id: str,
+    thread_id: str, message_id: str | None = None, lm: Any = None,
+) -> dict[str, Any]:
+    """Run the DSPy planner -> writer program (fake LM by default) and save revision 1."""
+    from . import dspy_program
+
+    ws.authorize(principal, account_id, "draft", dataset_id)
+    account = ws.accounts.get(account_id)
+    try:
+        snapshot = resolve_snapshot(ws, account_id, dataset_id)
+        context = build_context(snapshot, thread_id, message_id)
+    except ReplyOpsError as exc:
+        ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
+        raise
+    lm = lm if lm is not None else dspy_program.FakeReplyLM()
+    lm_id = getattr(lm, "lm_id", "custom")
+    source_ref = f"{snapshot.snapshot_id}#{thread_id}@{context.target.message_id}"
+    job, created = store.create_job(
+        source_key=(f"replyops:{account_id}:{source_ref}:{TASK}:"
+                    f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}:{lm_id}"),
+        principal=principal, client_id=account_id, profile=account.hermes_profile, task=TASK,
+        release_id=None, source_type=SOURCE_TYPE, source_ref=source_ref,
+        source_digest=snapshot.snapshot_digest)
+    if job["status"] == "failed":  # an explicit retry of a failed attempt
+        job = store.transition(job["job_id"], "queued")
+    if job["status"] == "queued":
+        store.transition(job["job_id"], "running")
+        try:
+            result = dspy_program.run_program(context, lm)
+        except ReplyOpsError as exc:
+            store.transition(job["job_id"], "failed", error=exc.code)
+            ws.audit(principal, account_id, "draft", dataset_id, "failed", exc.code)
+            raise
+        except Exception:
+            store.transition(job["job_id"], "failed", error="PROGRAM_FAILED")
+            ws.audit(principal, account_id, "draft", dataset_id, "failed", "PROGRAM_FAILED")
+            raise
+        ids = context.context_ids()
+        evidence = [{"kind": SOURCE_TYPE, "context_id": cid, "snapshot_id": snapshot.snapshot_id,
+                     "snapshot_digest": snapshot.snapshot_digest, "thread_id": thread_id,
+                     "message_id": ids[cid].message_id, "content_digest": ids[cid].content_digest}
+                    for cid in result.cited]
+        writer = {**result.writer,
+                  "input_snapshot_id": snapshot.snapshot_id,
+                  "input_snapshot_digest": snapshot.snapshot_digest,
+                  "context_digest": context.digest,
+                  "cutoff": {"target_message_id": context.target.message_id,
+                             "sent_at": context.cutoff,
+                             "context_message_ids": [m.message_id for m in context.messages],
+                             "excluded_later_messages": context.excluded_count},
+                  "subject": result.subject, "plan": result.plan,
+                  "reason_codes": result.reason_codes, "input_class": "synthetic"}
+        store.save_draft(
+            job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
+            uncertainties=[*result.plan["unresolved_questions"], *result.unresolved,
+                           "Offline fake LM output: placeholder text, not a quality claim."],
+            blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
+        job = store.transition(job["job_id"], "awaiting_review")
+    ws.audit(principal, account_id, "draft", dataset_id, job["status"])
+    return {"ok": True, "created": created, **job_receipt(store, job),
+            "note": "Unsent draft from the fake LM; nothing was sent."}
+
+
+def revise_draft(
+    ws: Workspace, store: Any, *, principal: str, account_id: str, job_id: str,
+    expected_hash: str, body: str, reason: str | None = None,
+) -> dict[str, Any]:
+    ws.authorize(principal, account_id, "revise", job_id)
+    owned_job(store, job_id, account_id)
+    if not isinstance(body, str) or not body.strip():
+        raise ReplyOpsError("EMPTY_REVISION", "A revision needs a non-empty body.")
+    body = normalize_text(body)
+    if len(body) > MAX_REVISION_CHARS:
+        raise ReplyOpsError("REVISION_TOO_LARGE", "The revision exceeds the size limit.")
+    parent = next((d for d in store.drafts(job_id) if d["artifact_hash"] == expected_hash), None)
+    if parent is None:  # unknown hash: same refusal as a stale one, checked again atomically
+        ws.audit(principal, account_id, "revise", job_id, "denied", "STALE_REVISION")
+        raise ReplyOpsError("STALE_REVISION",
+                            "The presented draft hash is not the latest revision.")
+    writer = {"backend": "operator-edit", "author": principal,
+              "parent_revision": parent["revision"], "parent_hash": expected_hash,
+              "reason": reason, "input_class": "real", "learning_eligible": False,
+              "network": False}
+    try:
+        draft = store.revise_snapshot_draft(
+            job_id=job_id, client_id=account_id, expected_hash=expected_hash, body=body,
+            evidence=parent["evidence"], uncertainties=parent["uncertainties"],
+            blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
+    except Exception as exc:  # noqa: BLE001 - mapped to a stable code or re-raised
+        err = _ledger_error(exc)
+        ws.audit(principal, account_id, "revise", job_id, "denied", err.code)
+        raise err from None
+    ws.audit(principal, account_id, "revise", job_id, f"revision {draft['revision']}")
+    return {"ok": True, **job_receipt(store, store.get_job(job_id)),
+            "note": "New revision recorded; earlier approvals no longer apply."}
+
+
+def review_draft(
+    ws: Workspace, store: Any, *, principal: str, account_id: str, job_id: str,
+    presented_hash: str, decision: str, reason: str | None = None,
+) -> dict[str, Any]:
+    ws.authorize(principal, account_id, "review", job_id)
+    owned_job(store, job_id, account_id)
+    try:
+        review = store.review_snapshot_draft(
+            job_id=job_id, client_id=account_id, reviewer=principal,
+            presented_hash=presented_hash, decision=decision, reason=reason)
+    except ValueError:
+        raise ReplyOpsError("INVALID_REQUEST", "decision must be approve or reject.") from None
+    except Exception as exc:  # noqa: BLE001
+        err = _ledger_error(exc)
+        ws.audit(principal, account_id, "review", job_id, "denied", err.code)
+        raise err from None
+    ws.audit(principal, account_id, "review", job_id, decision)
+    return {"ok": True, "review_id": review["review_id"], "draft_hash": review["draft_hash"],
+            "job": job_receipt(store, store.get_job(job_id)),
+            "note": "Reviewed as an unsent draft; nothing was sent."}
+
+
+def draft_history(ws: Workspace, store: Any, *, principal: str, account_id: str,
+                  job_id: str) -> dict[str, Any]:
+    """Every revision, review, and correction of one job: metadata only, no bodies."""
+    ws.authorize(principal, account_id, "history", job_id)
+    job = owned_job(store, job_id, account_id)
+    revisions = [{"revision": d["revision"], "draft_id": d["draft_id"],
+                  "artifact_hash": d["artifact_hash"], "created_at": d["created_at"],
+                  "backend": d["writer"].get("backend"), "author": d["writer"].get("author"),
+                  "parent_hash": d["writer"].get("parent_hash"),
+                  "cited_message_ids": [e.get("message_id") for e in d["evidence"]]}
+                 for d in store.drafts(job_id)]
+    reviews = [{k: r[k] for k in ("review_id", "draft_hash", "reviewer", "decision",
+                                  "created_at")} for r in store.job_reviews(job_id)]
+    from .corrections import corrections_for_job
+
+    return {"ok": True, "job": job_receipt(store, job), "revisions": revisions,
+            "reviews": reviews,
+            "corrections": corrections_for_job(ws, account_id, job_id)}

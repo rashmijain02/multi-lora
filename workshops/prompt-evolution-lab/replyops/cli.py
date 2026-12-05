@@ -8,7 +8,9 @@ operator is the local OS account listed in ``config/operators.json``. The standa
 script ``replyops --profile <profile> <command>`` runs the same handlers for tests and labs.
 
 Commands: ``digest``, ``import``, ``declare``, ``approve``, ``list``, ``status``,
-``fake-draft``, ``show``, ``review``. Nothing here sends mail or calls a model.
+``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer with the offline
+fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``purge``. Nothing here
+sends mail or calls a networked model.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import drafter, service
+from . import corrections, drafter, drafting, service
 from .accounts import require_id
 from .errors import ReplyOpsError
 from .mapping import load_mapping
@@ -70,14 +72,45 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     fake.add_argument("dataset")
     fake.add_argument("--thread", required=True)
 
+    dsp = subs.add_parser("draft", help="DSPy planner -> writer draft (offline fake LM) for an "
+                          "approved synthetic thread, cut off at the target message")
+    dsp.add_argument("dataset")
+    dsp.add_argument("--thread", required=True)
+    dsp.add_argument("--message", help="Target incoming message (default: latest incoming)")
+    dsp.add_argument("--lm", choices=["fake"], default="fake",
+                     help="Only the offline fake LM exists in Phase 2")
+
     show = subs.add_parser("show", help="Show a ReplyOps job's draft for operator review")
     show.add_argument("job")
+
+    revise = subs.add_parser("revise", help="Add a revision; must name the latest draft hash")
+    revise.add_argument("job")
+    revise.add_argument("--expected-hash", required=True)
+    revise.add_argument("--body-file", required=True, help="UTF-8 file with the revised body")
+    revise.add_argument("--reason")
 
     review = subs.add_parser("review", help="Approve or reject the exact draft revision")
     review.add_argument("job")
     review.add_argument("--draft-hash", required=True)
     review.add_argument("--decision", choices=["approve", "reject"], required=True)
     review.add_argument("--reason")
+
+    history = subs.add_parser("history", help="Revisions, reviews, corrections (metadata only)")
+    history.add_argument("job")
+
+    correct = subs.add_parser("correct", help="Record a correction (default real: quarantined)")
+    correct.add_argument("job")
+    correct.add_argument("--draft-hash", required=True, help="Revision the correction is about")
+    correct.add_argument("--text-file", required=True, help="UTF-8 correction text")
+    correct.add_argument("--reason-code", required=True, choices=list(corrections.REASON_CODES))
+    correct.add_argument("--declare", help="Explicit declaration: real or synthetic")
+    correct.add_argument("--confirm-digest", help="SHA-256 of the text file, with --declare")
+    correct.add_argument("--provenance", help="Provenance manifest (JSON), for synthetic")
+
+    purge = subs.add_parser("purge", help="Delete a quarantined real import or correction")
+    purge.add_argument("handle", help="imp-... or cor-...")
+    purge.add_argument("--confirm-digest", required=True,
+                       help="The import's file_digest or the correction's text_digest")
 
 
 def _emit(cc: CommandContext, payload: Any) -> None:
@@ -108,8 +141,8 @@ def dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
 def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
     command = getattr(args, "ro_command", None)
     if command is None:
-        cc.out("Usage: replyops {digest,import,declare,approve,list,status,fake-draft,show,"
-               "review} ...")
+        cc.out("Usage: replyops {digest,import,declare,approve,list,status,fake-draft,draft,"
+               "show,revise,review,history,correct,purge} ...")
         return 1
     ws = cc.workspace_factory()
     try:
@@ -138,6 +171,9 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
         elif command == "status":
             ws.authorize(cc.principal, account_id, "status", args.dataset)
             result = service.dataset_view(ws, ws.get_import(args.dataset, account_id))
+        elif command == "purge":
+            result = corrections.purge(ws, principal=cc.principal, account_id=account_id,
+                                       handle=args.handle, confirm_digest=args.confirm_digest)
         else:
             ws.authorize(cc.principal, account_id, command, getattr(args, "job", None))
             store = cc.store_factory()
@@ -153,16 +189,29 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                               k: draft[k] for k in ("draft_id", "revision", "body", "evidence",
                                                     "uncertainties", "blocked_actions",
                                                     "writer", "artifact_hash")}}
+            elif command == "draft":
+                result = drafting.draft_reply(
+                    ws, store, principal=cc.principal, account_id=account_id,
+                    dataset_id=args.dataset, thread_id=args.thread, message_id=args.message)
+            elif command == "revise":
+                result = drafting.revise_draft(
+                    ws, store, principal=cc.principal, account_id=account_id, job_id=args.job,
+                    expected_hash=args.expected_hash,
+                    body=Path(args.body_file).read_text(encoding="utf-8-sig"),
+                    reason=args.reason)
             elif command == "review":
-                drafter.owned_job(store, args.job, account_id)
-                review = store.record_review(
-                    job_id=args.job, reviewer=cc.principal, presented_hash=args.draft_hash,
-                    decision=args.decision, edited_text=None, reason=args.reason,
-                    learning_consent=False)
-                ws.audit(cc.principal, account_id, "review", args.job, args.decision)
-                result = {"ok": True, "review_id": review["review_id"],
-                          "job": drafter.job_receipt(store, store.get_job(args.job)),
-                          "note": "Reviewed as an unsent sandbox draft; nothing was sent."}
+                result = drafting.review_draft(
+                    ws, store, principal=cc.principal, account_id=account_id, job_id=args.job,
+                    presented_hash=args.draft_hash, decision=args.decision, reason=args.reason)
+            elif command == "history":
+                result = drafting.draft_history(ws, store, principal=cc.principal,
+                                                account_id=account_id, job_id=args.job)
+            elif command == "correct":
+                result = corrections.submit_correction(
+                    ws, store, principal=cc.principal, account_id=account_id, job_id=args.job,
+                    draft_hash=args.draft_hash, data=Path(args.text_file).read_bytes(),
+                    reason_code=args.reason_code, declare=args.declare,
+                    confirm_digest=args.confirm_digest, provenance=_json_file(args.provenance))
             else:
                 raise ValueError(f"Unknown command {command}")
         _emit(cc, result)

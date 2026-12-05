@@ -9,7 +9,9 @@ commands are unchanged. When enabled it adds, under the separate ``replyops`` to
 
 * two read-only, metadata-only tools (``pd_ro_dataset_status``, ``pd_ro_job_status``);
 * a ``pre_tool_call`` guard that restricts ReplyOps-bound profiles to their granted tools;
-* the operator-only ``hermes replyops`` command tree (import/declare/approve/list/fake-draft).
+* the operator-only ``hermes replyops`` command tree (import/declare/approve/list/fake-draft,
+  and Phase 2 draft/revise/review/history/correct/purge; ``draft`` needs DSPy, which is not
+  installed into Hermes, so there it fails with ``DSPY_UNAVAILABLE``).
 
 The ``replyops`` package is standard-library only and lives in
 ``workshops/prompt-evolution-lab``; it is located from this file (or the ``replyops_root``

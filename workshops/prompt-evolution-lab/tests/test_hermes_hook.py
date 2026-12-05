@@ -153,3 +153,52 @@ def test_operator_cli_runs_through_the_registered_command(enabled, tmp_path, mon
     monkeypatch.setattr("getpass.getuser", lambda: "mallory")
     assert handler_fn(parser.parse_args(["list"])) == 2
     assert json.loads(capsys.readouterr().out)["error"] == "PERMISSION_DENIED"
+
+
+def test_phase2_adds_no_model_tools_and_guards_operator_actions(enabled):
+    register(enabled)
+    added = {n for n in enabled.tools if n not in LEGACY_SCHEMAS}
+    assert added == {"pd_ro_dataset_status", "pd_ro_job_status"}  # unchanged in Phase 2
+    _, replyops_guard = (fn for _, fn in enabled.hooks)
+    for tool in ("draft", "revise", "review", "correct", "purge", "pd_ro_draft",
+                 "pd_ro_revise", "pd_ro_correct", "pd_ro_purge", "replyops"):
+        assert replyops_guard(tool_name=tool, args={})["action"] == "block"
+
+
+def test_job_receipts_stay_metadata_only_through_phase2(enabled, ws, store):
+    from conftest import rows_with_future_reply
+
+    from replyops import corrections, drafting
+    from replyops.records import sha256_bytes
+
+    register(enabled)
+    approved = approved_dataset(ws, rows_with_future_reply())
+    job = drafting.draft_reply(ws, store, principal="alice", account_id=DEMO,
+                               dataset_id=approved["dataset_id"],
+                               thread_id="<m1@mailbox.replyops.test>")
+    r1 = job["draft"]["artifact_hash"]
+    revised = drafting.revise_draft(ws, store, principal="alice", account_id=DEMO,
+                                    job_id=job["job_id"], expected_hash=r1,
+                                    body="REVISED-BODY-MARKER", reason="EDIT-REASON-MARKER")
+    corrections.submit_correction(ws, store, principal="alice", account_id=DEMO,
+                                  job_id=job["job_id"], draft_hash=r1,
+                                  data=b"REAL-CORRECTION-MARKER", reason_code="tone")
+    data = b"SYNTHETIC-CORRECTION-MARKER for the fictional courier."
+    corrections.submit_correction(ws, store, principal="alice", account_id=DEMO,
+                                  job_id=job["job_id"], draft_hash=r1, data=data,
+                                  reason_code="tone", declare="synthetic",
+                                  confirm_digest=sha256_bytes(data),
+                                  provenance={"license": "MIT", "derivation": "original_fixture",
+                                              "author": "t", "generator": "hand-written",
+                                              "created": "2026-12-05"})
+    status = enabled.call("pd_ro_job_status", job_id=job["job_id"])
+    assert status["ok"] and status["job"]["draft"]["revision"] == 2
+    assert status["job"]["draft"]["artifact_hash"] == revised["draft"]["artifact_hash"]
+    assert status["job"]["approval_valid"] is False
+    writer = status["job"]["draft"]["writer"]
+    assert writer["backend"] == "operator-edit" and set(writer) <= {"backend", "network"}
+    rendered = json.dumps(status)
+    for private in ("REVISED-BODY-MARKER", "EDIT-REASON-MARKER", "CORRECTION-MARKER",
+                    "Acknowledge and answer", "Delivery window", "Any update", "body",
+                    "plan", "author", "alice"):
+        assert private not in rendered

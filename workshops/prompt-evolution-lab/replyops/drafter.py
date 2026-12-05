@@ -99,14 +99,30 @@ def draft_thread(
     return {"ok": True, "created": created, **job_receipt(store, job)}
 
 
+# Writer fields safe for receipts. Plans, subjects, edit reasons and authors stay in the
+# operator review view.
+WRITER_RECEIPT_FIELDS = ("backend", "version", "model", "program", "program_version", "lm",
+                         "lm_version", "dspy", "network", "input_snapshot_digest",
+                         "context_digest")
+
+
 def job_receipt(store: Any, job: dict[str, Any]) -> dict[str, Any]:
-    """Metadata-only job view: never the draft body or any message text."""
+    """Metadata-only job view: never the draft body, plan, reasons, or any message text."""
     draft = store.latest_draft(job["job_id"])
     receipt = {k: job[k] for k in ("job_id", "status", "task", "source_type", "source_ref",
                                    "source_digest", "created_at", "updated_at")}
     if draft is not None:
         receipt["draft"] = {k: draft[k] for k in ("draft_id", "revision", "artifact_hash")}
-        receipt["draft"]["writer"] = draft["writer"]
+        receipt["draft"]["writer"] = {k: draft["writer"][k] for k in WRITER_RECEIPT_FIELDS
+                                      if k in draft["writer"]}
+        reviews = store.job_reviews(job["job_id"])
+        last = reviews[-1] if reviews else None
+        receipt["review"] = None if last is None else {
+            "decision": last["decision"], "draft_hash": last["draft_hash"],
+            "applies_to_latest": last["draft_hash"] == draft["artifact_hash"]}
+        receipt["approval_valid"] = bool(
+            job["status"] == "approved" and last is not None and last["decision"] == "approve"
+            and last["draft_hash"] == draft["artifact_hash"])
     return receipt
 
 

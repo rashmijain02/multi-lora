@@ -1,7 +1,8 @@
 # ReplyOps: Bring Your Own Email, Build Better Drafts
 
-**Status:** Phases 0 and 1 implemented offline (no model calls, no sending); phases 2-5 remain
-design. See [What runs today](#what-runs-today-phase-1) and the
+**Status:** Phases 0 and 1 implemented offline; Phase 2 drafting/revision runs offline with a
+deterministic fake LM only (no model calls, no sending; its approved-model smoke is still
+open); phases 3-5 remain design. See [What runs today](#what-runs-today-phases-1-2) and the
 [Phase 0/1 evidence](evidence/phase-0.md).
 **Theme:** personal email drafting, replay, and governed continuous improvement with DSPy/GEPA.
 "Theme G" remains a provisional label until its official wording is supplied.
@@ -79,8 +80,9 @@ consent filtering, creator/approver separation, immutable releases and rollback.
 | 4 | Bounded GEPA, independent evaluation and explicit DSPy release components | Passing evidence, separate approver, budget/consent checks and compatible rollback |
 | 5 | Existing Portal read views and scoped scheduling over approved synthetic data; mailbox draft projection is future real-mail design, not in phases 0-5 | No UI/cron permission escalation; operational and revocation tests |
 
-Phases 0 and 1 are implemented (see [What runs today](#what-runs-today-phase-1)); phases 2-5
-remain a plan. No model calls, DSPy/GEPA, conversion of real input, or services exist yet.
+Phases 0 and 1 are implemented, and Phase 2 runs with a fake LM only (see
+[What runs today](#what-runs-today-phases-1-2)); phases 3-5 remain a plan. No real model calls,
+GEPA, conversion of real input, or services exist yet.
 
 ## Synthetic-data tools and licensing
 
@@ -156,15 +158,17 @@ in the delivered workflow. It does not require the fictional personas or a mail 
 No existing PersonaDesk permissions are changed: ReplyOps registers only when a profile's
 plugin settings opt in.
 
-## What runs today (Phase 1)
+## What runs today (Phases 1-2)
 
-Code lives in `workshops/prompt-evolution-lab` (package `replyops`, standard library only,
-with its own `pyproject.toml` and `uv.lock`). PersonaDesk gains only an opt-in hook: the plugin
+Code lives in `workshops/prompt-evolution-lab` (package `replyops`, standard library only
+except the lazily imported Phase 2 DSPy worker, with its own `pyproject.toml` and `uv.lock`). PersonaDesk gains only an opt-in hook: the plugin
 setting `replyops: true` registers two read-only tools (`pd_ro_dataset_status`,
 `pd_ro_job_status`, metadata-only receipts) in a separate `replyops` toolset, a guard that
 restricts ReplyOps-bound profiles to those tools, and the operator-only `hermes replyops`
 commands. Without the setting nothing changes. The PersonaDesk job store gained a versioned
-migration so a job references either a legacy fixture or an approved ReplyOps snapshot.
+migration so a job references either a legacy fixture or an approved ReplyOps snapshot. Phase 2
+adds store methods for ReplyOps snapshot jobs only (atomic revisions and hash-bound reviews);
+legacy fixture jobs keep their single-draft lifecycle.
 
 - **Import** CSV, JSON (explicit `record_path`) or JSONL through an explicit field mapping
   into canonical records (stable IDs, thread linkage, UTC timestamps, content digests).
@@ -177,9 +181,39 @@ migration so a job references either a legacy fixture or an approved ReplyOps sn
   and pass identifier/secret pattern checks (regex heuristics; Presidio and copying gates
   arrive in Phase 3). A different authorized operator approves the exact records digest,
   which creates an immutable snapshot outside the private store.
-- **Fake draft**: a deterministic offline drafter writes an unsent draft for one approved
-  synthetic thread into the PersonaDesk job/draft/review ledger. Real, quarantined,
-  unapproved or modified data is refused with an explicit code. Nothing is sent.
+- **Fake draft** (Phase 1 baseline, kept as the fallback): a deterministic offline drafter
+  writes an unsent draft for one approved synthetic thread into the PersonaDesk
+  job/draft/review ledger. Real, quarantined, unapproved or modified data is refused with an
+  explicit code. Nothing is sent.
+
+Phase 2 adds, still offline:
+
+- **DSPy draft** (`draft`): two typed signatures, `PlanReply` -> `WriteReply` (DSPy 3.5.0,
+  pinned in the separate `dspy` dependency group and imported lazily, so the package still
+  loads in a Hermes environment without DSPy). The only LM is a deterministic in-process
+  **fake LM** (`lm: "fake"`): it answers from the prompt it receives, makes no network call and
+  loads no model, and its text is a placeholder. The output says nothing about draft quality.
+  The context is the target incoming message plus earlier messages of the same thread in an
+  approved synthetic snapshot; later messages (and same-timestamp siblings) are excluded. A
+  deterministic wrapper rejects invalid typed output, a `do_not_reply` plan, and any citation
+  outside that context, without retrying or repairing. Each draft records the program ID and
+  version, LM ID, input snapshot digest, context digest, cutoff and cited message IDs.
+- **Revise, review, history**: every revision is retained. `revise` must name the latest
+  revision's hash (optimistic concurrency); a stale or unknown hash is rejected, never merged.
+  `review` approves or rejects exactly the presented hash; a later revision re-opens the job,
+  so an earlier approval no longer applies (`approval_valid` in receipts). Operator edits are
+  treated as real text and are never learning material. `history` lists revisions, reviews
+  and corrections as metadata only.
+- **Corrections** (`correct`): correction text is real by default and is stored only in the
+  private quarantine, not used as feedback until Phase 3 conversion exists. Only an explicit
+  `synthetic` declaration by the authorized submitting operator, confirming the text's
+  SHA-256 and passing the provenance/license and identifier/secret checks, enters the
+  synthetic feedback ledger. A failed declaration is quarantined as real.
+- **Purge** (`purge`): deletes a quarantined real import (registry rows and private records)
+  or a quarantined correction after the operator confirms its digest. The audit entry keeps
+  only the actor, handle and outcome.
+- Model-callable tools are unchanged: `pd_ro_job_status` additionally reports the revision
+  number, the review decision's hash binding and `approval_valid`, still metadata only.
 
 Setup and checks (start at the repository root):
 
@@ -199,12 +233,20 @@ a declaration it is still classified real and quarantined. To exercise the synth
 `digest <file>`, then `import <file> --mapping ... --declare synthetic --confirm-digest
 <sha256> --provenance fixtures/demo-provenance.json`; a second operator runs
 `approve <dataset> --confirm-digest <records_digest>`; then `fake-draft <dataset> --thread
-<thread-id>`, `show <job>` and `review <job>`. Inside Hermes the same commands run as
+<thread-id>` (Phase 1) or `draft <dataset> --thread <thread-id> [--message <message-id>]`
+(Phase 2, fake LM), then `show <job>`, `revise <job> --expected-hash <hash> --body-file <file>`,
+`review <job> --draft-hash <hash> --decision approve|reject`, `history <job>`,
+`correct <job> --draft-hash <hash> --text-file <file> --reason-code <code>` and
+`purge <handle> --confirm-digest <digest>`. Inside Hermes the same commands run as
 `hermes -p <profile> replyops ...`. Runtime state stays in the git-ignored
 `workshops/prompt-evolution-lab/artifacts/` folder.
 
-Not yet implemented: conversion of real input, Presidio/copying/review gates, DSPy drafting,
-replay, GEPA, Portal views, and any mailbox access.
+`draft` needs DSPy, so it runs from this workshop's environment; inside a Hermes environment
+without DSPy it fails with `DSPY_UNAVAILABLE`.
+
+Not yet implemented: any real or hosted model call (including the Phase 2 approved-model
+smoke), conversion of real input or corrections, Presidio/copying/review gates, replay, GEPA,
+Portal views, and any mailbox access.
 
 ## Registration check
 
@@ -226,5 +268,6 @@ hosted inference consent covers approved synthetic content only.
 Use approved local storage and separately approved endpoints; publish only original
 fictional fixtures and reviewed aggregates. The proposal does not access any actual mailbox.
 Synthetic generation does not remove source rights, consent, confidentiality, or deletion
-obligations automatically. Only Phase 1 is implemented: real imports stay quarantined, and no
-conversion or privacy gate has run on real data.
+obligations automatically. Only phases 0-1 and the fake-LM part of Phase 2 are implemented:
+real imports and corrections stay quarantined, and no conversion or privacy gate has run on
+real data.

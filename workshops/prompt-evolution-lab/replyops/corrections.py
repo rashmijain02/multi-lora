@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+"""Operator corrections (default real) and retention purges.
+
+Corrections follow the same classification rule as imports (SYNTHETIC_DATA.md section 1):
+
+* omitted declaration or explicit ``real`` -> the text is stored only in the private
+  quarantine (``private/<account>/corrections``) and is not feedback/learning material until
+  Phase 3 conversion exists;
+* explicit ``synthetic`` by the authorized submitting operator, confirming the SHA-256 of the
+  exact text bytes and supplying a provenance manifest, is validated (provenance/license plus
+  identifier/secret patterns). Only a passing declaration enters the synthetic feedback
+  ledger (``feedback/<account>``); a failing one is quarantined as real and refused.
+
+Unknown or repeated declaration values are rejected. A correction is bound to the exact draft
+revision hash it corrects. Purge deletes a quarantined real import or a quarantined correction
+(registry rows and private files); its audit entry records only the actor, handle, and outcome.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import uuid
+from typing import Any
+
+from .drafter import owned_job
+from .errors import ReplyOpsError
+from .records import canonical_json, digest_json, normalize_text, sha256_bytes
+from .registry import Workspace, atomic_write, now
+from .service import parse_declaration
+from .validation import scan_text, validate_provenance
+
+# PROPOSAL.md section 4 "Feedback contract".
+REASON_CODES = ("factual_correction", "missing_answer", "unsafe_commitment", "tone",
+                "formatting", "temporary_preference", "workflow_error")
+MAX_CORRECTION_BYTES = 20000
+
+
+def correction_view(row: dict[str, Any]) -> dict[str, Any]:
+    """Metadata only: never the correction text."""
+    view = {k: row[k] for k in ("correction_id", "job_id", "draft_hash", "operator",
+                                "submitted_at", "reason_code", "text_digest", "input_class",
+                                "class_source", "stage")}
+    view["blocking_codes"] = json.loads(row["blocking_codes"])
+    return view
+
+
+def corrections_for_job(ws: Workspace, account_id: str, job_id: str) -> list[dict[str, Any]]:
+    rows = ws.conn.execute(
+        "SELECT * FROM corrections WHERE account_id = ? AND job_id = ?"
+        " ORDER BY submitted_at, correction_id", (account_id, job_id)).fetchall()
+    return [correction_view(dict(r)) for r in rows]
+
+
+def submit_correction(
+    ws: Workspace, store: Any, *, principal: str, account_id: str, job_id: str,
+    draft_hash: str, data: bytes, reason_code: str, declare: str | None = None,
+    confirm_digest: str | None = None, provenance: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    ws.authorize(principal, account_id, "correct", job_id)
+    owned_job(store, job_id, account_id)
+
+    def deny(code: str, message: str) -> ReplyOpsError:
+        ws.audit(principal, account_id, "correct", job_id, "denied", code)
+        return ReplyOpsError(code, message)
+
+    declared = parse_declaration(declare)
+    if reason_code not in REASON_CODES:
+        raise deny("UNKNOWN_REASON_CODE", f"reason_code must be one of {list(REASON_CODES)}.")
+    if not any(d["artifact_hash"] == draft_hash for d in store.drafts(job_id)):
+        raise deny("UNKNOWN_DRAFT_HASH", "The correction must name a revision of this job.")
+    if len(data) > MAX_CORRECTION_BYTES:
+        raise deny("CORRECTION_TOO_LARGE", "The correction exceeds the size limit.")
+    try:
+        text = normalize_text(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise deny("INVALID_ENCODING", "Correction text must be UTF-8.") from None
+    if not text.strip():
+        raise deny("EMPTY_CORRECTION", "The correction text is empty.")
+    text_digest = sha256_bytes(data)
+    if declared is not None and confirm_digest != text_digest:
+        raise deny("DECLARATION_UNCONFIRMED",
+                   "An explicit declaration must confirm the text's SHA-256 digest.")
+
+    codes: list[str] = []
+    report_digest = provenance_digest = None
+    if declared == "synthetic":
+        codes = sorted(set(validate_provenance(provenance)) | set(scan_text(text)))
+        report_digest = digest_json({"codes": codes})
+        provenance_digest = digest_json(provenance) if isinstance(provenance, dict) else None
+    accepted = declared == "synthetic" and not codes
+    correction_id = "cor-" + uuid.uuid4().hex[:12]
+    stamp = now()
+    if accepted:
+        input_class, stage, blocking = "synthetic", "synthetic_feedback", []
+        path = ws.feedback_path(account_id, correction_id)
+    else:
+        input_class, stage = "real", "quarantined"
+        blocking = (["SYNTHETIC_DECLARATION_REJECTED", *codes] if declared == "synthetic"
+                    else ["REAL_INPUT_QUARANTINED"])
+        path = ws.private_correction_path(account_id, correction_id)
+    record = {"schema": "replyops.correction/1", "correction_id": correction_id,
+              "account_id": account_id, "job_id": job_id, "draft_hash": draft_hash,
+              "reason_code": reason_code, "input_class": input_class, "text": text,
+              "text_digest": text_digest, "provenance": provenance if accepted else None}
+    stored = canonical_json(record).encode("utf-8")
+    atomic_write(path, stored)
+    try:
+        ws.conn.execute(
+            "INSERT INTO corrections (correction_id, account_id, job_id, draft_hash, operator,"
+            " submitted_at, reason_code, text_digest, input_class, class_source, stage,"
+            " blocking_codes, provenance_digest, report_digest, store_digest)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (correction_id, account_id, job_id, draft_hash, principal, stamp, reason_code,
+             text_digest, input_class, "default" if declared is None else "explicit", stage,
+             json.dumps(blocking), provenance_digest, report_digest, sha256_bytes(stored)))
+        ws.conn.commit()
+    except BaseException:
+        ws.conn.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    if declared == "synthetic" and not accepted:
+        ws.audit(principal, account_id, "correct", correction_id, "rejected",
+                 "SYNTHETIC_DECLARATION_REJECTED")
+        raise ReplyOpsError(
+            "SYNTHETIC_DECLARATION_REJECTED",
+            "Synthetic declaration failed validation; the correction is quarantined as real.",
+            {"correction_id": correction_id, "codes": codes})
+    ws.audit(principal, account_id, "correct", correction_id, stage)
+    return {"ok": True, **correction_view(dict(ws.conn.execute(
+        "SELECT * FROM corrections WHERE correction_id = ?", (correction_id,)).fetchone())),
+        "note": ("Declared synthetic and validated: recorded in the synthetic feedback ledger."
+                 if accepted else "Treated as real: quarantined privately; not used as "
+                 "feedback until Phase 3 conversion.")}
+
+
+def synthetic_feedback(ws: Workspace, account_id: str) -> list[dict[str, Any]]:
+    """The only read path for future learning: validated synthetic corrections only."""
+    rows = ws.conn.execute(
+        "SELECT * FROM corrections WHERE account_id = ? AND input_class = 'synthetic'"
+        " AND stage = 'synthetic_feedback' ORDER BY submitted_at, correction_id",
+        (account_id,)).fetchall()
+    out = []
+    for row in rows:
+        data = ws.feedback_path(account_id, row["correction_id"]).read_bytes()
+        if sha256_bytes(data) != row["store_digest"]:
+            raise ReplyOpsError("DIGEST_MISMATCH", "Feedback record changed after validation.")
+        out.append(json.loads(data))
+    return out
+
+
+# ---- retention ---------------------------------------------------------------------------
+def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
+          confirm_digest: str | None) -> dict[str, Any]:
+    """Delete a quarantined real import (``imp-``) or quarantined correction (``cor-``)."""
+    ws.authorize(principal, account_id, "purge", handle)
+
+    def deny(code: str, message: str) -> ReplyOpsError:
+        ws.audit(principal, account_id, "purge", handle, "denied", code)
+        return ReplyOpsError(code, message)
+
+    if handle.startswith("cor-"):
+        row = ws.conn.execute("SELECT * FROM corrections WHERE correction_id = ?"
+                              " AND account_id = ?", (handle, account_id)).fetchone()
+        if row is None:
+            raise deny("UNKNOWN_HANDLE", "No such correction for this account.")
+        if row["stage"] != "quarantined" or row["input_class"] != "real":
+            raise deny("NOT_QUARANTINED", "Only quarantined real corrections can be purged.")
+        if confirm_digest != row["text_digest"]:
+            raise deny("PURGE_UNCONFIRMED", "Purge must confirm the correction's text digest.")
+        target = ws.private_correction_path(account_id, handle)
+        statements = [("DELETE FROM corrections WHERE correction_id = ?", (handle,))]
+    else:
+        try:
+            item = ws.get_import(handle, account_id)
+        except ReplyOpsError as exc:
+            raise deny(exc.code, str(exc)) from None
+        if item["input_class"] != "real" or item["stage"] != "quarantined":
+            raise deny("NOT_QUARANTINED", "Only quarantined real imports can be purged.")
+        if confirm_digest != item["file_digest"]:
+            raise deny("PURGE_UNCONFIRMED", "Purge must confirm the import's file digest.")
+        target = ws.private_records_path(account_id, handle).parent
+        statements = [(f"DELETE FROM {table} WHERE import_id = ?", (handle,))
+                      for table in ("validations", "declarations", "snapshots", "imports")]
+    # Move the private files aside first so a failed registry delete can be undone.
+    tomb = target.with_name(f".purging-{target.name}")
+    moved = target.exists()
+    if moved:
+        target.rename(tomb)
+    try:
+        for sql, params in statements:
+            ws.conn.execute(sql, params)
+        ws.conn.commit()
+    except BaseException:
+        ws.conn.rollback()
+        if moved:
+            tomb.rename(target)
+        raise
+    if moved:
+        if tomb.is_dir():
+            shutil.rmtree(tomb)
+        else:
+            tomb.unlink()
+    ws.audit(principal, account_id, "purge", handle, "purged")
+    return {"ok": True, "purged": handle,
+            "note": "Registry rows and private files were deleted; the audit keeps no content."}

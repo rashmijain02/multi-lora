@@ -5,11 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "replyops-lab"
 version = "0.1.0"
-description = "ReplyOps Phase 1: governed email import, explicit synthetic declaration, offline fake drafts on PersonaDesk"
+description = "ReplyOps Phases 1-2: governed email import, explicit synthetic declaration, offline DSPy drafting (fake LM), revisions and reviews on PersonaDesk"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11,<3.15"
-# The replyops package is standard-library only so it can load inside the Hermes environment.
+# The replyops package is standard-library only so it can load inside the Hermes environment
+# (DSPy is the separate, lazily imported "dspy" dependency group below).
 # PersonaDesk supplies the shared job/draft/review ledger for the standalone CLI and tests.
 dependencies = ["personadesk-workshop"]
 
@@ -18,9 +19,12 @@ replyops = "replyops.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.15,<1"]
+# The Phase 2 drafting worker. Kept out of [project] dependencies so the replyops package stays
+# standard-library only inside the Hermes environment; ``replyops draft`` imports DSPy lazily.
+dspy = ["dspy==3.5.0"]
 
 [tool.uv]
-default-groups = ["dev"]
+default-groups = ["dev", "dspy"]
 
 [tool.uv.sources]
 personadesk-workshop = { path = "../personal-agent-multilora", editable = true }

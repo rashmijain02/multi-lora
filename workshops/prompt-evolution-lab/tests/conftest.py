@@ -155,3 +155,16 @@ def approved_dataset(ws, rows=None):
     return approve_import(ws, principal="bob", account_id=DEMO,
                           import_id=pending["dataset_id"],
                           confirm_digest=pending["records_digest"])
+
+
+FUTURE_BODY = "The courier confirmed Thursday afternoon; hidden-future-answer."
+TARGET = "<m3@mailbox.replyops.test>"
+FUTURE = "<m4@mailbox.replyops.test>"
+
+
+def rows_with_future_reply() -> list[dict[str, str]]:
+    """Phase 2 thread: m1 in, m2 out, m3 in (target), m4 out (the later, hidden answer)."""
+    return [*thread_rows(), {
+        "Message-ID": FUTURE, "In-Reply-To": TARGET, "From": OWNER,
+        "To": "dana.lee@client.replyops.test", "Date": "2026-11-03T12:00:00+00:00",
+        "Subject": "Re: Delivery window", "Body": FUTURE_BODY}]

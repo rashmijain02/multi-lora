@@ -63,6 +63,61 @@ def test_cli_full_flow_offline(run, tmp_path, no_network):
     assert no_network == []  # the autouse guard also fails the test on any attempt
 
 
+def test_cli_phase2_draft_revise_review_correct_purge(run, tmp_path):
+    from conftest import FUTURE_BODY, rows_with_future_reply
+
+    export = tmp_path / "fictional-export.csv"
+    export.write_bytes(csv_bytes(rows_with_future_reply()))
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text(json.dumps(CSV_MAPPING), encoding="utf-8")
+    provenance = tmp_path / "provenance.json"
+    provenance.write_text(json.dumps(PROVENANCE), encoding="utf-8")
+    _, digest = run("alice", "digest", str(export))
+    _, pending = run("alice", "import", str(export), "--mapping", str(mapping), "--declare",
+                     "synthetic", "--confirm-digest", digest["sha256"], "--provenance",
+                     str(provenance))
+    dataset = pending["dataset_id"]
+    run("bob", "approve", dataset, "--confirm-digest", pending["records_digest"])
+
+    code, job = run("alice", "draft", dataset, "--thread", THREAD_ROOT)
+    assert code == 0 and job["status"] == "awaiting_review"
+    assert job["draft"]["writer"]["lm"] == "fake"
+    code, shown = run("alice", "show", job["job_id"])
+    assert FUTURE_BODY not in json.dumps(shown)
+    r1 = shown["draft"]["artifact_hash"]
+
+    body = tmp_path / "revision.txt"
+    body.write_text("Hello Dana,\n\nThe window is being confirmed.\n", encoding="utf-8")
+    code, revised = run("alice", "revise", job["job_id"], "--expected-hash", r1, "--body-file",
+                        str(body))
+    assert code == 0 and revised["draft"]["revision"] == 2
+    code, stale = run("bob", "revise", job["job_id"], "--expected-hash", r1, "--body-file",
+                      str(body))
+    assert code == 2 and stale["error"] == "STALE_REVISION"
+    code, refused = run("bob", "review", job["job_id"], "--draft-hash", r1, "--decision",
+                        "approve")
+    assert code == 2 and refused["error"] == "STALE_REVISION"
+    code, reviewed = run("bob", "review", job["job_id"], "--draft-hash",
+                         revised["draft"]["artifact_hash"], "--decision", "approve")
+    assert code == 0 and reviewed["job"]["approval_valid"] is True
+
+    text = tmp_path / "correction.txt"
+    text.write_bytes(b"Say the depot reference is 4471.")
+    code, correction = run("alice", "correct", job["job_id"], "--draft-hash", r1,
+                           "--text-file", str(text), "--reason-code", "factual_correction")
+    assert code == 0 and correction["stage"] == "quarantined"
+    code, history = run("alice", "history", job["job_id"])
+    assert code == 0 and [r["revision"] for r in history["revisions"]] == [1, 2]
+    assert [c["correction_id"] for c in history["corrections"]] == [
+        correction["correction_id"]]
+    assert "4471" not in json.dumps(history)
+    code, purged = run("alice", "purge", correction["correction_id"], "--confirm-digest",
+                       correction["text_digest"])
+    assert code == 0 and purged["purged"] == correction["correction_id"]
+    code, history = run("alice", "history", job["job_id"])
+    assert history["corrections"] == []
+
+
 @pytest.fixture
 def no_network_expected(no_network):
     yield
