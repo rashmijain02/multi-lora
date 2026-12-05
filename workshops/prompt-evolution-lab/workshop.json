@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": "prompt-evolution-lab",
+  "order": 11,
+  "label": "Theme G (provisional)",
+  "title": "ReplyOps: Personal Email Drafting and Continuous Improvement",
+  "summary": "Bring CSV/JSON email history, build personal drafts, and generate approved synthetic emails before any DSPy/GEPA optimization. MIT original materials; permissive toolchain, local privacy gates, replay, and consented improvement. Framework proposal only; no runtime or sending implemented.",
+  "status": "planned",
+  "optional": true,
+  "hardware": "CPU for file import and offline checks; approved local or hosted model endpoints for future drafting",
+  "builds_on": [
+    "personal-agent-multilora",
+    "persona-portal"
+  ],
+  "docs": [
+    {
+      "path": "README.md",
+      "title": "Bring-your-own-email framework and advanced labs"
+    },
+    {
+      "path": "PROPOSAL.md",
+      "title": "Drafting, replay, and continuous-improvement architecture"
+    },
+    {
+      "path": "SYNTHETIC_DATA.md",
+      "title": "Mandatory synthetic generation, privacy gates, and licenses"
+    },
+    {
+      "path": "HERMES_INTEGRATION.md",
+      "title": "Hermes-first phased integration on PersonaDesk"
+    }
+  ],
+  "readiness": [
+    {
+      "label": "Planning prompt available (not runtime readiness)",
+      "path": "workshops/prompt-evolution-lab/prompts/planning-agent.md"
+    }
+  ],
+  "commands": [
+    {
+      "kind": "check",
+      "label": "Validate Workshop Hub manifests",
+      "cwd": ".",
+      "run": "python ux-workspace\\hub\\hub_sidecar.py --check",
+      "note": "Validates workshop registration only; does not run DSPy or call any model."
+    }
+  ],
+  "prompts": [
+    {
+      "label": "Design a synthetic-first email workflow",
+      "prompt": "Use docs/prompt-evolution-lab/PROPOSAL.md and SYNTHETIC_DATA.md to plan ReplyOps for an authorized CSV/JSON/JSONL email export through Hermes/PersonaDesk from phase 1 (see HERMES_INTEGRATION.md), treating input as real unless the authorized operator explicitly declares it synthetic: map fields, keep real mail local, synthesize fictional threads with approved permissively licensed tools, pass privacy/quality/license gates, then run synthetic-only DSPy/GEPA. Preserve replay cutoffs, consent, owner approval, and rollback. Never treat synthetic data as automatically anonymous or openly licensed, inspect private data, send mail, or claim unimplemented commands work."
+    }
+  ],
+  "extensions": []
+}
