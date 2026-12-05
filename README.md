@@ -167,6 +167,24 @@ a local small-model selector. It includes recent research, eight labs, a fiction
 scenario, and unattended shadow-mode workflows under fixed budgets. It is not implemented
 and does not authorize autonomous merges.
 
+[ReplyOps / Prompt Evolution Lab](docs/prompt-evolution-lab/PROPOSAL.md) proposes a
+reusable framework for users' own CSV/JSON/JSONL email exports: personalized reply drafts
+for approved synthetic counterparts of imported mail (real-mail drafting is a future design;
+not in phases 0-5),
+versioned user revisions, point-in-time historical replay, and consented continuous
+improvement through Hermes/PersonaDesk and DSPy/GEPA. It is local-first, with optional connectors and an enterprise
+qualification tier rather than a dependency on fictional personas or a particular provider.
+The [Hermes-first phase plan](docs/prompt-evolution-lab/HERMES_INTEGRATION.md) builds on
+existing identity, job/review, feedback and release controls from the first vertical slice.
+Input defaults to real and must pass [synthetic conversion and approval](docs/prompt-evolution-lab/SYNTHETIC_DATA.md)
+before downstream use. An explicit synthetic declaration skips regeneration only, not validation.
+Original ReplyOps materials are MIT-licensed,
+with a permissive-only dependency policy (pinned dependency closure not yet audited; upstream
+licenses checked) and separate rights for imported/derived data.
+The [workshop guide](docs/prompt-evolution-lab/README.md) defines six advanced labs and a
+two-week capstone. Actual sending is disabled in the core design. "Theme G" is provisional;
+the framework, UI, connectors, and benchmarks are not implemented.
+
 ### Personal-learning publication policy
 
 These proposed workshops are for personal, noncommercial learning, with code and learning
