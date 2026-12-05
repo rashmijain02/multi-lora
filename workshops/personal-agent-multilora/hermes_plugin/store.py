@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .evidence import content_hash
+from .migrations import SOURCE_FIXTURE, SOURCE_REPLYOPS_SNAPSHOT, migrate
 
 STATE_DB_ENV = "PERSONADESK_STATE_DB"
 SCHEMA = """
@@ -99,6 +100,7 @@ class Store:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
         self.conn.commit()
+        migrate(self.conn)  # versioned steps on top of the original (version 0) schema
 
     @property
     def path(self) -> str | None:
@@ -109,25 +111,42 @@ class Store:
     # ---- jobs -------------------------------------------------------------------------
     def create_job(
         self, *, source_key: str, principal: str, client_id: str, profile: str,
-        fixture_id: str, task: str, release_id: str | None,
+        fixture_id: str | None = None, task: str, release_id: str | None,
+        source_type: str = SOURCE_FIXTURE, source_ref: str | None = None,
+        source_digest: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        """Return ``(job, created)``. A repeated source key returns the existing job."""
+        """Return ``(job, created)``. A repeated source key returns the existing job.
+
+        A job's source is either a legacy fixture (``fixture_id``) or, for ReplyOps, an
+        approved snapshot reference (``source_ref`` plus its ``source_digest``).
+        """
+        if source_type == SOURCE_FIXTURE:
+            if not fixture_id or source_ref is not None or source_digest is not None:
+                raise ValueError("A fixture job needs fixture_id and no snapshot reference.")
+        elif source_type == SOURCE_REPLYOPS_SNAPSHOT:
+            if fixture_id is not None or not source_ref or not source_digest:
+                raise ValueError("A snapshot job needs source_ref and source_digest only.")
+        else:
+            raise ValueError(f"Unknown source_type {source_type!r}.")
         existing = self.conn.execute(
             "SELECT * FROM jobs WHERE source_key = ?", (source_key,)
         ).fetchone()
         if existing:
             job = dict(existing)
-            if (job["client_id"], job["fixture_id"], job["task"]) != (client_id, fixture_id, task):
+            same = (job["client_id"], job["fixture_id"], job["task"], job["source_type"],
+                    job["source_ref"], job["source_digest"])
+            if same != (client_id, fixture_id, task, source_type, source_ref, source_digest):
                 raise ValueError("source_key already used for a different request.")
             return job, False
         now = _now()
         job_id = "job-" + uuid.uuid4().hex[:12]
         self.conn.execute(
             "INSERT INTO jobs (job_id, source_key, principal, client_id, profile, fixture_id,"
-            " task, release_id, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+            " task, release_id, status, created_at, updated_at, source_type, source_ref,"
+            " source_digest)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
             (job_id, source_key, principal, client_id, profile, fixture_id, task, release_id,
-             now, now),
+             now, now, source_type, source_ref, source_digest),
         )
         self.conn.commit()
         return self.get_job(job_id), True

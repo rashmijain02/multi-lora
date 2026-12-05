@@ -1,7 +1,8 @@
 # Hermes-First Integration: Build on PersonaDesk in Phases
 
-**Status:** implementation plan grounded in the existing repository; no new tools or
-integration have been implemented or tested by this documentation change.
+**Status:** implementation plan grounded in the existing repository. Phases 0 and 1 are
+implemented and were checked against real Hermes v0.22.5 in an isolated home
+([evidence](evidence/phase-0.md)); phases 2-5 below remain design.
 **Decision:** Hermes is the agent harness from the first vertical slice. Extend PersonaDesk,
 not a standalone ReplyOps orchestrator that acquires a Hermes adapter at the end.
 DSPy is the typed model program and GEPA is a bounded optimizer behind trusted tools;
@@ -12,7 +13,7 @@ be one of the workshop's fictional personas or run a mail server. The library la
 directly testable without an agent; that does not make Hermes optional in the delivered workflow.
 All inputs default to real and must be converted before downstream use. Only an authorized
 explicit "already synthetic" declaration skips regeneration, never the validation/approval gates.
-Current work is spec/design only, not plugin implementation.
+Phase 1 (import, declaration, approval, fake draft) is implemented; later phases are design.
 
 Scope of the core design: drafts are produced only for approved synthetic counterparts of
 imported mail. Drafting replies to real incoming mail, projecting drafts into a real mailbox,

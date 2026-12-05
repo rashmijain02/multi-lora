@@ -4,10 +4,10 @@
   "order": 11,
   "label": "Theme G (provisional)",
   "title": "ReplyOps: Personal Email Drafting and Continuous Improvement",
-  "summary": "Bring CSV/JSON email history, build personal drafts, and generate approved synthetic emails before any DSPy/GEPA optimization. MIT original materials; permissive toolchain, local privacy gates, replay, and consented improvement. Framework proposal only; no runtime or sending implemented.",
-  "status": "planned",
+  "summary": "Bring CSV/JSON email history, build personal drafts, and approve synthetic emails before any DSPy/GEPA work. Phase 1 runs offline: import defaults to real and is quarantined; an operator-declared synthetic export is validated, approved by a second operator, and fake-drafted into the PersonaDesk ledger. No model calls, real-mail conversion, or sending.",
+  "status": "partial",
   "optional": true,
-  "hardware": "CPU for file import and offline checks; approved local or hosted model endpoints for future drafting",
+  "hardware": "CPU only for Phase 1 (import, validation, fake drafts); approved local or hosted model endpoints for future drafting",
   "builds_on": [
     "personal-agent-multilora",
     "persona-portal"
@@ -28,15 +28,65 @@
     {
       "path": "HERMES_INTEGRATION.md",
       "title": "Hermes-first phased integration on PersonaDesk"
+    },
+    {
+      "path": "evidence/phase-0.md",
+      "title": "Phase 0/1 evidence: baseline and real Hermes registration"
     }
   ],
   "readiness": [
     {
-      "label": "Planning prompt available (not runtime readiness)",
+      "label": "Planning prompt available",
       "path": "workshops/prompt-evolution-lab/prompts/planning-agent.md"
+    },
+    {
+      "label": "Python environment",
+      "path": "workshops/prompt-evolution-lab/.venv"
+    },
+    {
+      "label": "Operator allowlist (copy config/operators.example.json)",
+      "path": "workshops/prompt-evolution-lab/config/operators.json"
     }
   ],
   "commands": [
+    {
+      "kind": "setup",
+      "label": "Install",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv sync"
+    },
+    {
+      "kind": "check",
+      "label": "Unit and gate tests (offline, sockets blocked)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run pytest -q"
+    },
+    {
+      "kind": "check",
+      "label": "Lint",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run ruff check ."
+    },
+    {
+      "kind": "check",
+      "label": "PersonaDesk regression suite",
+      "cwd": "workshops/personal-agent-multilora",
+      "run": "uv run pytest -q",
+      "note": "Legacy fixture jobs and personas must pass unchanged after the job-store migration."
+    },
+    {
+      "kind": "try",
+      "label": "Import the fictional demo export (defaults to real, quarantined)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo import fixtures/demo-export.csv --mapping fixtures/demo-mapping.json",
+      "note": "Needs config/operators.json. Declaring synthetic needs --declare synthetic --confirm-digest <sha256> --provenance fixtures/demo-provenance.json; a different operator then runs approve."
+    },
+    {
+      "kind": "try",
+      "label": "List datasets (metadata only)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo list"
+    },
     {
       "kind": "check",
       "label": "Validate Workshop Hub manifests",

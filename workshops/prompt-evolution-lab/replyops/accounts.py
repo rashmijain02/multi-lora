@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+"""Account bindings and the operator allowlist.
+
+Mirrors PersonaDesk's identity model (``hermes_plugin/permissions.py``): the account comes from
+the *host* (the active Hermes profile), and the operator is the local OS account checked
+against ``config/operators.json`` (git-ignored). Nothing in an imported file, a mapping, or a
+tool argument can select an account, widen access, or act as an operator.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from .errors import PermissionDenied
+
+ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+ACCOUNTS_FILE = "accounts.json"
+OPERATORS_FILE = "operators.json"
+MODEL_TOOLS = ("pd_ro_dataset_status", "pd_ro_job_status")
+
+
+@dataclass(frozen=True)
+class Account:
+    account_id: str
+    hermes_profile: str
+    owned_addresses: tuple[str, ...]
+    tools: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Accounts:
+    version: str
+    accounts: dict[str, Account]
+
+    def get(self, account_id: str) -> Account:
+        account = self.accounts.get(account_id)
+        if account is None:
+            raise PermissionDenied(None, "Account is not provisioned for ReplyOps.")
+        return account
+
+    def for_profile(self, profile_name: str | None) -> Account:
+        """Bind the account from the active Hermes profile; unknown profiles get nothing."""
+        if not profile_name:
+            raise PermissionDenied(None, "No active Hermes profile; ReplyOps is disabled.")
+        for account in self.accounts.values():
+            if account.hermes_profile == profile_name:
+                return account
+        raise PermissionDenied(None, "Profile is not bound to a ReplyOps account.")
+
+    def is_bound_profile(self, profile_name: str | None) -> bool:
+        return any(a.hermes_profile == profile_name for a in self.accounts.values())
+
+
+def require_id(value: object, label: str) -> str:
+    if not isinstance(value, str) or not ID_PATTERN.match(value):
+        raise ValueError(f"{label} must match {ID_PATTERN.pattern}.")
+    return value
+
+
+def load_accounts(config: Path) -> Accounts:
+    raw = json.loads((config / ACCOUNTS_FILE).read_text(encoding="utf-8-sig"))
+    accounts: dict[str, Account] = {}
+    profiles: set[str] = set()
+    for account_id, item in raw["accounts"].items():
+        require_id(account_id, "account_id")
+        if not item.get("enabled"):
+            continue
+        profile = require_id(item["hermes_profile"], "hermes_profile")
+        if profile in profiles:
+            raise ValueError(f"Profile '{profile}' is mapped to more than one account.")
+        profiles.add(profile)
+        tools = tuple(item.get("tools", ()))
+        unknown = set(tools) - set(MODEL_TOOLS)
+        if unknown:
+            raise ValueError(f"Unknown ReplyOps tools for {account_id}: {sorted(unknown)}")
+        owned = tuple(str(a).strip().lower() for a in item.get("owned_addresses", ()))
+        accounts[account_id] = Account(account_id, profile, owned, tools)
+    return Accounts(version=str(raw["version"]), accounts=accounts)
+
+
+def load_operators(config: Path) -> dict[str, tuple[str, ...]]:
+    """Return ``{os_user: allowed account IDs}``. A missing file means nobody is allowed."""
+    path = config / OPERATORS_FILE
+    if not path.is_file():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    return {user: tuple(ids) for user, ids in raw.get("operators", {}).items()}
+
+
+def authorize_operator(operators: dict[str, tuple[str, ...]], principal: str,
+                       account_id: str) -> None:
+    if account_id not in operators.get(principal, ()):
+        raise PermissionDenied(
+            None, f"Operator may not act for this account. Add it to config/{OPERATORS_FILE}.")

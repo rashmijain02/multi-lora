@@ -1,0 +1,19 @@
+Message-ID,In-Reply-To,From,To,Cc,Date,Subject,Body
+<demo-001@mailbox.replyops.test>,,Rowan Pike <rowan.pike@harbor-supplies.test>,owner@mailbox.replyops.test,,2026-11-02T09:15:00+00:00,Delivery window for order SYN-1001,"Hi,
+
+Could you confirm the delivery window for order SYN-1001? Our loading dock is only staffed until 4pm.
+
+Thanks,
+Rowan"
+<demo-002@mailbox.replyops.test>,<demo-001@mailbox.replyops.test>,owner@mailbox.replyops.test,rowan.pike@harbor-supplies.test,,2026-11-02T10:02:00+00:00,Re: Delivery window for order SYN-1001,"Hi Rowan,
+
+Checking with the carrier now; I will confirm by tomorrow morning."
+<demo-003@mailbox.replyops.test>,<demo-002@mailbox.replyops.test>,Rowan Pike <rowan.pike@harbor-supplies.test>,owner@mailbox.replyops.test,ops@harbor-supplies.test,2026-11-03T08:30:00+00:00,Re: Delivery window for order SYN-1001,"Any update? If it helps, call the dock desk on 555-0142.
+
+Rowan"
+<demo-004@mailbox.replyops.test>,,Imani Cole <imani.cole@example.com>,owner@mailbox.replyops.test,,2026-11-04T14:20:00+00:00,Invoice SYN-INV-77 question,"Hello,
+
+Invoice SYN-INV-77 lists 12 units but the purchase order says 10. Which is correct? The portal link is https://portal.example.com/invoices/SYN-INV-77.
+
+Best,
+Imani"

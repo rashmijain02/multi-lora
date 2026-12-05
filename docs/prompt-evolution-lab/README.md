@@ -1,6 +1,8 @@
 # ReplyOps: Bring Your Own Email, Build Better Drafts
 
-**Status:** specification and design only; no runtime implementation requested or delivered.
+**Status:** Phases 0 and 1 implemented offline (no model calls, no sending); phases 2-5 remain
+design. See [What runs today](#what-runs-today-phase-1) and the
+[Phase 0/1 evidence](evidence/phase-0.md).
 **Theme:** personal email drafting, replay, and governed continuous improvement with DSPy/GEPA.
 "Theme G" remains a provisional label until its official wording is supplied.
 
@@ -77,8 +79,8 @@ consent filtering, creator/approver separation, immutable releases and rollback.
 | 4 | Bounded GEPA, independent evaluation and explicit DSPy release components | Passing evidence, separate approver, budget/consent checks and compatible rollback |
 | 5 | Existing Portal read views and scoped scheduling over approved synthetic data; mailbox draft projection is future real-mail design, not in phases 0-5 | No UI/cron permission escalation; operational and revocation tests |
 
-This is a plan for future implementation. No plugin code, runtime settings, model calls,
-new commands, or services are created by this specification update.
+Phases 0 and 1 are implemented (see [What runs today](#what-runs-today-phase-1)); phases 2-5
+remain a plan. No model calls, DSPy/GEPA, conversion of real input, or services exist yet.
 
 ## Synthetic-data tools and licensing
 
@@ -151,7 +153,58 @@ A justified decision not to promote the candidate can earn full credit.
 This workshop builds on the reviewed-draft and learning patterns in
 [PersonaDesk](../personal-agent-multilora/README.md) and requires its Hermes integration
 in the delivered workflow. It does not require the fictional personas or a mail server.
-No existing PersonaDesk permissions are changed by this specification.
+No existing PersonaDesk permissions are changed: ReplyOps registers only when a profile's
+plugin settings opt in.
+
+## What runs today (Phase 1)
+
+Code lives in `workshops/prompt-evolution-lab` (package `replyops`, standard library only,
+with its own `pyproject.toml` and `uv.lock`). PersonaDesk gains only an opt-in hook: the plugin
+setting `replyops: true` registers two read-only tools (`pd_ro_dataset_status`,
+`pd_ro_job_status`, metadata-only receipts) in a separate `replyops` toolset, a guard that
+restricts ReplyOps-bound profiles to those tools, and the operator-only `hermes replyops`
+commands. Without the setting nothing changes. The PersonaDesk job store gained a versioned
+migration so a job references either a legacy fixture or an approved ReplyOps snapshot.
+
+- **Import** CSV, JSON (explicit `record_path`) or JSONL through an explicit field mapping
+  into canonical records (stable IDs, thread linkage, UTC timestamps, content digests).
+  Malformed input rejects the whole file with record/field/reason codes, never values.
+- **Classify**: an omitted declaration means `real`; the data is held in a private,
+  git-ignored quarantine and blocked from drafting. Only the authorized importing operator
+  can declare `synthetic`, confirming the file's SHA-256 and supplying a provenance/license
+  manifest. File names, mapping keys and record fields never change the class.
+- **Validate and approve**: a declared-synthetic import must use reserved fictional domains
+  and pass identifier/secret pattern checks (regex heuristics; Presidio and copying gates
+  arrive in Phase 3). A different authorized operator approves the exact records digest,
+  which creates an immutable snapshot outside the private store.
+- **Fake draft**: a deterministic offline drafter writes an unsent draft for one approved
+  synthetic thread into the PersonaDesk job/draft/review ledger. Real, quarantined,
+  unapproved or modified data is refused with an explicit code. Nothing is sent.
+
+Setup and checks (start at the repository root):
+
+```powershell
+Set-Location workshops/prompt-evolution-lab
+uv sync
+uv run pytest -q             # gate tests; outbound sockets are blocked in every test
+uv run ruff check .
+Copy-Item config/operators.example.json config/operators.json   # then set the OS user names
+uv run replyops --profile ro-demo import fixtures/demo-export.csv --mapping fixtures/demo-mapping.json
+uv run replyops --profile ro-demo list
+```
+
+The demo export (`fixtures/demo-export.csv`, with its mapping and provenance manifest) is
+original fictional MIT material on reserved `.test` and `example.com` names. Imported without
+a declaration it is still classified real and quarantined. To exercise the synthetic path:
+`digest <file>`, then `import <file> --mapping ... --declare synthetic --confirm-digest
+<sha256> --provenance fixtures/demo-provenance.json`; a second operator runs
+`approve <dataset> --confirm-digest <records_digest>`; then `fake-draft <dataset> --thread
+<thread-id>`, `show <job>` and `review <job>`. Inside Hermes the same commands run as
+`hermes -p <profile> replyops ...`. Runtime state stays in the git-ignored
+`workshops/prompt-evolution-lab/artifacts/` folder.
+
+Not yet implemented: conversion of real input, Presidio/copying/review gates, DSPy drafting,
+replay, GEPA, Portal views, and any mailbox access.
 
 ## Registration check
 
@@ -161,8 +214,8 @@ From the repository root using an existing Python environment:
 python ux-workspace\hub\hub_sidecar.py --check
 ```
 
-This validates Hub registration only, not the unimplemented framework. No import, drafting,
-optimization, mailbox, or deployment command is advertised as runnable yet.
+This validates Hub registration only. Real Hermes discovery and registration were checked
+separately in an isolated Hermes home; see the [Phase 0/1 evidence](evidence/phase-0.md).
 
 ## Privacy and publication
 
@@ -173,4 +226,5 @@ hosted inference consent covers approved synthetic content only.
 Use approved local storage and separately approved endpoints; publish only original
 fictional fixtures and reviewed aggregates. The proposal does not access any actual mailbox.
 Synthetic generation does not remove source rights, consent, confidentiality, or deletion
-obligations automatically. The framework remains unimplemented; no privacy gate has run on real data.
+obligations automatically. Only Phase 1 is implemented: real imports stay quarantined, and no
+conversion or privacy gate has run on real data.

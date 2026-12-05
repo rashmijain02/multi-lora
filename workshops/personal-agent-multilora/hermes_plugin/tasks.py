@@ -203,6 +203,8 @@ def run_job(
 ) -> dict[str, Any]:
     """Execute a queued job synchronously and return the final job record."""
     job_id = job["job_id"]
+    if job.get("source_type", "fixture") != "fixture":
+        raise WorkerFailed(f"{job_id} is not a fixture job; the Hermes worker cannot run it.")
     with global_lock(lock_dir):
         store.transition(job_id, "running")
         token = secrets.token_urlsafe(24)

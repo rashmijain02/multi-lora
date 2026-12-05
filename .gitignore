@@ -40,3 +40,7 @@ workshops/slm-task-models/runs/
 /workshops/email-reply/input/
 /workshops/email-reply/output/
 unsloth_compiled_cache/
+# ReplyOps (prompt-evolution-lab): private import store, snapshots, ledgers, and the isolated
+# Hermes home used for registration evidence stay local; so does the operator allowlist.
+workshops/prompt-evolution-lab/artifacts/
+workshops/prompt-evolution-lab/config/operators.json

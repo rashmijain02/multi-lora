@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+"""Deterministic offline fake drafter, recorded through PersonaDesk's job/draft/review ledger.
+
+Phase 1 drafts only threads inside an approved synthetic snapshot. A dataset that is real,
+quarantined, pending approval, or whose snapshot changed after approval is refused with an
+explicit code. The drafter makes no model or network call and nothing is ever sent: the result
+is an unsent draft awaiting operator review.
+
+``store`` is PersonaDesk's ``hermes_plugin.store.Store`` (passed in, so this module does not
+import the plugin). Jobs use ``source_type='replyops_snapshot'`` with ``fixture_id`` NULL.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .errors import PermissionDenied, ReplyOpsError
+from .records import EmailMessage, sha256_bytes
+from .registry import Snapshot, Workspace
+
+SOURCE_TYPE = "replyops_snapshot"
+TASK = "draft_reply"
+WRITER = {"backend": "replyops-fake", "version": "1", "model": None, "network": False}
+BLOCKED_ACTIONS = ["send_email"]
+
+
+def resolve_snapshot(ws: Workspace, account_id: str, dataset_id: str) -> Snapshot:
+    """Map a dataset handle to its approved snapshot, refusing everything else explicitly."""
+    item = ws.get_import(dataset_id, account_id)
+    if item["input_class"] != "synthetic":
+        raise ReplyOpsError("REAL_INPUT_QUARANTINED",
+                            "Real/default input is quarantined and cannot be drafted.")
+    snapshot = ws.snapshot_for_import(dataset_id)
+    if item["stage"] != "approved" or snapshot is None:
+        raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY",
+                            "Dataset has no approved synthetic snapshot yet.")
+    return ws.load_snapshot(account_id, snapshot["snapshot_id"])
+
+
+def _greeting_name(address: str) -> str:
+    local = address.split("@", 1)[0]
+    first = local.replace("_", ".").replace("-", ".").split(".")[0]
+    return first[:1].upper() + first[1:] if first else "there"
+
+
+def fake_draft_text(message: EmailMessage) -> str:
+    """Deterministic text derived only from the approved synthetic message."""
+    subject = message.subject.strip() or "your message"
+    marker = sha256_bytes(message.content_digest.encode("ascii"))[:8]
+    return (
+        f"Hello {_greeting_name(message.from_addr)},\n\n"
+        f"Thank you for your message about \"{subject}\". I have read it and will follow up "
+        "once I have checked the details.\n\n"
+        "Best regards,\n\n"
+        f"[ReplyOps offline fake draft {marker}: generated without a model; not sent.]"
+    )
+
+
+def draft_thread(
+    ws: Workspace, store: Any, *, principal: str, account_id: str, dataset_id: str,
+    thread_id: str,
+) -> dict[str, Any]:
+    ws.authorize(principal, account_id, "fake_draft", dataset_id)
+    account = ws.accounts.get(account_id)
+    try:
+        snapshot = resolve_snapshot(ws, account_id, dataset_id)
+    except ReplyOpsError as exc:
+        ws.audit(principal, account_id, "fake_draft", dataset_id, "denied", exc.code)
+        raise
+    messages = snapshot.thread(thread_id)
+    if not messages:
+        raise ReplyOpsError("UNKNOWN_THREAD", "No such thread in the approved snapshot.")
+    incoming = [m for m in messages if m.direction != "outbound"]
+    if not incoming:
+        raise ReplyOpsError("NO_INCOMING_MESSAGE", "Thread has no incoming message to answer.")
+    target = incoming[-1]
+    source_ref = f"{snapshot.snapshot_id}#{thread_id}"
+    job, created = store.create_job(
+        source_key=f"replyops:{account_id}:{source_ref}:{TASK}", principal=principal,
+        client_id=account_id, profile=account.hermes_profile, task=TASK, release_id=None,
+        source_type=SOURCE_TYPE, source_ref=source_ref, source_digest=snapshot.snapshot_digest)
+    if job["status"] == "queued":
+        store.transition(job["job_id"], "running")
+        try:
+            store.save_draft(
+                job_id=job["job_id"], client_id=account_id, body=fake_draft_text(target),
+                evidence=[{"kind": SOURCE_TYPE, "snapshot_id": snapshot.snapshot_id,
+                           "snapshot_digest": snapshot.snapshot_digest, "thread_id": thread_id,
+                           "message_id": target.message_id,
+                           "content_digest": target.content_digest}],
+                uncertainties=["Offline fake draft: placeholder text, not a real answer."],
+                blocked_actions=list(BLOCKED_ACTIONS), writer=dict(WRITER))
+            job = store.transition(job["job_id"], "awaiting_review")
+        except Exception:
+            store.transition(job["job_id"], "failed", error="fake drafter failed")
+            raise
+    ws.audit(principal, account_id, "fake_draft", dataset_id, job["status"])
+    return {"ok": True, "created": created, **job_receipt(store, job)}
+
+
+def job_receipt(store: Any, job: dict[str, Any]) -> dict[str, Any]:
+    """Metadata-only job view: never the draft body or any message text."""
+    draft = store.latest_draft(job["job_id"])
+    receipt = {k: job[k] for k in ("job_id", "status", "task", "source_type", "source_ref",
+                                   "source_digest", "created_at", "updated_at")}
+    if draft is not None:
+        receipt["draft"] = {k: draft[k] for k in ("draft_id", "revision", "artifact_hash")}
+        receipt["draft"]["writer"] = draft["writer"]
+    return receipt
+
+
+def owned_job(store: Any, job_id: str, account_id: str) -> dict[str, Any]:
+    try:
+        job = store.get_job(job_id)
+    except KeyError:
+        raise ReplyOpsError("UNKNOWN_HANDLE", "No such job for this account.") from None
+    if job.get("source_type") != SOURCE_TYPE or job["client_id"] != account_id:
+        raise PermissionDenied("UNKNOWN_HANDLE", "No such job for this account.")
+    return job

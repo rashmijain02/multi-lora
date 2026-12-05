@@ -1,0 +1,7 @@
+{
+  "_comment": "Copy to config/operators.json (ignored by Git). Map each local OS account name to the ReplyOps accounts it may operate. Approving a synthetic import needs a second operator: the importer cannot approve their own import.",
+  "operators": {
+    "your-os-username": ["ro-demo-owner"],
+    "second-reviewer-os-username": ["ro-demo-owner"]
+  }
+}
