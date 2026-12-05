@@ -217,6 +217,9 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
 
     if command == "retry":
         job = _owned_job(store, args.job, grant.client_id)
+        if job.get("source_type", "fixture") != "fixture":
+            # ReplyOps addition (MIT): never re-queue a snapshot job for the Hermes worker.
+            raise ValueError("Only fixture jobs can be retried; this job is a ReplyOps job.")
         if job["status"] != "queued":
             store.transition(job["job_id"], "queued")
         job = run_job(store=store, job=store.get_job(job["job_id"]), grant=grant,

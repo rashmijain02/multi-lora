@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from .errors import PermissionDenied, ReplyOpsError
-from .records import EmailMessage, sha256_bytes
+from .records import EmailMessage, canonical_json, sha256_bytes
 from .registry import Snapshot, Workspace
 
 SOURCE_TYPE = "replyops_snapshot"
@@ -36,6 +36,17 @@ def resolve_snapshot(ws: Workspace, account_id: str, dataset_id: str) -> Snapsho
         raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY",
                             "Dataset has no approved synthetic snapshot yet.")
     return ws.load_snapshot(account_id, snapshot["snapshot_id"])
+
+
+def opaque_handle(prefix: str, snapshot: Snapshot, value: str) -> str:
+    """A content-free handle for a thread or message ID inside one snapshot.
+
+    Thread IDs can be subject lines or provider IDs, so they never appear in a job's
+    ``source_ref``/``source_key`` (which tool receipts show). The digest is keyed by the
+    snapshot digest so a handle cannot be checked against a guessed ID without the snapshot.
+    """
+    material = canonical_json([snapshot.snapshot_digest, value]).encode("utf-8")
+    return f"{prefix}-{sha256_bytes(material)[:16]}"
 
 
 def _greeting_name(address: str) -> str:
@@ -75,7 +86,7 @@ def draft_thread(
     if not incoming:
         raise ReplyOpsError("NO_INCOMING_MESSAGE", "Thread has no incoming message to answer.")
     target = incoming[-1]
-    source_ref = f"{snapshot.snapshot_id}#{thread_id}"
+    source_ref = f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id)}"
     job, created = store.create_job(
         source_key=f"replyops:{account_id}:{source_ref}:{TASK}", principal=principal,
         client_id=account_id, profile=account.hermes_profile, task=TASK, release_id=None,
@@ -96,7 +107,7 @@ def draft_thread(
             store.transition(job["job_id"], "failed", error="fake drafter failed")
             raise
     ws.audit(principal, account_id, "fake_draft", dataset_id, job["status"])
-    return {"ok": True, "created": created, **job_receipt(store, job)}
+    return {"ok": True, "created": created, **job_receipt(store, job, ws)}
 
 
 # Writer fields safe for receipts. Plans, subjects, edit reasons and authors stay in the
@@ -106,11 +117,30 @@ WRITER_RECEIPT_FIELDS = ("backend", "version", "model", "program", "program_vers
                          "context_digest")
 
 
-def job_receipt(store: Any, job: dict[str, Any]) -> dict[str, Any]:
-    """Metadata-only job view: never the draft body, plan, reasons, or any message text."""
+def job_snapshot_problem(ws: Workspace, job: dict[str, Any]) -> str | None:
+    """Integrity of the snapshot a job was drafted from (``None`` when still as approved)."""
+    snapshot_id = str(job.get("source_ref") or "").split("#", 1)[0]
+    row = ws.conn.execute("SELECT * FROM snapshots WHERE snapshot_id = ? AND account_id = ?",
+                          (snapshot_id, job["client_id"])).fetchone()
+    if row is None:
+        return "SNAPSHOT_MISSING"
+    if row["snapshot_digest"] != job.get("source_digest"):
+        return "SNAPSHOT_CONTENT_CHANGED"
+    return ws.snapshot_problem(dict(row))
+
+
+def job_receipt(store: Any, job: dict[str, Any], ws: Workspace | None = None) -> dict[str, Any]:
+    """Metadata-only job view: never the draft body, plan, reasons, or any message text.
+
+    With ``ws`` the receipt also reports whether the source snapshot still matches what was
+    approved; an approval only counts as valid while it does."""
     draft = store.latest_draft(job["job_id"])
     receipt = {k: job[k] for k in ("job_id", "status", "task", "source_type", "source_ref",
                                    "source_digest", "created_at", "updated_at")}
+    problem = None
+    if ws is not None:
+        problem = job_snapshot_problem(ws, job)
+        receipt["snapshot_integrity"] = "verified" if problem is None else problem
     if draft is not None:
         receipt["draft"] = {k: draft[k] for k in ("draft_id", "revision", "artifact_hash")}
         receipt["draft"]["writer"] = {k: draft["writer"][k] for k in WRITER_RECEIPT_FIELDS
@@ -122,7 +152,7 @@ def job_receipt(store: Any, job: dict[str, Any]) -> dict[str, Any]:
             "applies_to_latest": last["draft_hash"] == draft["artifact_hash"]}
         receipt["approval_valid"] = bool(
             job["status"] == "approved" and last is not None and last["decision"] == "approve"
-            and last["draft_hash"] == draft["artifact_hash"])
+            and last["draft_hash"] == draft["artifact_hash"] and problem is None)
     return receipt
 
 

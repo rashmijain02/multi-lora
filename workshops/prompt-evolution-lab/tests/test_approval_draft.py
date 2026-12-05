@@ -16,7 +16,7 @@ from conftest import (
     import_csv,
 )
 
-from replyops import drafter
+from replyops import drafter, drafting
 from replyops.errors import PermissionDenied, ReplyOpsError
 from replyops.service import approve_import
 
@@ -132,10 +132,16 @@ def test_fake_draft_end_to_end_through_the_ledger(ws, store):
     again = draft(ws, store, approved["dataset_id"])  # idempotent per snapshot thread
     assert not again["created"] and again["job_id"] == receipt["job_id"]
 
-    review = store.record_review(
-        job_id=job["job_id"], reviewer="alice", presented_hash=stored["artifact_hash"],
-        decision="approve", edited_text=None, reason=None, learning_consent=False)
-    assert review["decision"] == "approve"
+    # Snapshot jobs are reviewed only through the ReplyOps path (hash-bound, account-bound);
+    # PersonaDesk's legacy record_review refuses them.
+    with pytest.raises(PermissionError):
+        store.record_review(
+            job_id=job["job_id"], reviewer="alice", presented_hash=stored["artifact_hash"],
+            decision="approve", edited_text=None, reason=None, learning_consent=False)
+    review = drafting.review_draft(
+        ws, store, principal="alice", account_id=DEMO, job_id=job["job_id"],
+        presented_hash=stored["artifact_hash"], decision="approve")
+    assert review["job"]["review"]["decision"] == "approve"
     assert store.get_job(job["job_id"])["status"] == "approved"
 
 

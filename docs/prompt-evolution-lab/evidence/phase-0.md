@@ -111,6 +111,9 @@ approve, list, status, fake-draft, show, review`. The probe reported:
 
 The operator flow ran through `hermes -p ro-demo replyops ...` on the original fictional
 fixture (`workshops/prompt-evolution-lab/fixtures/demo-export.csv`), with an isolated
+> Note (later hardening): the `REPLYOPS_CONFIG_DIR` override used in this run was removed;
+> authorization config is now pinned in the registry. The run below records the Phase 0/1 state.
+
 operator allowlist supplied through `REPLYOPS_CONFIG_DIR`:
 
 | Step | Result |

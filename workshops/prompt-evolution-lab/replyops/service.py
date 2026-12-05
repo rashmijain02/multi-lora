@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 import tempfile
 import uuid
 from pathlib import Path
@@ -27,8 +28,8 @@ from .adapters import parse_export
 from .errors import ReplyOpsError
 from .mapping import FieldMapping
 from .records import digest_json, dump_records, records_digest, sha256_bytes
-from .registry import Workspace, atomic_write, now
-from .validation import validate_synthetic
+from .registry import SNAPSHOT_GRANTS, Workspace, atomic_write, now
+from .validation import DETECTOR_NOTE, validate_synthetic
 
 DECLARATION_VALUES = ("real", "synthetic")
 
@@ -54,7 +55,24 @@ def dataset_view(ws: Workspace, item: dict[str, Any]) -> dict[str, Any]:
     if snapshot:
         view["snapshot"] = {k: snapshot[k] for k in (
             "snapshot_id", "snapshot_digest", "message_count", "thread_count", "approved_at")}
+        problem = ws.snapshot_problem(snapshot)
+        view["snapshot"]["integrity"] = "verified" if problem is None else problem
+    if item["class_source"] == "explicit" and ws.declaration(item["import_id"]):
+        view["validation_note"] = DETECTOR_NOTE
     return view
+
+
+def _refuse_real_overlap(ws: Workspace, principal: str, account_id: str, action: str,
+                         subject: str | None, digests: list[str],
+                         exclude_import_id: str | None = None) -> None:
+    """A synthetic claim may not cover records already held as real input (quarantined,
+    rejected-declaration, or purged). The error carries a code only, never content."""
+    if ws.overlaps_real_input(account_id, digests, exclude_import_id):
+        ws.audit(principal, account_id, action, subject, "denied", "OVERLAPS_REAL_INPUT")
+        raise ReplyOpsError(
+            "OVERLAPS_REAL_INPUT",
+            "Records in this file are already held as real input for this account; they "
+            "cannot be declared synthetic.")
 
 
 def _update(ws: Workspace, import_id: str, **fields: Any) -> None:
@@ -93,19 +111,42 @@ def import_file(
         except ReplyOpsError as exc:
             ws.audit(principal, account_id, "import", None, "rejected", exc.code)
             raise
+        if declared == "synthetic":
+            _refuse_real_overlap(ws, principal, account_id, "import", None,
+                                 [r.content_digest for r in records])
         stored = dump_records(records)
-        atomic_write(ws.private_records_path(account_id, import_id), stored)
-        ws.conn.execute(
-            "INSERT INTO imports (import_id, account_id, importer, imported_at, file_digest,"
-            " mapping_digest, format, record_count, duplicate_count, records_digest,"
-            " store_digest, input_class, class_source, stage, blocking_codes, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'real', 'default', 'quarantined', ?, ?)",
-            (import_id, account_id, principal, stamp, file_digest, mapping.digest,
-             mapping.format, len(records), duplicates, records_digest(records),
-             sha256_bytes(stored), json.dumps(["REAL_INPUT_QUARANTINED"]), stamp))
-        ws.conn.commit()
-        ws.audit(principal, account_id, "import", import_id, "quarantined")
-        created = True
+        path = ws.private_records_path(account_id, import_id)
+        # Registry row first, raw file second, one commit: a UNIQUE conflict (a concurrent
+        # import of the same file) or a failed write leaves neither a row nor an orphan file.
+        try:
+            ws.conn.execute(
+                "INSERT INTO imports (import_id, account_id, importer, imported_at, file_digest,"
+                " mapping_digest, format, record_count, duplicate_count, records_digest,"
+                " store_digest, input_class, class_source, stage, blocking_codes, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'real', 'default', 'quarantined', ?,"
+                " ?)",
+                (import_id, account_id, principal, stamp, file_digest, mapping.digest,
+                 mapping.format, len(records), duplicates, records_digest(records),
+                 sha256_bytes(stored), json.dumps(["REAL_INPUT_QUARANTINED"]), stamp))
+            ws.index_records(import_id, account_id, records)
+            atomic_write(path, stored, base=ws.home)
+            ws.conn.commit()
+        except BaseException as exc:
+            ws.conn.rollback()
+            path.unlink(missing_ok=True)
+            _remove_empty(path.parent)
+            if not isinstance(exc, sqlite3.IntegrityError):
+                raise
+            existing = ws.conn.execute(
+                "SELECT import_id FROM imports WHERE account_id = ? AND file_digest = ?"
+                " AND mapping_digest = ?", (account_id, file_digest, mapping.digest)).fetchone()
+            if existing is None:
+                raise
+        if existing:  # lost the race: the concurrent import is the same dataset
+            import_id, created = existing["import_id"], False
+        else:
+            ws.audit(principal, account_id, "import", import_id, "quarantined")
+            created = True
     if declared is not None:
         declare_import(ws, principal=principal, account_id=account_id, import_id=import_id,
                        declared_class=declared, confirm_digest=confirm_digest,
@@ -113,6 +154,13 @@ def import_file(
     view = dataset_view(ws, ws.get_import(import_id, account_id))
     return {"ok": True, "created": created, **view,
             "note": "Real/default imports stay quarantined; nothing is drafted or sent."}
+
+
+def _remove_empty(directory: Path) -> None:
+    try:
+        directory.rmdir()
+    except OSError:
+        pass
 
 
 def declare_import(
@@ -149,6 +197,8 @@ def declare_import(
         return dataset_view(ws, ws.get_import(import_id, account_id))
 
     records = ws.read_private_records(item)
+    _refuse_real_overlap(ws, principal, account_id, "declare", import_id,
+                         [r.content_digest for r in records], exclude_import_id=import_id)
     report = validate_synthetic(records, provenance)
     ws.conn.execute(
         "INSERT INTO validations (import_id, ran_at, passed, report_digest, findings, counts)"
@@ -179,7 +229,7 @@ def declare_import(
         "SYNTHETIC_DECLARATION_REJECTED",
         "Synthetic declaration failed validation; the import stays quarantined as real.",
         {"dataset_id": import_id, "codes": report.codes(), "findings": report.findings,
-         "report_digest": report.digest})
+         "report_digest": report.digest, "validation_note": DETECTOR_NOTE})
 
 
 def approve_import(
@@ -215,6 +265,8 @@ def approve_import(
         " ORDER BY validation_id DESC LIMIT 1", (import_id,)).fetchone()
     if not report.passed or latest is None or latest["report_digest"] != report.digest:
         raise deny("VALIDATION_CHANGED", "Validation no longer matches the declared content.")
+    _refuse_real_overlap(ws, principal, account_id, "approve", import_id,
+                         [r.content_digest for r in records], exclude_import_id=import_id)
 
     snapshot_id = "snap-" + uuid.uuid4().hex[:12]
     data = dump_records(records)
@@ -228,15 +280,15 @@ def approve_import(
         "provenance_digest": declaration["provenance_digest"], "declared_by": declaration[
             "operator"], "approved_by": principal, "approved_at": stamp,
         "message_count": len(records), "thread_count": threads,
-        "grants": ["synthetic_drafting"], "derivation": (provenance or {}).get("derivation"),
+        "grants": list(SNAPSHOT_GRANTS), "derivation": (provenance or {}).get("derivation"),
     }
+    manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8")
     target = ws.snapshot_dir(account_id, snapshot_id)
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=target.parent))
     try:
         (staging / "messages.jsonl").write_bytes(data)
-        (staging / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True),
-                                               encoding="utf-8")
+        (staging / "manifest.json").write_bytes(manifest_bytes)
         staging.rename(target)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -245,9 +297,10 @@ def approve_import(
         ws.conn.execute(
             "INSERT INTO snapshots (snapshot_id, account_id, import_id, snapshot_digest,"
             " records_digest, report_digest, approver, approved_at, message_count,"
-            " thread_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " thread_count, manifest_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (snapshot_id, account_id, import_id, snapshot_digest, item["records_digest"],
-             report.digest, principal, stamp, len(records), threads))
+             report.digest, principal, stamp, len(records), threads,
+             sha256_bytes(manifest_bytes)))
         _update(ws, import_id, stage="approved", blocking_codes=[])
         ws.conn.commit()
     except BaseException:

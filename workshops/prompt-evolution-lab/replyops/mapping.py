@@ -24,7 +24,7 @@ CANONICAL_FIELDS = (
     "subject", "body",
 )
 REQUIRED_FIELDS = ("from", "sent_at", "subject", "body")
-OFFSET = re.compile(r"^[+-](0\d|1[0-4]):[0-5]\d$")
+OFFSET = re.compile(r"[+-](0\d|1[0-4]):[0-5]\d")  # fullmatch
 ALLOWED_KEYS = {
     "format", "fields", "record_path", "delimiter", "encoding", "address_separator",
     "assume_timezone", "max_records", "max_body_chars",
@@ -83,7 +83,8 @@ class FieldMapping:
         if not isinstance(separator, str) or len(separator) != 1:
             raise ValueError("address_separator must be one character.")
         tz = raw.get("assume_timezone")
-        if tz is not None and tz != "UTC" and not (isinstance(tz, str) and OFFSET.match(tz)):
+        if tz is not None and tz != "UTC" and not (
+                isinstance(tz, str) and OFFSET.fullmatch(tz)):
             raise ValueError("assume_timezone must be 'UTC' or an offset such as '+05:30'.")
         max_records = raw.get("max_records", 5_000)
         max_body = raw.get("max_body_chars", 50_000)

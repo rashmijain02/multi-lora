@@ -21,7 +21,16 @@ from __future__ import annotations
 from typing import Any
 
 from .context import build_context
-from .drafter import BLOCKED_ACTIONS, SOURCE_TYPE, TASK, job_receipt, owned_job, resolve_snapshot
+from .drafter import (
+    BLOCKED_ACTIONS,
+    SOURCE_TYPE,
+    TASK,
+    job_receipt,
+    job_snapshot_problem,
+    opaque_handle,
+    owned_job,
+    resolve_snapshot,
+)
 from .errors import ReplyOpsError
 from .records import normalize_text
 from .registry import Workspace
@@ -60,7 +69,8 @@ def draft_reply(
         raise
     lm = lm if lm is not None else dspy_program.FakeReplyLM()
     lm_id = getattr(lm, "lm_id", "custom")
-    source_ref = f"{snapshot.snapshot_id}#{thread_id}@{context.target.message_id}"
+    source_ref = (f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id)}"
+                  f"@{opaque_handle('msg', snapshot, context.target.message_id)}")
     job, created = store.create_job(
         source_key=(f"replyops:{account_id}:{source_ref}:{TASK}:"
                     f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}:{lm_id}"),
@@ -103,7 +113,7 @@ def draft_reply(
             blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
         job = store.transition(job["job_id"], "awaiting_review")
     ws.audit(principal, account_id, "draft", dataset_id, job["status"])
-    return {"ok": True, "created": created, **job_receipt(store, job),
+    return {"ok": True, "created": created, **job_receipt(store, job, ws),
             "note": "Unsent draft from the fake LM; nothing was sent."}
 
 
@@ -137,7 +147,7 @@ def revise_draft(
         ws.audit(principal, account_id, "revise", job_id, "denied", err.code)
         raise err from None
     ws.audit(principal, account_id, "revise", job_id, f"revision {draft['revision']}")
-    return {"ok": True, **job_receipt(store, store.get_job(job_id)),
+    return {"ok": True, **job_receipt(store, store.get_job(job_id), ws),
             "note": "New revision recorded; earlier approvals no longer apply."}
 
 
@@ -146,7 +156,13 @@ def review_draft(
     presented_hash: str, decision: str, reason: str | None = None,
 ) -> dict[str, Any]:
     ws.authorize(principal, account_id, "review", job_id)
-    owned_job(store, job_id, account_id)
+    job = owned_job(store, job_id, account_id)
+    problem = job_snapshot_problem(ws, job)
+    if decision == "approve" and problem is not None:
+        ws.audit(principal, account_id, "review", job_id, "denied", "SNAPSHOT_INTEGRITY_FAILED")
+        raise ReplyOpsError("SNAPSHOT_INTEGRITY_FAILED",
+                            "The source snapshot changed after approval; the draft cannot be "
+                            "approved.", {"integrity": problem})
     try:
         review = store.review_snapshot_draft(
             job_id=job_id, client_id=account_id, reviewer=principal,
@@ -159,7 +175,7 @@ def review_draft(
         raise err from None
     ws.audit(principal, account_id, "review", job_id, decision)
     return {"ok": True, "review_id": review["review_id"], "draft_hash": review["draft_hash"],
-            "job": job_receipt(store, store.get_job(job_id)),
+            "job": job_receipt(store, store.get_job(job_id), ws),
             "note": "Reviewed as an unsent draft; nothing was sent."}
 
 
@@ -178,6 +194,6 @@ def draft_history(ws: Workspace, store: Any, *, principal: str, account_id: str,
                                   "created_at")} for r in store.job_reviews(job_id)]
     from .corrections import corrections_for_job
 
-    return {"ok": True, "job": job_receipt(store, job), "revisions": revisions,
+    return {"ok": True, "job": job_receipt(store, job, ws), "revisions": revisions,
             "reviews": reviews,
             "corrections": corrections_for_job(ws, account_id, job_id)}

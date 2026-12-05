@@ -18,7 +18,7 @@ def run(home, config, tmp_path, monkeypatch, capsys):
     db = tmp_path / "ledger.db"
 
     def _run(principal, *argv):
-        monkeypatch.setattr("getpass.getuser", lambda: principal)
+        monkeypatch.setattr("replyops.identity._provider", lambda: principal)
         code = main(["--profile", "ro-demo", "--home", str(home), "--state-db", str(db),
                      *argv])
         return code, json.loads(capsys.readouterr().out)

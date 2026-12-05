@@ -27,10 +27,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .accounts import Accounts, authorize_operator, load_accounts, load_operators
-from .errors import ReplyOpsError
-from .paths import config_dir, replyops_home, safe_child
-from .records import EmailMessage, load_records, records_digest, sha256_bytes
+from .accounts import (
+    ACCOUNTS_FILE,
+    OPERATORS_FILE,
+    Accounts,
+    authorize_operator,
+    load_accounts,
+    load_operators,
+)
+from .errors import PermissionDenied, ReplyOpsError
+from .paths import config_dir, private_mkdir, replyops_home, restrict_file, safe_child
+from .records import (
+    EmailMessage,
+    canonical_json,
+    digest_json,
+    load_records,
+    records_digest,
+    sha256_bytes,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS imports (
@@ -81,7 +95,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     approver TEXT NOT NULL,
     approved_at TEXT NOT NULL,
     message_count INTEGER NOT NULL,
-    thread_count INTEGER NOT NULL
+    thread_count INTEGER NOT NULL,
+    manifest_digest TEXT
 );
 CREATE TABLE IF NOT EXISTS corrections (
     correction_id TEXT PRIMARY KEY,
@@ -94,11 +109,14 @@ CREATE TABLE IF NOT EXISTS corrections (
     text_digest TEXT NOT NULL,
     input_class TEXT NOT NULL CHECK (input_class IN ('real', 'synthetic')),
     class_source TEXT NOT NULL CHECK (class_source IN ('default', 'explicit')),
-    stage TEXT NOT NULL CHECK (stage IN ('quarantined', 'synthetic_feedback')),
+    stage TEXT NOT NULL CHECK (stage IN ('quarantined', 'pending_approval',
+                                         'synthetic_feedback')),
     blocking_codes TEXT NOT NULL,
     provenance_digest TEXT,
     report_digest TEXT,
-    store_digest TEXT NOT NULL
+    store_digest TEXT NOT NULL,
+    approver TEXT,
+    approved_at TEXT
 );
 CREATE TABLE IF NOT EXISTS audit (
     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,15 +128,43 @@ CREATE TABLE IF NOT EXISTS audit (
     outcome TEXT NOT NULL,
     code TEXT
 );
+-- Content digests of every imported record. Rows outlive a purge (a one-way digest, no
+-- content) so purged real records cannot come back as a "synthetic" import.
+CREATE TABLE IF NOT EXISTS record_digests (
+    import_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    content_digest TEXT NOT NULL,
+    PRIMARY KEY (import_id, content_digest)
+);
+CREATE INDEX IF NOT EXISTS record_digests_by_content
+    ON record_digests (account_id, content_digest);
+CREATE TABLE IF NOT EXISTS indexed_imports (
+    import_id TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS config_pins (
+    name TEXT PRIMARY KEY,
+    digest TEXT NOT NULL,
+    content TEXT NOT NULL,
+    pinned_at TEXT NOT NULL,
+    pinned_by TEXT NOT NULL
+);
 """
+CONFIG_PIN = "authorization"
+SNAPSHOT_GRANTS = ("synthetic_drafting",)
+
 
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def atomic_write(path: Path, data: bytes, base: Path | None = None) -> None:
+    """Write ``data`` atomically. Directories created under ``base`` are owner-only (0700)
+    and the file is 0600 (``mkstemp``) on POSIX; see :func:`paths.restrict_dir` for Windows."""
+    if base is not None:
+        private_mkdir(path.parent, base)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -127,6 +173,16 @@ def atomic_write(path: Path, data: bytes) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else None
+
+
+def config_document(config: Path) -> dict[str, Any]:
+    """The authorization configuration as pinned: both files, parsed (``None`` if absent)."""
+    return {"accounts": _read_json(config / ACCOUNTS_FILE),
+            "operators": _read_json(config / OPERATORS_FILE)}
 
 
 @dataclass(frozen=True)
@@ -143,25 +199,110 @@ class Snapshot:
 
 
 class Workspace:
-    """Registry connection plus account/operator configuration."""
+    """Registry connection plus account/operator configuration.
 
-    def __init__(self, home: Path, config: Path):
+    The authorization configuration is pinned to the registry: the first open records the
+    digest (and parsed content) of ``accounts.json`` + ``operators.json``; a later open with a
+    different configuration is refused (``CONFIG_CHANGED``) until an operator listed in the
+    *pinned* allowlist re-pins it with :meth:`repin_config`. Opening the shared registry with
+    another configuration folder therefore cannot swap the operator allowlist.
+    """
+
+    def __init__(self, home: Path, config: Path, *, verify_config: bool = True):
         self.home = home
         self.config = config
         self.accounts: Accounts = load_accounts(config)
         self.operators = load_operators(config)
-        self.conn = sqlite3.connect(home / "registry.db", timeout=30)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.executescript(SCHEMA)
-        self.conn.commit()
+        document = config_document(config)
+        self.config_digest = digest_json(document)
+        db = home / "registry.db"
+        self.conn = sqlite3.connect(db, timeout=30)
+        try:
+            restrict_file(db)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.conn.executescript(SCHEMA)
+            self._migrate()
+            self.conn.commit()
+            self.pinned = self._pin(document)
+            if verify_config and self.config_changed:
+                raise ReplyOpsError(
+                    "CONFIG_CHANGED",
+                    "The ReplyOps authorization config differs from the one pinned to this "
+                    "registry. An operator in the pinned allowlist must re-pin it "
+                    "(replyops config-pin --confirm-digest <config_digest>).",
+                    {"pinned_digest": self.pinned["digest"],
+                     "config_digest": self.config_digest})
+            self._backfill_record_index()
+        except BaseException:
+            self.conn.close()
+            raise
 
     @classmethod
-    def open(cls, home: str | Path | None = None, config: str | Path | None = None) -> Workspace:
-        return cls(replyops_home(home), config_dir(config))
+    def open(cls, home: str | Path | None = None, config: str | Path | None = None, *,
+             verify_config: bool = True) -> Workspace:
+        return cls(replyops_home(home), config_dir(config), verify_config=verify_config)
 
     def close(self) -> None:
         self.conn.close()
+
+    # ---- schema upgrades (registries created before the hardening pass) -----------------
+    def _columns(self, table: str) -> set[str]:
+        return {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+
+    def _migrate(self) -> None:
+        if "manifest_digest" not in self._columns("snapshots"):
+            # Old snapshots get NULL and fail the integrity check (fail closed).
+            self.conn.execute("ALTER TABLE snapshots ADD COLUMN manifest_digest TEXT")
+        sql = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table'"
+                                " AND name = 'corrections'").fetchone()["sql"]
+        if "pending_approval" not in sql:
+            old = ", ".join(sorted(self._columns("corrections")))
+            self.conn.execute("ALTER TABLE corrections RENAME TO corrections_v0")
+            self.conn.executescript(SCHEMA)
+            self.conn.execute(f"INSERT INTO corrections ({old}) SELECT {old} FROM corrections_v0")
+            self.conn.execute("DROP TABLE corrections_v0")
+
+    # ---- configuration pin ---------------------------------------------------------------
+    def _pin(self, document: dict[str, Any]) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM config_pins WHERE name = ?",
+                                (CONFIG_PIN,)).fetchone()
+        if row is None:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO config_pins (name, digest, content, pinned_at, pinned_by)"
+                " VALUES (?, ?, ?, ?, 'first-use')",
+                (CONFIG_PIN, self.config_digest, canonical_json(document), now()))
+            self.conn.commit()
+            row = self.conn.execute("SELECT * FROM config_pins WHERE name = ?",
+                                    (CONFIG_PIN,)).fetchone()
+        return dict(row)
+
+    @property
+    def config_changed(self) -> bool:
+        return self.pinned["digest"] != self.config_digest
+
+    def repin_config(self, principal: str, confirm_digest: str | None) -> dict[str, Any]:
+        """Pin the current configuration. Only an operator of the *pinned* allowlist may."""
+        pinned = json.loads(self.pinned["content"])
+        operators = (pinned.get("operators") or {}).get("operators", {})
+        if not operators.get(principal):
+            self.audit(principal, None, "config_pin", None, "denied", "PERMISSION_DENIED")
+            raise PermissionDenied(None, "Only an operator in the pinned allowlist may re-pin.")
+        if confirm_digest != self.config_digest:
+            self.audit(principal, None, "config_pin", None, "denied", "CONFIG_PIN_UNCONFIRMED")
+            raise ReplyOpsError("CONFIG_PIN_UNCONFIRMED",
+                                "Re-pinning must confirm the new config_digest.")
+        previous = self.pinned["digest"]
+        self.conn.execute(
+            "UPDATE config_pins SET digest = ?, content = ?, pinned_at = ?, pinned_by = ?"
+            " WHERE name = ? AND digest = ?",
+            (self.config_digest, canonical_json(config_document(self.config)), now(),
+             principal, CONFIG_PIN, previous))
+        self.conn.commit()
+        self.pinned = self._pin({})
+        self.audit(principal, None, "config_pin", None, "pinned")
+        return {"ok": True, "previous_digest": previous, "config_digest": self.config_digest,
+                "pinned": self.pinned["digest"] == self.config_digest}
 
     # ---- authority -----------------------------------------------------------------------
     def authorize(self, principal: str, account_id: str, action: str,
@@ -195,6 +336,55 @@ class Workspace:
     def snapshot_dir(self, account_id: str, snapshot_id: str) -> Path:
         return safe_child(self.home, "synthetic", account_id, snapshot_id)
 
+    # ---- record digest index (retry-after-rejection guard) ------------------------------
+    def index_records(self, import_id: str, account_id: str,
+                      records: list[EmailMessage]) -> None:
+        """Record content digests (no commit: callers commit with the import row)."""
+        self.conn.executemany(
+            "INSERT OR IGNORE INTO record_digests (import_id, account_id, content_digest)"
+            " VALUES (?, ?, ?)", [(import_id, account_id, r.content_digest) for r in records])
+        self.conn.execute("INSERT OR IGNORE INTO indexed_imports (import_id) VALUES (?)",
+                          (import_id,))
+
+    def _backfill_record_index(self) -> None:
+        rows = self.conn.execute(
+            "SELECT * FROM imports WHERE import_id NOT IN (SELECT import_id FROM indexed_imports)"
+        ).fetchall()
+        for row in rows:
+            item = dict(row)
+            try:
+                records = self.read_private_records(item)
+            except (OSError, ValueError, ReplyOpsError):
+                continue  # stays unindexed; overlap checks then fail closed
+            self.index_records(item["import_id"], item["account_id"], records)
+            self.conn.commit()
+
+    def overlaps_real_input(self, account_id: str, digests: list[str],
+                            exclude_import_id: str | None = None) -> bool:
+        """Whether any digest belongs to a real (quarantined, rejected, or purged) import.
+
+        Fails closed: a real import whose records could not be indexed counts as overlap.
+        """
+        unindexed = self.conn.execute(
+            "SELECT 1 FROM imports WHERE account_id = ? AND input_class = 'real'"
+            " AND import_id IS NOT ? AND import_id NOT IN"
+            " (SELECT import_id FROM indexed_imports) LIMIT 1",
+            (account_id, exclude_import_id)).fetchone()
+        if unindexed:
+            return True
+        unique = sorted(set(digests))
+        for start in range(0, len(unique), 500):
+            chunk = unique[start:start + 500]
+            marks = ", ".join("?" * len(chunk))
+            hit = self.conn.execute(
+                "SELECT 1 FROM record_digests d LEFT JOIN imports i ON i.import_id = d.import_id"
+                f" WHERE d.account_id = ? AND d.content_digest IN ({marks})"
+                " AND d.import_id IS NOT ? AND (i.import_id IS NULL OR i.input_class = 'real')"
+                " LIMIT 1", (account_id, *chunk, exclude_import_id)).fetchone()
+            if hit:
+                return True
+        return False
+
     # ---- reads ---------------------------------------------------------------------------
     def get_import(self, import_id: str, account_id: str) -> dict[str, Any]:
         """Return an import owned by ``account_id``; a foreign or unknown ID looks the same."""
@@ -227,8 +417,38 @@ class Workspace:
             raise ReplyOpsError("DIGEST_MISMATCH", "Stored records changed since import.")
         return records
 
+    def snapshot_problem(self, row: dict[str, Any]) -> str | None:
+        """``None`` if the snapshot files still match what was approved, else a reason code.
+
+        Checks the messages digest and the manifest digest recorded at approval, and that the
+        manifest's identity, grants, and approver agree with the registry row.
+        """
+        directory = self.snapshot_dir(row["account_id"], row["snapshot_id"])
+        try:
+            data = (directory / "messages.jsonl").read_bytes()
+            manifest_bytes = (directory / "manifest.json").read_bytes()
+        except OSError:
+            return "SNAPSHOT_MISSING"
+        if sha256_bytes(data) != row["snapshot_digest"]:
+            return "SNAPSHOT_CONTENT_CHANGED"
+        if not row.get("manifest_digest") or sha256_bytes(manifest_bytes) != row[
+                "manifest_digest"]:
+            return "SNAPSHOT_MANIFEST_CHANGED"
+        try:
+            manifest = json.loads(manifest_bytes)
+        except ValueError:
+            return "SNAPSHOT_MANIFEST_CHANGED"
+        expected = {"snapshot_id": row["snapshot_id"], "account_id": row["account_id"],
+                    "dataset_id": row["import_id"], "snapshot_digest": row["snapshot_digest"],
+                    "records_digest": row["records_digest"],
+                    "report_digest": row["report_digest"], "approved_by": row["approver"],
+                    "grants": list(SNAPSHOT_GRANTS)}
+        if any(manifest.get(k) != v for k, v in expected.items()):
+            return "SNAPSHOT_MANIFEST_CHANGED"
+        return None
+
     def load_snapshot(self, account_id: str, snapshot_id: str) -> Snapshot:
-        """The only downstream read path: approved, synthetic, digest-verified snapshots."""
+        """The only downstream read path: approved, synthetic, integrity-checked snapshots."""
         row = self.conn.execute(
             "SELECT s.*, i.input_class, i.stage FROM snapshots s"
             " JOIN imports i ON i.import_id = s.import_id"
@@ -237,13 +457,13 @@ class Workspace:
             raise ReplyOpsError("UNKNOWN_HANDLE", "No such snapshot for this account.")
         if row["input_class"] != "synthetic" or row["stage"] != "approved":
             raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY", "Snapshot is not approved synthetic.")
-        path = self.snapshot_dir(account_id, snapshot_id) / "messages.jsonl"
-        try:
-            data = path.read_bytes()
-        except OSError:
+        problem = self.snapshot_problem(dict(row))
+        if problem is not None:
             raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY",
-                                "Snapshot content is missing.") from None
-        if sha256_bytes(data) != row["snapshot_digest"]:
+                                "Snapshot content or manifest changed after approval.",
+                                {"integrity": problem})
+        data = (self.snapshot_dir(account_id, snapshot_id) / "messages.jsonl").read_bytes()
+        if sha256_bytes(data) != row["snapshot_digest"]:  # re-read: still the approved bytes
             raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY",
                                 "Snapshot content changed after approval.")
         return Snapshot(snapshot_id=snapshot_id, account_id=account_id,

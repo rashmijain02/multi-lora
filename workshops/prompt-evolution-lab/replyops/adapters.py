@@ -24,7 +24,7 @@ from .records import EmailMessage, normalize_text, sha256_bytes
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_PROBLEMS = 100
-ADDRESS = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$")
+ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*")  # fullmatch
 MAX_ID_CHARS = 998  # RFC 5322 line limit
 
 
@@ -172,7 +172,7 @@ def _text(value: Any, number: int, field: str, problems: _Problems,
 def _address(value: str, number: int, field: str, problems: _Problems) -> str | None:
     _name, addr = parseaddr(value)
     addr = addr.strip().lower()
-    if not ADDRESS.match(addr):
+    if not ADDRESS.fullmatch(addr):
         problems.add(number, field, "INVALID_ADDRESS")
         return None
     return addr

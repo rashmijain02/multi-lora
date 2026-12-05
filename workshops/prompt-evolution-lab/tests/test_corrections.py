@@ -78,10 +78,21 @@ def test_explicit_real_declaration_is_also_quarantined(ws, store, job):
     assert corrections.synthetic_feedback(ws, DEMO) == []
 
 
+def approve_correction(ws, out, principal="bob"):
+    return corrections.approve_correction(ws, principal=principal, account_id=DEMO,
+                                          correction_id=out["correction_id"],
+                                          confirm_digest=out["text_digest"])
+
+
 def test_validated_synthetic_declaration_enters_the_feedback_ledger(ws, store, job):
     out = correct(ws, store, job, SYNTHETIC_TEXT, reason="missing_answer",
                   **synthetic(SYNTHETIC_TEXT))
+    # Validated synthetic corrections need a second operator before entering the ledger.
+    assert out["input_class"] == "synthetic" and out["stage"] == "pending_approval"
+    assert corrections.synthetic_feedback(ws, DEMO) == []
+    out = approve_correction(ws, out)
     assert out["input_class"] == "synthetic" and out["stage"] == "synthetic_feedback"
+    assert out["approver"] == "bob"
     feedback = corrections.synthetic_feedback(ws, DEMO)
     assert [f["correction_id"] for f in feedback] == [out["correction_id"]]
     assert feedback[0]["draft_hash"] == job[1] and feedback[0]["reason_code"] == "missing_answer"
@@ -144,7 +155,8 @@ def test_correction_authority_and_binding(ws, store, job):
 
 
 def test_tampered_feedback_record_is_refused(ws, store, job):
-    out = correct(ws, store, job, SYNTHETIC_TEXT, **synthetic(SYNTHETIC_TEXT))
+    out = approve_correction(ws, correct(ws, store, job, SYNTHETIC_TEXT,
+                                         **synthetic(SYNTHETIC_TEXT)))
     path = ws.feedback_path(DEMO, out["correction_id"])
     path.write_bytes(path.read_bytes().replace(b"2-4 pm", b"9-5 pm"))
     with pytest.raises(ReplyOpsError) as err:

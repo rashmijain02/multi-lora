@@ -4,27 +4,29 @@
 
 Inside Hermes (PersonaDesk plugin setting ``replyops: true``) these run as
 ``hermes -p <profile> replyops <command>``; the account comes from the active profile and the
-operator is the local OS account listed in ``config/operators.json``. The standalone console
+operator is the local OS account (:func:`replyops.identity.os_principal`, never an environment
+variable) listed in ``config/operators.json``. The standalone console
 script ``replyops --profile <profile> <command>`` runs the same handlers for tests and labs.
 
 Commands: ``digest``, ``import``, ``declare``, ``approve``, ``list``, ``status``,
 ``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer with the offline
-fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``purge``. Nothing here
+fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-correction``,
+``purge``, ``config-pin``. Nothing here
 sends mail or calls a networked model.
 """
 
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
+import sqlite3
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import corrections, drafter, drafting, service
+from . import corrections, drafter, drafting, identity, service
 from .accounts import require_id
 from .errors import ReplyOpsError
 from .mapping import load_mapping
@@ -37,7 +39,7 @@ from .registry import Workspace
 class CommandContext:
     profile: str | None
     principal: str
-    workspace_factory: Callable[[], Workspace]
+    workspace_factory: Callable[..., Workspace]  # accepts verify_config=False
     store_factory: Callable[[], Any]
     out: Callable[[str], None] = print
 
@@ -107,6 +109,16 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     correct.add_argument("--confirm-digest", help="SHA-256 of the text file, with --declare")
     correct.add_argument("--provenance", help="Provenance manifest (JSON), for synthetic")
 
+    appc = subs.add_parser("approve-correction",
+                           help="Approve a validated synthetic correction (not your own)")
+    appc.add_argument("correction")
+    appc.add_argument("--confirm-digest", required=True, help="The correction's text_digest")
+
+    pin = subs.add_parser("config-pin", help="Re-pin a changed accounts/operators config "
+                          "(an operator of the currently pinned allowlist only)")
+    pin.add_argument("--confirm-digest", required=True,
+                     help="config_digest reported by the CONFIG_CHANGED refusal")
+
     purge = subs.add_parser("purge", help="Delete a quarantined real import or correction")
     purge.add_argument("handle", help="imp-... or cor-...")
     purge.add_argument("--confirm-digest", required=True,
@@ -127,11 +139,32 @@ def _json_file(path: str | None) -> dict[str, Any] | None:
     return value
 
 
+def _ledger_errors() -> tuple[type[Exception], ...]:
+    try:
+        from hermes_plugin.store import InvalidTransition
+    except ImportError:  # the ledger is not importable: nothing of its kind can be raised
+        return ()
+    return (InvalidTransition,)
+
+
 def dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
+    """Run one command; every expected failure becomes an explicit, content-free code."""
     try:
         return _dispatch(cc, args)
     except ReplyOpsError as exc:
         _emit(cc, exc.as_dict())
+        return 2
+    except sqlite3.IntegrityError:
+        _emit(cc, {"ok": False, "error": "CONFLICT",
+                   "message": "A concurrent change conflicted with this command; retry."})
+        return 2
+    except sqlite3.OperationalError:
+        _emit(cc, {"ok": False, "error": "REGISTRY_BUSY",
+                   "message": "The registry or ledger is busy or unavailable; retry."})
+        return 2
+    except _ledger_errors():
+        _emit(cc, {"ok": False, "error": "INVALID_STATE",
+                   "message": "The job changed state concurrently or does not allow this."})
         return 2
     except (ValueError, KeyError, OSError) as exc:
         _emit(cc, {"ok": False, "error": type(exc).__name__, "message": str(exc)})
@@ -144,6 +177,14 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
         cc.out("Usage: replyops {digest,import,declare,approve,list,status,fake-draft,draft,"
                "show,revise,review,history,correct,purge} ...")
         return 1
+    if command == "config-pin":
+        ws = cc.workspace_factory(verify_config=False)
+        try:
+            ws.accounts.for_profile(cc.profile)
+            _emit(cc, ws.repin_config(cc.principal, args.confirm_digest))
+            return 0
+        finally:
+            ws.close()
     ws = cc.workspace_factory()
     try:
         account = ws.accounts.for_profile(cc.profile)
@@ -171,6 +212,10 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
         elif command == "status":
             ws.authorize(cc.principal, account_id, "status", args.dataset)
             result = service.dataset_view(ws, ws.get_import(args.dataset, account_id))
+        elif command == "approve-correction":
+            result = corrections.approve_correction(
+                ws, principal=cc.principal, account_id=account_id,
+                correction_id=args.correction, confirm_digest=args.confirm_digest)
         elif command == "purge":
             result = corrections.purge(ws, principal=cc.principal, account_id=account_id,
                                        handle=args.handle, confirm_digest=args.confirm_digest)
@@ -184,7 +229,7 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
             elif command == "show":
                 job = drafter.owned_job(store, args.job, account_id)
                 draft = store.latest_draft(job["job_id"])
-                result = {"job": drafter.job_receipt(store, job),
+                result = {"job": drafter.job_receipt(store, job, ws),
                           "draft": None if draft is None else {
                               k: draft[k] for k in ("draft_id", "revision", "body", "evidence",
                                                     "uncertainties", "blocked_actions",
@@ -230,8 +275,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     profile = require_id(args.profile, "profile")
 
-    def workspace() -> Workspace:
-        return Workspace.open(args.home)
+    def workspace(verify_config: bool = True) -> Workspace:
+        return Workspace.open(args.home, verify_config=verify_config)
 
     def store():
         from hermes_plugin.store import open_store  # PersonaDesk's ledger (path dependency)
@@ -240,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
             replyops_home(args.home) / "state" / f"{profile}.db")
         return open_store(db)
 
-    cc = CommandContext(profile=profile, principal=getpass.getuser(),
+    cc = CommandContext(profile=profile, principal=identity.os_principal(),
                         workspace_factory=workspace, store_factory=store)
     return dispatch(cc, args)
 

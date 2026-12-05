@@ -241,6 +241,10 @@ class Store:
     ) -> dict[str, Any]:
         if decision not in ("approve", "reject"):
             raise ValueError("decision must be approve or reject.")
+        if self.get_job(job_id).get("source_type", SOURCE_FIXTURE) != SOURCE_FIXTURE:
+            # ReplyOps addition (MIT): snapshot jobs are reviewed only through
+            # review_snapshot_draft, which is account-bound and atomic.
+            raise PermissionError("ReplyOps snapshot jobs are reviewed with review_snapshot_draft.")
         draft = self.latest_draft(job_id)
         if draft is None:
             raise InvalidTransition(f"{job_id} has no draft to review.")

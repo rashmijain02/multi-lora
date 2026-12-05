@@ -118,6 +118,9 @@ Inspect controller context and tool receipts so raw mail cannot leak through orc
 - Block missing/unknown licenses, unreviewed exceptions, copyleft, noncommercial,
   research-only, and restricted-use assets from the default distribution. Resolve
   dual-license expressions against an explicitly permitted option. Do not silently waive gates.
+- Reviewed exception (owner decision, 2026-12-05): `MPL-2.0` is permitted for **unmodified**
+  third-party dependencies only (currently `certifi`, and `tqdm`/`orjson` via DSPy). MPL-2.0 is
+  file-level copyleft; modifying those files, or vendoring them, requires a new review.
 - Before installation/release, audit **the complete pinned dependency closure**, including
   Presidio NLP backends and model packages, language resources, tokenizers, model weights,
   sample datasets, and container base images. Top-level MIT licenses do not certify these.

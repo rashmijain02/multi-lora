@@ -9,8 +9,10 @@ Corrections follow the same classification rule as imports (SYNTHETIC_DATA.md se
   Phase 3 conversion exists;
 * explicit ``synthetic`` by the authorized submitting operator, confirming the SHA-256 of the
   exact text bytes and supplying a provenance manifest, is validated (provenance/license plus
-  identifier/secret patterns). Only a passing declaration enters the synthetic feedback
-  ledger (``feedback/<account>``); a failing one is quarantined as real and refused.
+  identifier/secret patterns). A passing declaration is held as ``pending_approval``; only an
+  approval by a *different* authorized operator (``approve_correction``, consistent with
+  imports) moves it into the synthetic feedback ledger (``feedback/<account>``). A failing
+  declaration is quarantined as real and refused.
 
 Unknown or repeated declaration values are rejected. A correction is bound to the exact draft
 revision hash it corrects. Purge deletes a quarantined real import or a quarantined correction
@@ -41,7 +43,7 @@ def correction_view(row: dict[str, Any]) -> dict[str, Any]:
     """Metadata only: never the correction text."""
     view = {k: row[k] for k in ("correction_id", "job_id", "draft_hash", "operator",
                                 "submitted_at", "reason_code", "text_digest", "input_class",
-                                "class_source", "stage")}
+                                "class_source", "stage", "approver", "approved_at")}
     view["blocking_codes"] = json.loads(row["blocking_codes"])
     return view
 
@@ -93,7 +95,7 @@ def submit_correction(
     correction_id = "cor-" + uuid.uuid4().hex[:12]
     stamp = now()
     if accepted:
-        input_class, stage, blocking = "synthetic", "synthetic_feedback", []
+        input_class, stage, blocking = "synthetic", "pending_approval", ["APPROVAL_REQUIRED"]
         path = ws.feedback_path(account_id, correction_id)
     else:
         input_class, stage = "real", "quarantined"
@@ -105,7 +107,7 @@ def submit_correction(
               "reason_code": reason_code, "input_class": input_class, "text": text,
               "text_digest": text_digest, "provenance": provenance if accepted else None}
     stored = canonical_json(record).encode("utf-8")
-    atomic_write(path, stored)
+    atomic_write(path, stored, base=ws.home)
     try:
         ws.conn.execute(
             "INSERT INTO corrections (correction_id, account_id, job_id, draft_hash, operator,"
@@ -130,9 +132,55 @@ def submit_correction(
     ws.audit(principal, account_id, "correct", correction_id, stage)
     return {"ok": True, **correction_view(dict(ws.conn.execute(
         "SELECT * FROM corrections WHERE correction_id = ?", (correction_id,)).fetchone())),
-        "note": ("Declared synthetic and validated: recorded in the synthetic feedback ledger."
-                 if accepted else "Treated as real: quarantined privately; not used as "
-                 "feedback until Phase 3 conversion.")}
+        "note": ("Declared synthetic and validated: awaiting approval by a second operator "
+                 "before it enters the synthetic feedback ledger." if accepted else
+                 "Treated as real: quarantined privately; not used as feedback until Phase 3 "
+                 "conversion.")}
+
+
+def approve_correction(ws: Workspace, *, principal: str, account_id: str, correction_id: str,
+                       confirm_digest: str | None) -> dict[str, Any]:
+    """A second authorized operator admits a validated synthetic correction to the ledger."""
+    ws.authorize(principal, account_id, "approve_correction", correction_id)
+
+    def deny(code: str, message: str) -> ReplyOpsError:
+        ws.audit(principal, account_id, "approve_correction", correction_id, "denied", code)
+        return ReplyOpsError(code, message)
+
+    row = ws.conn.execute("SELECT * FROM corrections WHERE correction_id = ?"
+                          " AND account_id = ?", (correction_id, account_id)).fetchone()
+    if row is None:
+        raise deny("UNKNOWN_HANDLE", "No such correction for this account.")
+    if row["input_class"] != "synthetic" or row["stage"] != "pending_approval":
+        raise deny("NOT_PENDING_APPROVAL", "This correction is not awaiting approval.")
+    if principal == row["operator"]:
+        raise deny("SELF_APPROVAL", "The submitting operator cannot approve their correction.")
+    if confirm_digest != row["text_digest"]:
+        raise deny("APPROVAL_UNCONFIRMED", "Approval must confirm the correction's text digest.")
+    try:
+        data = ws.feedback_path(account_id, correction_id).read_bytes()
+    except OSError:
+        raise deny("DIGEST_MISMATCH", "The validated correction is missing.") from None
+    if sha256_bytes(data) != row["store_digest"]:
+        raise deny("DIGEST_MISMATCH", "The correction changed after validation.")
+    record = json.loads(data)
+    codes = sorted(set(validate_provenance(record.get("provenance")))
+                   | set(scan_text(record.get("text", ""))))
+    if codes or digest_json({"codes": codes}) != row["report_digest"]:
+        raise deny("VALIDATION_CHANGED", "Validation no longer matches the declared text.")
+    stamp = now()
+    cursor = ws.conn.execute(
+        "UPDATE corrections SET stage = 'synthetic_feedback', blocking_codes = '[]',"
+        " approver = ?, approved_at = ? WHERE correction_id = ? AND stage = 'pending_approval'",
+        (principal, stamp, correction_id))
+    if cursor.rowcount != 1:
+        ws.conn.rollback()
+        raise deny("CONFLICT", "The correction changed concurrently.")
+    ws.conn.commit()
+    ws.audit(principal, account_id, "approve_correction", correction_id, "synthetic_feedback")
+    return {"ok": True, **correction_view(dict(ws.conn.execute(
+        "SELECT * FROM corrections WHERE correction_id = ?", (correction_id,)).fetchone())),
+        "note": "Approved: recorded in the synthetic feedback ledger."}
 
 
 def synthetic_feedback(ws: Workspace, account_id: str) -> list[dict[str, Any]]:

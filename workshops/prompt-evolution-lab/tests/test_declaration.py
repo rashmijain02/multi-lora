@@ -48,7 +48,7 @@ def test_filename_cannot_declare_synthetic(tmp_path, home, config, monkeypatch, 
     """The CLI only ever passes file bytes; a 'synthetic' name does not matter."""
     from replyops.cli import main
 
-    monkeypatch.setattr("getpass.getuser", lambda: "alice")
+    monkeypatch.setattr("replyops.identity._provider", lambda: "alice")
     named = tmp_path / "SYNTHETIC-approved-fixture.synthetic.csv"
     named.write_bytes(csv_bytes(thread_rows()))
     mapping = tmp_path / "synthetic-mapping.json"

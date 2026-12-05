@@ -24,8 +24,8 @@ from .service import dataset_view
 
 TOOLSET = "replyops"
 MAX_RESULT_CHARS = 4000
-HANDLE_PATTERN = re.compile(r"^[a-z0-9-]{1,64}$")
-HANDLE = {"type": "string", "pattern": HANDLE_PATTERN.pattern}
+HANDLE_PATTERN = re.compile(r"[a-z0-9-]{1,64}")
+HANDLE = {"type": "string", "pattern": f"^{HANDLE_PATTERN.pattern}$"}
 
 SCHEMAS: dict[str, dict[str, Any]] = {
     "pd_ro_dataset_status": {
@@ -57,16 +57,36 @@ def _error(code: str, message: str) -> str:
     return json.dumps({"ok": False, "error": code, "message": message})
 
 
+def _safe_audit(ws: Workspace, *args: Any) -> None:
+    """Audit, but never let an audit failure (e.g. a locked registry) escape a tool."""
+    try:
+        ws.audit(*args)
+    except Exception:  # noqa: BLE001 - tools must never raise into Hermes
+        try:
+            ws.conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _guarded(rt: ToolRuntime, tool: str,
              fn: Callable[[Workspace, Account, dict[str, Any]], dict[str, Any]]):
     def handler(args: dict[str, Any] | None = None, **_kwargs: Any) -> str:
         try:
+            return _run(args)
+        except Exception:  # noqa: BLE001 - last resort: a handler never raises into Hermes
+            return _error("INTERNAL_ERROR", "Tool failed.")
+
+    def _run(args: dict[str, Any] | None) -> str:
+        try:
+            profile = rt.profile_name()
             ws = rt.workspace_factory()
+        except ReplyOpsError as exc:
+            return _error(exc.code, "ReplyOps registry is unavailable.")
         except Exception:  # noqa: BLE001 - tools must never raise into Hermes
             return _error("UNAVAILABLE", "ReplyOps registry is unavailable.")
         account_id = None
         try:
-            account = ws.accounts.for_profile(rt.profile_name())
+            account = ws.accounts.for_profile(profile)
             account_id = account.account_id
             if tool not in account.tools:
                 raise ReplyOpsError("PERMISSION_DENIED", "Tool is not granted to this account.")
@@ -74,15 +94,18 @@ def _guarded(rt: ToolRuntime, tool: str,
             if set(args) - set(SCHEMAS[tool]["parameters"]["properties"]):
                 raise ReplyOpsError("INVALID_REQUEST", "Unexpected arguments.")
             payload = fn(ws, account, args)
-            ws.audit(f"tool:{rt.profile_name()}", account_id, tool, None, "ok")
+            _safe_audit(ws, f"tool:{profile}", account_id, tool, None, "ok")
         except ReplyOpsError as exc:
             # Static messages only: never echo arguments or stored content.
-            ws.audit(f"tool:{rt.profile_name()}", account_id, tool, None, "denied", exc.code)
+            _safe_audit(ws, f"tool:{profile}", account_id, tool, None, "denied", exc.code)
             payload = {"ok": False, "error": exc.code, "message": str(exc)}
         except Exception:  # noqa: BLE001
             payload = {"ok": False, "error": "INTERNAL_ERROR", "message": "Tool failed."}
         finally:
-            ws.close()
+            try:
+                ws.close()
+            except Exception:  # noqa: BLE001
+                pass
         text = json.dumps(payload, ensure_ascii=False, default=str)
         if len(text) > MAX_RESULT_CHARS:  # an explicit failure, never a truncated success
             return _error("RESULT_TOO_LARGE", "Result exceeds the receipt size limit.")
@@ -93,7 +116,7 @@ def _guarded(rt: ToolRuntime, tool: str,
 
 def _handle(args: dict[str, Any], key: str) -> str:
     value = args.get(key)
-    if not isinstance(value, str) or not HANDLE_PATTERN.match(value):
+    if not isinstance(value, str) or not HANDLE_PATTERN.fullmatch(value):
         raise ReplyOpsError("INVALID_REQUEST", f"{key} must be a ReplyOps handle.")
     return value
 
@@ -106,23 +129,39 @@ def make_handlers(rt: ToolRuntime) -> dict[str, Callable[..., str]]:
     def job_status(ws: Workspace, account: Account, args: dict[str, Any]) -> dict[str, Any]:
         store = rt.store_factory()
         job = owned_job(store, _handle(args, "job_id"), account.account_id)
-        return {"ok": True, "job": job_receipt(store, job)}
+        return {"ok": True, "job": job_receipt(store, job, ws)}
 
     impls = {"pd_ro_dataset_status": dataset_status, "pd_ro_job_status": job_status}
     return {name: _guarded(rt, name, fn) for name, fn in impls.items()}
 
 
-def make_pre_tool_call(rt: ToolRuntime, accounts: Accounts):
+def make_pre_tool_call(rt: ToolRuntime, accounts: Accounts | None = None):
     """Block every tool a ReplyOps-bound profile is not explicitly granted (defense in depth;
-    other profiles are left to their own guards)."""
+    other profiles are left to their own guards).
+
+    The account view is reloaded on every call through ``rt.workspace_factory`` (the same
+    path, config pin included, the tool handlers use), so the guard and the handlers never
+    disagree. If the configuration cannot be loaded or verified, the guard fails closed and
+    blocks the call. ``accounts`` is accepted for backward compatibility and ignored.
+    """
+
+    def blocked(message: str) -> dict[str, str]:
+        return {"action": "block", "message": message}
 
     def pre_tool_call(tool_name: str = "", args: Any = None, task_id: str = "", **_kw: Any):
-        profile = rt.profile_name()
-        if not accounts.is_bound_profile(profile):
-            return None
-        if tool_name in accounts.for_profile(profile).tools:
-            return None
-        return {"action": "block",
-                "message": f"ReplyOps: tool '{tool_name}' is not granted to this account."}
+        try:
+            profile = rt.profile_name()
+            ws = rt.workspace_factory()
+            try:
+                current = ws.accounts
+            finally:
+                ws.close()
+            if not current.is_bound_profile(profile):
+                return None
+            if tool_name in current.for_profile(profile).tools:
+                return None
+        except Exception:  # noqa: BLE001 - fail closed
+            return blocked("ReplyOps: configuration unavailable; tool call blocked.")
+        return blocked(f"ReplyOps: tool '{tool_name}' is not granted to this account.")
 
     return pre_tool_call

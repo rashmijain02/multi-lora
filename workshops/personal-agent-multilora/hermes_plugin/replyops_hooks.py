@@ -20,7 +20,6 @@ setting) and shares PersonaDesk's profile-scoped job/draft/review store.
 
 from __future__ import annotations
 
-import getpass
 import json
 import sys
 from collections.abc import Callable
@@ -54,12 +53,13 @@ def register_replyops(ctx: Any, *, settings: dict[str, Any], persona_root: Path,
         sys.path.append(str(root))
     from replyops import cli as ro_cli
     from replyops import hermes as ro_hermes
+    from replyops import identity as ro_identity
     from replyops.registry import Workspace
 
     home = settings.get("replyops_home")
 
-    def workspace() -> Workspace:
-        return Workspace.open(home)
+    def workspace(verify_config: bool = True) -> Workspace:
+        return Workspace.open(home, verify_config=verify_config)
 
     probe = workspace()
     try:
@@ -77,10 +77,11 @@ def register_replyops(ctx: Any, *, settings: dict[str, Any], persona_root: Path,
     for name, schema in ro_hermes.SCHEMAS.items():
         ctx.register_tool(name=name, toolset=ro_hermes.TOOLSET, schema=schema,
                           handler=handlers[name])
-    ctx.register_hook("pre_tool_call", ro_hermes.make_pre_tool_call(rt, accounts))
+    ctx.register_hook("pre_tool_call", ro_hermes.make_pre_tool_call(rt))
 
     def handle_cli(args: Any) -> int:
-        cc = ro_cli.CommandContext(profile=profile_name(), principal=getpass.getuser(),
+        # The operator is the OS account (never LOGNAME/USER/USERNAME, which getpass honors).
+        cc = ro_cli.CommandContext(profile=profile_name(), principal=ro_identity.os_principal(),
                                    workspace_factory=workspace, store_factory=store_factory)
         return ro_cli.dispatch(cc, args)
 

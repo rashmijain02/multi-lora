@@ -143,14 +143,14 @@ def test_operator_cli_runs_through_the_registered_command(enabled, tmp_path, mon
     export.write_bytes(csv_bytes(thread_rows()))
     mapping = tmp_path / "mapping.json"
     mapping.write_text(json.dumps(CSV_MAPPING), encoding="utf-8")
-    monkeypatch.setattr("getpass.getuser", lambda: "alice")
+    monkeypatch.setattr("replyops.identity._provider", lambda: "alice")
     assert handler_fn(parser.parse_args(["import", str(export), "--mapping", str(mapping)])) == 0
     receipt = json.loads(capsys.readouterr().out)
     assert receipt["stage"] == "quarantined"
     assert handler_fn(parser.parse_args(["fake-draft", receipt["dataset_id"], "--thread",
                                          "<m1@mailbox.replyops.test>"])) == 2
     assert json.loads(capsys.readouterr().out)["error"] == "REAL_INPUT_QUARANTINED"
-    monkeypatch.setattr("getpass.getuser", lambda: "mallory")
+    monkeypatch.setattr("replyops.identity._provider", lambda: "mallory")
     assert handler_fn(parser.parse_args(["list"])) == 2
     assert json.loads(capsys.readouterr().out)["error"] == "PERMISSION_DENIED"
 

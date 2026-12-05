@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+import ssl
 from pathlib import Path
 
 import pytest
@@ -48,8 +49,12 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", deny("connect"))
     monkeypatch.setattr(socket.socket, "connect_ex", deny("connect_ex"))
+    monkeypatch.setattr(socket.socket, "sendto", deny("sendto"))
     monkeypatch.setattr(socket, "create_connection", deny("create_connection"))
     monkeypatch.setattr(socket, "getaddrinfo", deny("getaddrinfo"))
+    monkeypatch.setattr(socket, "gethostbyname", deny("gethostbyname"))
+    monkeypatch.setattr(socket, "gethostbyname_ex", deny("gethostbyname_ex"))
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", deny("ssl_wrap_socket"))
     yield attempts
     assert attempts == [], f"network calls attempted: {attempts}"
 
@@ -69,7 +74,8 @@ def config(tmp_path, monkeypatch) -> Path:
     (directory / "operators.json").write_text(json.dumps({"operators": {
         "alice": [DEMO, OTHER], "bob": [DEMO], "carol": [OTHER], "mallory": [],
     }}), encoding="utf-8")
-    monkeypatch.setenv("REPLYOPS_CONFIG_DIR", str(directory))
+    # Explicit test seam (there is no environment override for the authorization config).
+    monkeypatch.setattr("replyops.paths.DEFAULT_CONFIG", directory)
     return directory
 
 

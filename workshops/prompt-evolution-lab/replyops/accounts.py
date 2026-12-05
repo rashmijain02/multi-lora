@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .errors import PermissionDenied
 
-ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 ACCOUNTS_FILE = "accounts.json"
 OPERATORS_FILE = "operators.json"
 MODEL_TOOLS = ("pd_ro_dataset_status", "pd_ro_job_status")
@@ -56,7 +56,7 @@ class Accounts:
 
 
 def require_id(value: object, label: str) -> str:
-    if not isinstance(value, str) or not ID_PATTERN.match(value):
+    if not isinstance(value, str) or not ID_PATTERN.fullmatch(value):
         raise ValueError(f"{label} must match {ID_PATTERN.pattern}.")
     return value
 

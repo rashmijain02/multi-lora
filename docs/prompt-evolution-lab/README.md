@@ -207,8 +207,10 @@ Phase 2 adds, still offline:
 - **Corrections** (`correct`): correction text is real by default and is stored only in the
   private quarantine, not used as feedback until Phase 3 conversion exists. Only an explicit
   `synthetic` declaration by the authorized submitting operator, confirming the text's
-  SHA-256 and passing the provenance/license and identifier/secret checks, enters the
-  synthetic feedback ledger. A failed declaration is quarantined as real.
+  SHA-256 and passing the provenance/license and identifier/secret checks, is held as
+  `pending_approval`; it enters the synthetic feedback ledger only after a *different*
+  authorized operator runs `approve-correction <cor-id> --confirm-digest <text_digest>`
+  (the same four-eyes rule as imports). A failed declaration is quarantined as real.
 - **Purge** (`purge`): deletes a quarantined real import (registry rows and private records)
   or a quarantined correction after the operator confirms its digest. The audit entry keeps
   only the actor, handle and outcome.
@@ -243,6 +245,44 @@ a declaration it is still classified real and quarantined. To exercise the synth
 
 `draft` needs DSPy, so it runs from this workshop's environment; inside a Hermes environment
 without DSPy it fails with `DSPY_UNAVAILABLE`.
+
+### Security boundaries and known limitations
+
+- **Operator identity.** The operator is the OS account of the process (Windows: the process
+  token user via `os.getlogin()`; POSIX: the effective UID's name). `LOGNAME`, `USER`,
+  `LNAME` and `USERNAME` are ignored, so an environment variable cannot impersonate another
+  operator. This is still *not* real four-eyes approval: one OS user listed for an account
+  is one operator, and a person who can run commands as two listed OS users (or edit
+  `operators.json` and re-pin it) can act as both. Genuine separation of importer and
+  approver needs a separate per-operator credential, planned before any real-data phase.
+- **Pinned authorization config.** The commands always read `config/accounts.json` and
+  `config/operators.json` from this workshop (there is no environment override). The
+  registry records their digest on first use and refuses a different configuration with
+  `CONFIG_CHANGED` (also when pointed at another folder). After a deliberate edit, an operator
+  listed in the *pinned* allowlist runs `config-pin --confirm-digest <config_digest>`; the
+  re-pin is audited. A different `REPLYOPS_HOME` is a separate, empty registry.
+- **No retry after rejection.** A synthetic import, declaration or approval is refused with
+  `OVERLAPS_REAL_INPUT` when any record's content digest already belongs to a real import of
+  the account (default/explicit real, a rejected synthetic declaration, or a purged import;
+  only one-way digests are kept after a purge). Editing a record changes its digest, so this
+  stops verbatim reuse only.
+- **Heuristic detectors.** The identifier/secret checks are bounded, linear-time regular
+  expressions (international and NANP phones, labelled 9-digit SSNs, any-case IBANs,
+  obfuscated `name (at) host (dot) tld` addresses, bare `host.tld/path`, URL userinfo, port
+  and `\` tricks). They are heuristics, not anonymization; receipts carry a
+  `validation_note` saying so.
+- **Opaque job references.** Job `source_ref`/`source_key` values (visible in tool receipts)
+  use keyed SHA-256 handles for thread and message IDs, never the IDs themselves.
+- **Integrity.** Snapshot `messages.jsonl` and `manifest.json` (identity, grants,
+  `approved_by`) are checked against digests recorded at approval on every load; dataset and
+  job receipts report `integrity`/`snapshot_integrity`, and a draft cannot be approved while
+  its snapshot fails the check. Registry rows themselves are not signed: an HMAC key would
+  have to be readable by the same OS user who can edit the registry, so it would not stop
+  that user. Registry tampering by the owning OS user is a known limitation; the boundary is
+  the OS account and the git-ignored, owner-only runtime home.
+- **File permissions.** On POSIX the runtime home, private folders and registry are created
+  owner-only (0700/0600). On Windows `os.chmod` cannot set ACLs, so privacy relies on the
+  user profile's default ACLs; keep `REPLYOPS_HOME` inside your profile.
 
 Not yet implemented: any real or hosted model call (including the Phase 2 approved-model
 smoke), conversion of real input or corrections, Presidio/copying/review gates, replay, GEPA,
