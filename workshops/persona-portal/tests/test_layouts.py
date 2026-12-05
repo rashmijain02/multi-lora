@@ -58,5 +58,5 @@ def test_available_panels_have_routes_and_planned_ones_have_phases():
 @pytest.mark.parametrize("path", sorted(UX.glob("*.json")), ids=lambda p: p.name)
 def test_no_secrets_or_machine_paths(path):
     text = path.read_text(encoding="utf-8")
-    assert not re.search(r"[A-Za-z]:\\|/Users/|/home/|\\\\", text), "absolute path in layout"
+    assert not re.search(r"[A-Za-z]:\\|/(?:Users|home)/|\\\\", text), "absolute path in layout"
     assert not re.search(r"(?i)token|api[_-]?key|secret|password", text)

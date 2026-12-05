@@ -12,9 +12,16 @@ SCRIPTS = WORKSHOP / "scripts"
 pytestmark = pytest.mark.skipif(shutil.which("sh") is None, reason="POSIX shell required")
 
 
+def _script_argument(name, cwd):
+    try:
+        return os.path.relpath(SCRIPTS / name, cwd)
+    except ValueError:  # Windows: script and cwd on different drives have no relative path
+        return (SCRIPTS / name).as_posix()
+
+
 def run_script(name, arguments, cwd, environment=None):
     return subprocess.run(
-        ["sh", os.path.relpath(SCRIPTS / name, cwd), *map(str, arguments)],
+        ["sh", _script_argument(name, cwd), *map(str, arguments)],
         cwd=cwd,
         env=environment,
         capture_output=True,

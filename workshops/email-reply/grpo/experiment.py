@@ -712,14 +712,16 @@ def main(argv: list[str] | None = None) -> int:
             eval_steps=args.eval_steps,
             eval_max_cases=args.eval_max_cases,
         )
-        input_dir, dataset_path = resolve_input_dir(args.input_dir)
-        output_root = prepare_output_root(args.output_dir, input_dir=input_dir)
+        # Validate arguments before touching the filesystem, so a missing SFT input is
+        # reported even when the default local dataset is absent.
         sft_run_dir, sft_adapter_dir, manifest_path, _ = resolve_sft_inputs(
             sft_run=args.sft_run,
             sft_adapter=args.sft_adapter,
             split_manifest=args.split_manifest,
             seed=args.seed,
         )
+        input_dir, dataset_path = resolve_input_dir(args.input_dir)
+        output_root = prepare_output_root(args.output_dir, input_dir=input_dir)
         saved_meta = read_adapter_identity(sft_adapter_dir)
         effective_model_id = (
             args.model_id if args.model_id is not None else saved_meta["base_model"]
