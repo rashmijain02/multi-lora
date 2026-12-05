@@ -63,6 +63,41 @@ def test_rollback_restores_previous_release(root):
     assert rollback(root, CLIENT, "bob")["release_id"] == first["release_id"]
 
 
+def test_repeated_rollback_walks_back_and_never_reactivates_rolled_back(root):
+    first, second, third = (candidate(root, n) for n in ("c1", "c2", "c3"))
+    for rel in (first, second, third):
+        promote(root, CLIENT, rel["release_id"], "bob")
+    assert rollback(root, CLIENT, "bob")["release_id"] == second["release_id"]
+    assert rollback(root, CLIENT, "bob")["release_id"] == first["release_id"]
+    with pytest.raises(ReleaseError, match="No previous release"):
+        rollback(root, CLIENT, "bob")
+    assert active_release(root, CLIENT)["release_id"] == first["release_id"]
+
+
+def test_rolled_back_release_needs_a_new_promotion(root):
+    first, second = candidate(root, "c1"), candidate(root, "c2")
+    promote(root, CLIENT, first["release_id"], "bob")
+    promote(root, CLIENT, second["release_id"], "bob")
+    rollback(root, CLIENT, "bob")
+    with pytest.raises(ReleaseError, match="No previous release"):
+        rollback(root, CLIENT, "bob")
+    assert promote(root, CLIENT, second["release_id"], "bob")["release_id"] == second["release_id"]
+    assert rollback(root, CLIENT, "bob")["release_id"] == first["release_id"]
+
+
+def test_rollback_reads_pointer_written_before_history(root):
+    first, second = candidate(root, "c1"), candidate(root, "c2")
+    promote(root, CLIENT, first["release_id"], "bob")
+    promote(root, CLIENT, second["release_id"], "bob")
+    pointer = root / "artifacts" / "releases" / CLIENT / "ACTIVE.json"
+    legacy = json.loads(pointer.read_text(encoding="utf-8"))
+    legacy.pop("history")
+    pointer.write_text(json.dumps(legacy), encoding="utf-8")
+    assert rollback(root, CLIENT, "bob")["release_id"] == first["release_id"]
+    with pytest.raises(ReleaseError, match="No previous release"):
+        rollback(root, CLIENT, "bob")
+
+
 def test_feedback_export_respects_consent_split_and_rejections(root, db):
     store = open_store(db)
     grant = runtime(root, db, "pd-priya").grant()
