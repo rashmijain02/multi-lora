@@ -2,7 +2,12 @@
 
 **Status:** implementation plan grounded in the existing repository. Phases 0 and 1 are
 implemented and were checked against real Hermes v0.22.5 in an isolated home
-([evidence](evidence/phase-0.md)); phases 2-5 below remain design.
+([evidence](evidence/phase-0.md)). Phase 2 drafting runs offline with a fake LM only. Phase 3
+conversion, its gates and synthetic replay run offline as operator-only `replyops` commands
+(no new model-callable tool; the existing status tool reports conversion counts); their exit
+evidence (planted leaks and forged declarations blocked, isolated sealed-test conversion, no
+raw-store read while drafting or replaying) is offline tests, and the new commands were not
+run through a real Hermes install. Phases 4-5 below remain design.
 **Decision:** Hermes is the agent harness from the first vertical slice. Extend PersonaDesk,
 not a standalone ReplyOps orchestrator that acquires a Hermes adapter at the end.
 DSPy is the typed model program and GEPA is a bounded optimizer behind trusted tools;

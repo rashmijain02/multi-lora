@@ -4,10 +4,10 @@
   "order": 11,
   "label": "Theme G (provisional)",
   "title": "ReplyOps: Personal Email Drafting and Continuous Improvement",
-  "summary": "Bring CSV/JSON email history and approve synthetic emails before any DSPy/GEPA work. Phase 1: import defaults to real and is quarantined; declared-synthetic exports are validated and approved by a second operator. Phase 2 runs a DSPy planner/writer with an offline fake LM only (no quality claims), hash-bound revisions/reviews, quarantined corrections, and purge. No sending.",
+  "summary": "Bring CSV/JSON email history; real input stays quarantined and only converted, approved synthetic data reaches DSPy. Offline today: default-real import, declared-synthetic validation, DSPy drafting with a fake LM, conversion (family splits, template + Faker, Presidio and copying gates, budget ledger, second-operator approval) and point-in-time replay. Synthetic-only results; no sending.",
   "status": "partial",
   "optional": true,
-  "hardware": "CPU only for phases 1-2 (import, validation, fake drafts, DSPy with a fake LM); approved local or hosted model endpoints for future drafting",
+  "hardware": "CPU only for phases 1-3 (import, validation, conversion with Faker and a small spaCy model, fake drafts and replay); approved local or hosted model endpoints for future drafting",
   "builds_on": [
     "personal-agent-multilora",
     "persona-portal"
@@ -100,6 +100,34 @@
       "cwd": "workshops/prompt-evolution-lab",
       "run": "uv run replyops --profile ro-demo correct <job> --draft-hash <hash> --text-file <file> --reason-code tone",
       "note": "Only --declare synthetic with --confirm-digest and --provenance, after validation, enters the synthetic feedback ledger."
+    },
+    {
+      "kind": "try",
+      "label": "Split a quarantined real import into source families",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo split <dataset>",
+      "note": "Assigned before generation and immutable: train/validation/sealed test by time, opaque family handles, recipe digest frozen."
+    },
+    {
+      "kind": "try",
+      "label": "Convert the development scope (template + Faker, all gates)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo convert <dataset> --scope development",
+      "note": "Candidate only. The sealed_test scope is a separate run by a different operator. Inspect with gates <conversion> (codes and counts only)."
+    },
+    {
+      "kind": "try",
+      "label": "Approve a converted dataset (second operator)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo approve-conversion <conversion> --confirm-digest <records_digest>",
+      "note": "Re-runs every gate first. Then draft works on it unchanged."
+    },
+    {
+      "kind": "try",
+      "label": "Point-in-time replay with the offline fake LM",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops --profile ro-demo replay <converted-dataset>",
+      "note": "Hidden reference replies are read only after drafting; the report is metadata only. Fake-LM scores are pipeline checks, synthetic-only."
     },
     {
       "kind": "try",

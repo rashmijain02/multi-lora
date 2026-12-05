@@ -29,6 +29,10 @@ class Account:
     hermes_profile: str
     owned_addresses: tuple[str, ...]
     tools: tuple[str, ...]
+    # ``"fictional_demo": true`` in accounts.json: the account's "real" inputs are original
+    # fictional repository fixtures. Only such accounts may convert real/default input until
+    # per-operator credentials exist (owner decision 2026-12-05). Part of the pinned config.
+    fictional_demo: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,7 +82,10 @@ def load_accounts(config: Path) -> Accounts:
         if unknown:
             raise ValueError(f"Unknown ReplyOps tools for {account_id}: {sorted(unknown)}")
         owned = tuple(str(a).strip().lower() for a in item.get("owned_addresses", ()))
-        accounts[account_id] = Account(account_id, profile, owned, tools)
+        demo = item.get("fictional_demo", False)
+        if not isinstance(demo, bool):
+            raise ValueError(f"fictional_demo for {account_id} must be true or false.")
+        accounts[account_id] = Account(account_id, profile, owned, tools, demo)
     return Accounts(version=str(raw["version"]), accounts=accounts)
 
 

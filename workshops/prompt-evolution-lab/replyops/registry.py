@@ -6,8 +6,13 @@ Layout under the runtime home (git-ignored ``artifacts/replyops`` by default)::
 
     registry.db                                 metadata only (digests, counts, codes)
     private/<account>/<import>/records.jsonl    canonical imported records; never downstream
+    private/<account>/<import>/lineage.json     family -> thread mapping and handle key (Phase 3)
+    private/<account>/<converted>/*.jsonl       candidate converted records, cases, references
     private/<account>/corrections/<id>.json     default-real operator corrections (quarantine)
-    synthetic/<account>/<snapshot>/             approved immutable snapshots only
+    synthetic/<account>/<snapshot>/             approved immutable snapshots only (converted
+                                                ones add cases.jsonl and the hidden
+                                                references.jsonl)
+    replays/<account>/<id>.json                 replay reports (metadata only)
     feedback/<account>/<id>.json                validated, explicitly declared synthetic
                                                 corrections (the synthetic feedback ledger)
 
@@ -46,8 +51,10 @@ from .records import (
     sha256_bytes,
 )
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS imports (
+# ``class_source = 'converted'``: a synthetic dataset produced by Phase 3 conversion of a real
+# import (never a declaration). Kept separate so older registries can be rebuilt in place.
+IMPORTS_TABLE = """
+CREATE TABLE IF NOT EXISTS {name} (
     import_id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
     importer TEXT NOT NULL,
@@ -60,12 +67,14 @@ CREATE TABLE IF NOT EXISTS imports (
     records_digest TEXT NOT NULL,
     store_digest TEXT NOT NULL,
     input_class TEXT NOT NULL CHECK (input_class IN ('real', 'synthetic')),
-    class_source TEXT NOT NULL CHECK (class_source IN ('default', 'explicit')),
+    class_source TEXT NOT NULL CHECK (class_source IN ('default', 'explicit', 'converted')),
     stage TEXT NOT NULL CHECK (stage IN ('quarantined', 'pending_approval', 'approved')),
     blocking_codes TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (account_id, file_digest, mapping_digest)
 );
+"""
+SCHEMA = IMPORTS_TABLE.format(name="imports") + """
 CREATE TABLE IF NOT EXISTS declarations (
     import_id TEXT PRIMARY KEY REFERENCES imports(import_id),
     declared_class TEXT NOT NULL CHECK (declared_class IN ('real', 'synthetic')),
@@ -108,7 +117,7 @@ CREATE TABLE IF NOT EXISTS corrections (
     reason_code TEXT NOT NULL,
     text_digest TEXT NOT NULL,
     input_class TEXT NOT NULL CHECK (input_class IN ('real', 'synthetic')),
-    class_source TEXT NOT NULL CHECK (class_source IN ('default', 'explicit')),
+    class_source TEXT NOT NULL CHECK (class_source IN ('default', 'explicit', 'converted')),
     stage TEXT NOT NULL CHECK (stage IN ('quarantined', 'pending_approval',
                                          'synthetic_feedback')),
     blocking_codes TEXT NOT NULL,
@@ -116,7 +125,8 @@ CREATE TABLE IF NOT EXISTS corrections (
     report_digest TEXT,
     store_digest TEXT NOT NULL,
     approver TEXT,
-    approved_at TEXT
+    approved_at TEXT,
+    derived_from TEXT
 );
 CREATE TABLE IF NOT EXISTS audit (
     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,6 +150,56 @@ CREATE INDEX IF NOT EXISTS record_digests_by_content
     ON record_digests (account_id, content_digest);
 CREATE TABLE IF NOT EXISTS indexed_imports (
     import_id TEXT PRIMARY KEY
+);
+-- Phase 3: source-family split manifests (handles, splits, counts only; assigned before
+-- generation and immutable), conversion runs, the attempt budget ledger, and replay runs.
+CREATE TABLE IF NOT EXISTS split_manifests (
+    import_id TEXT PRIMARY KEY REFERENCES imports(import_id),
+    account_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    recipe_digest TEXT NOT NULL,
+    manifest_digest TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    lineage_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversions (
+    conversion_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    source_import_id TEXT NOT NULL,
+    output_import_id TEXT,
+    scope TEXT NOT NULL CHECK (scope IN ('development', 'sealed_test')),
+    converter TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL CHECK (status IN ('running', 'candidate', 'failed', 'approved')),
+    recipe_digest TEXT NOT NULL,
+    manifest_digest TEXT NOT NULL,
+    report_digest TEXT,
+    report TEXT,
+    complete INTEGER,
+    code TEXT
+);
+CREATE TABLE IF NOT EXISTS budget_ledger (
+    entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversion_id TEXT NOT NULL,
+    family TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    lm_calls INTEGER NOT NULL,
+    outcome TEXT NOT NULL,
+    codes TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS replay_runs (
+    replay_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    split TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    ran_at TEXT NOT NULL,
+    report_digest TEXT NOT NULL,
+    summary TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS config_pins (
     name TEXT PRIMARY KEY,
@@ -254,14 +314,29 @@ class Workspace:
         if "manifest_digest" not in self._columns("snapshots"):
             # Old snapshots get NULL and fail the integrity check (fail closed).
             self.conn.execute("ALTER TABLE snapshots ADD COLUMN manifest_digest TEXT")
-        sql = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table'"
-                                " AND name = 'corrections'").fetchone()["sql"]
-        if "pending_approval" not in sql:
+        if "derived_from" not in self._table_sql("corrections"):  # before phase 3
             old = ", ".join(sorted(self._columns("corrections")))
             self.conn.execute("ALTER TABLE corrections RENAME TO corrections_v0")
             self.conn.executescript(SCHEMA)
             self.conn.execute(f"INSERT INTO corrections ({old}) SELECT {old} FROM corrections_v0")
             self.conn.execute("DROP TABLE corrections_v0")
+        if "'converted'" not in self._table_sql("imports"):
+            # Rebuild ``imports`` to allow class_source 'converted' (SQLite cannot alter a
+            # CHECK). Other tables reference it by name, so foreign keys are off for the swap.
+            self.conn.commit()
+            self.conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                self.conn.executescript(
+                    "BEGIN;" + IMPORTS_TABLE.format(name="imports_v1")
+                    + "INSERT INTO imports_v1 SELECT * FROM imports; DROP TABLE imports;"
+                    " ALTER TABLE imports_v1 RENAME TO imports; COMMIT;")
+            finally:
+                self.conn.execute("PRAGMA foreign_keys=ON")
+
+    def _table_sql(self, table: str) -> str:
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table'"
+                                " AND name = ?", (table,)).fetchone()
+        return row["sql"] if row else ""
 
     # ---- configuration pin ---------------------------------------------------------------
     def _pin(self, document: dict[str, Any]) -> dict[str, Any]:
@@ -335,6 +410,13 @@ class Workspace:
 
     def snapshot_dir(self, account_id: str, snapshot_id: str) -> Path:
         return safe_child(self.home, "synthetic", account_id, snapshot_id)
+
+    def private_import_file(self, account_id: str, import_id: str, name: str) -> Path:
+        """Another private file of one import (lineage, candidate cases, references)."""
+        return safe_child(self.home, "private", account_id, import_id, name)
+
+    def replay_report_path(self, account_id: str, replay_id: str) -> Path:
+        return safe_child(self.home, "replays", account_id, f"{replay_id}.json")
 
     # ---- record digest index (retry-after-rejection guard) ------------------------------
     def index_records(self, import_id: str, account_id: str,

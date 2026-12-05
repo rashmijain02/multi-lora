@@ -1,10 +1,11 @@
 {
-  "_comment": "ReplyOps account bindings. Each account maps to its own Hermes profile (never a PersonaDesk persona profile) and lists the only model-callable tools that profile may use. Owned addresses decide message direction.",
-  "version": "2026-12-05.1",
+  "_comment": "ReplyOps account bindings. Each account maps to its own Hermes profile (never a PersonaDesk persona profile) and lists the only model-callable tools that profile may use. Owned addresses decide message direction. fictional_demo: true marks an account whose 'real' inputs are original fictional repository fixtures; only such accounts may convert real input until per-operator credentials exist.",
+  "version": "2026-12-05.2",
   "accounts": {
     "ro-demo-owner": {
       "enabled": true,
       "hermes_profile": "ro-demo",
+      "fictional_demo": true,
       "owned_addresses": ["owner@mailbox.replyops.test"],
       "tools": ["pd_ro_dataset_status", "pd_ro_job_status"]
     }

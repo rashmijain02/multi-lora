@@ -1,0 +1,860 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+"""Phase 3 conversion: quarantined real input -> approved synthetic dataset.
+
+The mandatory pipeline of SYNTHETIC_DATA.md section 3, run by an authorized operator inside the
+private conversion boundary:
+
+1. ``assign_split``: source families and a time-ordered train/validation/sealed-test split,
+   assigned before anything is abstracted or generated (:mod:`replyops.splits`). Immutable.
+2. ``convert``: for one scope (``development`` = train + validation families, or
+   ``sealed_test`` = test families only, in a separate run by a different operator), read only
+   that scope's source records, abstract each family into an allowlisted scenario spec
+   (:mod:`replyops.synthesis`), generate a fictional case with the template + Faker generator
+   (no LM), and run every gate on every attempt:
+
+   * ``structure``: chronology, linkage, recipient scope, rubric obligations, prohibited claims;
+   * ``identifiers``: reserved domains and the identifier/secret detectors, plus Presidio
+     high-risk entities (Presidio is required; there is no regex-only fallback);
+   * ``protected_strings``, ``copying``, ``distinctiveness``: :mod:`replyops.leakage` against
+     the in-scope source records;
+   * ``splits``: the case inherits its family's split, the split is in scope, and no fictional
+     world (names, addresses, domain) is shared with another family.
+
+   Attempts are capped (two per scenario, ``ceil(N / 0.8)`` in total, recorded in the budget
+   ledger). Accepted cases become a *candidate* dataset (``class_source = 'converted'``,
+   ``pending_approval``); nothing is approved automatically.
+3. ``approve_conversion``: a different authorized operator confirms the candidate's records
+   digest. Every file digest, the split manifest, the frozen recipe and every gate are checked
+   again before an immutable snapshot (messages, case metadata, hidden reference replies) is
+   written. A reduced (incomplete) dataset needs an explicit ``accept_incomplete``.
+
+No gate can be skipped: there is no flag for it. Reports and receipts carry handles, codes and
+counts only, never source or generated text. Quarantined real corrections are converted the
+same way (:func:`convert_correction`) into pending synthetic feedback.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import secrets
+import shutil
+import uuid
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+from . import leakage, pii, splits, synthesis
+from .errors import ReplyOpsError
+from .records import (
+    EmailMessage,
+    canonical_json,
+    digest_json,
+    dump_records,
+    normalize_text,
+    records_digest,
+    sha256_bytes,
+)
+from .registry import Workspace, atomic_write, now
+from .validation import record_findings
+
+SCOPES = {"development": ("train", "validation"), "sealed_test": ("test",)}
+MAX_ATTEMPTS_PER_SCENARIO = 2
+ACCEPTANCE_ASSUMPTION = 0.8
+GATES = ("structure", "identifiers", "protected_strings", "copying", "distinctiveness",
+         "splits")
+GATE_OF = {"EXACT_DUPLICATE": "copying", "SOURCE_SPAN_COPIED": "copying",
+           "SOURCE_SHINGLE_OVERLAP": "copying", "PROTECTED_STRING_SURVIVED": "protected_strings",
+           "RARE_SOURCE_TOKEN": "distinctiveness"}
+REPORT_SCHEMA = "replyops.conversion_report/1"
+NOTE = ("Gates are heuristic (regular expressions, Presidio, n-gram overlap); a pass is not "
+        "proof of anonymity. Results on converted data are synthetic-only evidence.")
+Generator = Callable[..., synthesis.GeneratedCase]
+
+
+def attempt_budget(planned_cases: int) -> int:
+    """SYNTHETIC_DATA.md section 6: ``ceil(N / 0.8)`` attempts for N accepted cases."""
+    return math.ceil(planned_cases / ACCEPTANCE_ASSUMPTION)
+
+
+def _deny(ws: Workspace, principal: str, account_id: str, action: str, subject: str | None,
+          code: str, message: str, details: dict[str, Any] | None = None) -> ReplyOpsError:
+    ws.audit(principal, account_id, action, subject, "denied", code)
+    return ReplyOpsError(code, message, details)
+
+
+# ---- split manifests ---------------------------------------------------------------------
+def split_row(ws: Workspace, import_id: str) -> dict[str, Any] | None:
+    row = ws.conn.execute("SELECT * FROM split_manifests WHERE import_id = ?",
+                          (import_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def split_view(row: dict[str, Any]) -> dict[str, Any]:
+    manifest = json.loads(row["manifest"])
+    return {"dataset_id": row["import_id"], "manifest_digest": row["manifest_digest"],
+            "recipe_digest": row["recipe_digest"], "created_by": row["created_by"],
+            "created_at": row["created_at"], "family_count": manifest["family_count"],
+            "counts": manifest["counts"], "fractions": manifest["fractions"],
+            "families": manifest["families"]}
+
+
+def require_conversion_unlocked(ws: Workspace, principal: str, account_id: str, action: str,
+                                subject: str | None) -> None:
+    """Real-input conversion lock (owner decision 2026-12-05): until per-operator credentials
+    exist, only accounts marked ``fictional_demo`` (fixture data) may convert real/default
+    input. The flag lives in the pinned authorization config, so flipping it needs a re-pin."""
+    if not ws.accounts.get(account_id).fictional_demo:
+        raise _deny(ws, principal, account_id, action, subject, "REAL_CONVERSION_LOCKED",
+                    "Converting real input is locked until per-operator credentials exist; "
+                    "only accounts marked fictional_demo (repository fixtures) may convert.")
+
+
+def _real_source(ws: Workspace, principal: str, account_id: str, action: str,
+                 import_id: str) -> dict[str, Any]:
+    require_conversion_unlocked(ws, principal, account_id, action, import_id)
+    item = ws.get_import(import_id, account_id)
+    if item["input_class"] != "real" or item["stage"] != "quarantined":
+        raise _deny(ws, principal, account_id, action, import_id, "NOT_REAL_QUARANTINED",
+                    "Only a quarantined real import is split and converted.")
+    return item
+
+
+def stored_account_secret(ws: Workspace, account_id: str) -> bytes:
+    """A random 32-byte secret per account, created once in the private store (owner-only)."""
+    path = ws.private_import_file(account_id, "keys", "family.key")
+    if not path.is_file():
+        try:
+            atomic_write(path, secrets.token_bytes(32), base=ws.home)
+        except FileExistsError:  # pragma: no cover - concurrent creation
+            pass
+    data = path.read_bytes()
+    if len(data) != 32:
+        raise ReplyOpsError("FAMILY_KEY_INVALID", "The private family key is damaged.")
+    return data
+
+
+# Test seam (like ``identity.use_principal_provider``): tests pin a fixed secret so that runs
+# are reproducible across fresh runtime homes.
+account_secret = stored_account_secret
+
+
+def family_key(ws: Workspace, account_id: str, records_digest: str) -> bytes:
+    """Per-import HMAC key: deterministic for the same records in the same registry, and
+    unlinkable without the private account secret."""
+    return hmac.new(account_secret(ws, account_id),
+                    f"replyops.family-key/1:{records_digest}".encode(), hashlib.sha256).digest()
+
+
+def assign_split(ws: Workspace, *, principal: str, account_id: str, import_id: str,
+                 fractions: tuple[float, float, float] | None = None) -> dict[str, Any]:
+    ws.authorize(principal, account_id, "split", import_id)
+    item = _real_source(ws, principal, account_id, "split", import_id)
+    if split_row(ws, import_id) is not None:
+        raise _deny(ws, principal, account_id, "split", import_id, "SPLIT_ALREADY_ASSIGNED",
+                    "This import already has a split manifest; it is immutable.")
+    records = ws.read_private_records(item)
+    manifest, lineage = splits.assign_splits(
+        records, fractions or splits.DEFAULT_FRACTIONS, synthesis.recipe_digest(), import_id,
+        family_key(ws, account_id, item["records_digest"]))
+    lineage_bytes = canonical_json(lineage).encode("utf-8")
+    path = ws.private_import_file(account_id, import_id, "lineage.json")
+    atomic_write(path, lineage_bytes, base=ws.home)
+    try:
+        ws.conn.execute(
+            "INSERT INTO split_manifests (import_id, account_id, created_by, created_at,"
+            " recipe_digest, manifest_digest, manifest, lineage_digest)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (import_id, account_id, principal, now(), manifest["recipe_digest"],
+             splits.manifest_digest(manifest), canonical_json(manifest),
+             sha256_bytes(lineage_bytes)))
+        ws.conn.commit()
+    except BaseException:
+        ws.conn.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    ws.audit(principal, account_id, "split", import_id, "assigned")
+    return {"ok": True, **split_view(split_row(ws, import_id) or {}),
+            "note": "Splits are assigned before generation; sealed test families are converted "
+                    "only in a separate sealed_test run."}
+
+
+def _manifest(ws: Workspace, principal: str, account_id: str, action: str,
+              import_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    row = split_row(ws, import_id)
+    if row is None:
+        raise _deny(ws, principal, account_id, action, import_id, "SPLIT_REQUIRED",
+                    "Assign the source-family split (split <dataset>) before conversion.")
+    manifest = json.loads(row["manifest"])
+    if splits.manifest_digest(manifest) != row["manifest_digest"]:
+        raise _deny(ws, principal, account_id, action, import_id, "MANIFEST_CHANGED",
+                    "The split manifest no longer matches its recorded digest.")
+    return row, manifest
+
+
+def _lineage(ws: Workspace, account_id: str, import_id: str, row: dict[str, Any]) -> dict:
+    data = ws.private_import_file(account_id, import_id, "lineage.json").read_bytes()
+    if sha256_bytes(data) != row["lineage_digest"]:
+        raise ReplyOpsError("MANIFEST_CHANGED", "The private lineage changed after splitting.")
+    return json.loads(data)
+
+
+def read_source_records(ws: Workspace, item: dict[str, Any], row: dict[str, Any],
+                        families: list[str]) -> dict[str, list[EmailMessage]]:
+    """Private-boundary read: the source records of ``families`` only, grouped by family.
+    Records of every other family are dropped before anything else sees them."""
+    lineage = _lineage(ws, item["account_id"], item["import_id"], row)
+    thread_family = {t: f for f in families for t in lineage["families"][f]}
+    grouped: dict[str, list[EmailMessage]] = {f: [] for f in families}
+    for record in ws.read_private_records(item):
+        family = thread_family.get(record.thread_id)
+        if family is not None:
+            grouped[family].append(record)
+    return grouped
+
+
+# ---- gates -------------------------------------------------------------------------------
+def gate_case(generated: synthesis.GeneratedCase,
+              index: leakage.SourceIndex) -> dict[str, dict[str, int]]:
+    """Every per-case gate; ``{gate: {code: count}}`` (empty dicts when the case passes)."""
+    texts = generated.texts()
+    result: dict[str, dict[str, int]] = {g: {} for g in GATES}
+    result["structure"] = synthesis.validate_case(generated)
+    identifiers: dict[str, int] = {}
+    for finding in record_findings([*generated.messages, generated.reference]):
+        identifiers[finding["code"]] = identifiers.get(finding["code"], 0) + 1
+    extra = [str(v) for v in generated.case["facts"].values()]
+    for source in (leakage.identifier_codes(extra), pii.high_risk_codes(texts)):
+        for code, count in source.items():
+            identifiers[code] = identifiers.get(code, 0) + count
+    result["identifiers"] = identifiers
+    for code, count in leakage.leakage_codes(texts, index).items():
+        result[GATE_OF[code]][code] = count
+    return result
+
+
+def _world(generated: synthesis.GeneratedCase) -> set[str]:
+    return {v.casefold() for values in generated.entities.values() for v in values}
+
+
+def _split_codes(generated: synthesis.GeneratedCase, family_split: str, scope: str,
+                 worlds: dict[str, set[str]]) -> dict[str, int]:
+    codes: dict[str, int] = {}
+    case = generated.case
+    if case["split"] != family_split:
+        codes["SPLIT_NOT_INHERITED"] = 1
+    if family_split not in SCOPES[scope]:
+        codes["SPLIT_OUT_OF_SCOPE"] = 1
+    mine = _world(generated)
+    if any(mine & other for family, other in worlds.items() if family != case["family"]):
+        codes["SHARED_WORLD_ACROSS_FAMILIES"] = 1
+    return codes
+
+
+def _failed(result: dict[str, dict[str, int]]) -> list[str]:
+    return sorted({code for codes in result.values() for code in codes})
+
+
+def _source_index(grouped: dict[str, list[EmailMessage]]) -> leakage.SourceIndex:
+    sources = [r for records in grouped.values() for r in records]
+    texts = [t for r in sources for t in (r.subject, r.body_text)]
+    return leakage.build_source_index(sources, synthesis.template_vocabulary(),
+                                      pii.source_entities(texts))
+
+
+def _other_worlds(ws: Workspace, source_import_id: str, exclude: str | None) -> dict:
+    """Fictional worlds of every other conversion of the same source (no source content)."""
+    worlds: dict[str, set[str]] = {}
+    rows = ws.conn.execute(
+        "SELECT * FROM conversions WHERE source_import_id = ? AND status IN"
+        " ('candidate', 'approved') AND conversion_id IS NOT ?",
+        (source_import_id, exclude)).fetchall()
+    for row in rows:
+        for case in _read_cases(ws, dict(row)):
+            worlds[case["family"]] = {v.casefold() for values in case["world"].values()
+                                      for v in values}
+    return worlds
+
+
+# ---- conversion runs ---------------------------------------------------------------------
+def conversion_row(ws: Workspace, conversion_id: str, account_id: str) -> dict[str, Any]:
+    row = ws.conn.execute("SELECT * FROM conversions WHERE conversion_id = ? AND account_id = ?",
+                          (conversion_id, account_id)).fetchone()
+    if row is None:
+        raise ReplyOpsError("UNKNOWN_HANDLE", "No such conversion for this account.")
+    return dict(row)
+
+
+def _candidate_file(ws: Workspace, row: dict[str, Any], name: str) -> bytes:
+    return ws.private_import_file(row["account_id"], row["output_import_id"], name).read_bytes()
+
+
+def _read_cases(ws: Workspace, row: dict[str, Any]) -> list[dict[str, Any]]:
+    report = json.loads(row["report"])
+    data = _candidate_file(ws, row, "cases.jsonl")
+    if sha256_bytes(data) != report["dataset"]["cases_digest"]:
+        raise ReplyOpsError("DIGEST_MISMATCH", "Candidate cases changed after conversion.")
+    return [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
+
+
+def _jsonl(items: list[dict[str, Any]]) -> bytes:
+    return "".join(canonical_json(i) + "\n" for i in items).encode("utf-8")
+
+
+def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, scope: str,
+            attempt_cap: int | None = None,
+            generator: Generator | None = None) -> dict[str, Any]:
+    """Convert one scope of a split real import into a candidate synthetic dataset.
+
+    ``generator`` is an in-process seam (tests plant leaks through it); every gate still runs
+    on whatever it returns.
+    """
+    ws.authorize(principal, account_id, "convert", import_id)
+    if scope not in SCOPES:
+        raise _deny(ws, principal, account_id, "convert", import_id, "INVALID_SCOPE",
+                    f"scope must be one of {sorted(SCOPES)}.")
+    item = _real_source(ws, principal, account_id, "convert", import_id)
+    for check in (pii.require, synthesis.require_faker):
+        try:
+            check()
+        except ReplyOpsError as exc:
+            raise _deny(ws, principal, account_id, "convert", import_id, exc.code,
+                        str(exc)) from None
+    row, manifest = _manifest(ws, principal, account_id, "convert", import_id)
+    if synthesis.recipe_digest() != row["recipe_digest"]:
+        raise _deny(ws, principal, account_id, "convert", import_id, "RECIPE_CHANGED",
+                    "The generator recipe differs from the one frozen with the split manifest.")
+    existing = ws.conn.execute(
+        "SELECT conversion_id, scope, converter, status FROM conversions"
+        " WHERE source_import_id = ?", (import_id,)).fetchall()
+    if any(e["scope"] == scope and e["status"] in ("candidate", "approved") for e in existing):
+        raise _deny(ws, principal, account_id, "convert", import_id, "CONVERSION_EXISTS",
+                    "This scope already has a candidate or approved conversion.")
+    # Any earlier run of the other scope (even a failed one) read those sources.
+    if any(e["scope"] != scope and e["converter"] == principal for e in existing):
+        raise _deny(ws, principal, account_id, "convert", import_id,
+                    "SEALED_CONVERSION_NOT_ISOLATED",
+                    "The development and sealed-test conversions must be run by different "
+                    "operators.")
+    families = [f["family"] for f in manifest["families"] if f["split"] in SCOPES[scope]]
+    family_split = splits.family_splits(manifest)
+    if not families:
+        raise _deny(ws, principal, account_id, "convert", import_id, "NO_FAMILIES_IN_SCOPE",
+                    "The split manifest has no families in this scope.")
+    cap = attempt_budget(len(families))
+    if attempt_cap is not None and not 1 <= attempt_cap <= cap:
+        raise _deny(ws, principal, account_id, "convert", import_id, "BUDGET_EXCEEDS_PLAN",
+                    f"attempt_cap must be between 1 and ceil(N/0.8) = {cap}.")
+    budget = attempt_cap or cap
+    # A run left 'running' by a crash or restart can never be approved; mark it abandoned.
+    for e in existing:
+        if e["scope"] == scope and e["status"] == "running":
+            ws.conn.execute("UPDATE conversions SET status = 'failed', code = 'ABANDONED',"
+                            " finished_at = ? WHERE conversion_id = ? AND status = 'running'",
+                            (now(), e["conversion_id"]))
+            ws.conn.commit()
+            ws.audit(principal, account_id, "convert", e["conversion_id"], "failed",
+                     "ABANDONED")
+    conversion_id = "conv-" + uuid.uuid4().hex[:12]
+    output_id = "imp-" + uuid.uuid4().hex[:12]
+    started = now()
+    ws.conn.execute(
+        "INSERT INTO conversions (conversion_id, account_id, source_import_id, scope, converter,"
+        " started_at, status, recipe_digest, manifest_digest)"
+        " VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)",
+        (conversion_id, account_id, import_id, scope, principal, started,
+         row["recipe_digest"], row["manifest_digest"]))
+    ws.conn.commit()
+    ws.audit(principal, account_id, "convert", conversion_id, "running")
+    written: list[Any] = []
+    try:
+        _run(ws, conversion_id=conversion_id, item=item, row=row, scope=scope,
+             families=families, family_split=family_split, budget=budget,
+             planned=len(families), output_id=output_id, account_id=account_id,
+             principal=principal, generator=generator or synthesis.generate_case,
+             written=written)
+    except BaseException as exc:
+        ws.conn.rollback()
+        for path in written:
+            path.unlink(missing_ok=True)
+        if written:
+            shutil.rmtree(written[0].parent, ignore_errors=True)
+        code = exc.code if isinstance(exc, ReplyOpsError) else "CONVERSION_FAILED"
+        details = exc.details if isinstance(exc, ReplyOpsError) else {}
+        ws.conn.execute(
+            "UPDATE conversions SET status = 'failed', finished_at = ?, code = ?, report = ?,"
+            " report_digest = ? WHERE conversion_id = ?",
+            (now(), code, canonical_json(details.get("report")) if details.get("report")
+             else None, digest_json(details["report"]) if details.get("report") else None,
+             conversion_id))
+        ws.conn.commit()
+        ws.audit(principal, account_id, "convert", conversion_id, "failed", code)
+        raise
+    ws.audit(principal, account_id, "convert", conversion_id, "candidate")
+    return {"ok": True, **conversion_view(ws, conversion_row(ws, conversion_id, account_id)),
+            "note": "Candidate only: a different operator must review the report and run "
+                    "approve-conversion. Nothing is approved automatically."}
+
+
+def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[str, Any],
+         scope: str, families: list[str], family_split: dict[str, str], budget: int,
+         planned: int, output_id: str, account_id: str, principal: str,
+         generator: Generator, written: list[Any]) -> dict[str, Any]:
+    grouped = read_source_records(ws, item, row, families)
+    index = _source_index(grouped)
+    stamp = now()
+    worlds = _other_worlds(ws, item["import_id"], conversion_id)
+    gate_totals = {g: {"checked": 0, "failed": 0, "codes": {}} for g in GATES}
+    outcomes: list[dict[str, Any]] = []
+    accepted: list[synthesis.GeneratedCase] = []
+    used = 0
+
+    def ledger(family: str, attempt: int, outcome: str, codes: list[str]) -> None:
+        ws.conn.execute(
+            "INSERT INTO budget_ledger (conversion_id, family, attempt, lm_calls, outcome,"
+            " codes, at) VALUES (?, ?, ?, 0, ?, ?, ?)",
+            (conversion_id, family, attempt, outcome, json.dumps(codes), now()))
+        ws.conn.commit()
+
+    for family in families:
+        spec, exclusion = synthesis.abstract_family(grouped[family])
+        if spec is not None:
+            spec_codes = synthesis.validate_spec(spec)
+            exclusion = spec_codes[0] if spec_codes else None
+        if exclusion is not None:
+            ledger(family, 0, "excluded", [exclusion])
+            outcomes.append({"family": family, "split": family_split[family],
+                             "outcome": "excluded", "attempts": 0, "codes": [exclusion]})
+            continue
+        codes: list[str] = []
+        attempts = 0
+        outcome = "rejected"
+        for attempt in range(1, MAX_ATTEMPTS_PER_SCENARIO + 1):
+            if used >= budget:
+                outcome = "budget_exhausted"
+                ledger(family, attempt, outcome, [])
+                break
+            used += 1
+            attempts = attempt
+            generated = generator(spec, family=family, split=family_split[family],
+                                  attempt=attempt, dataset_id=output_id, account_id=account_id,
+                                  imported_at=stamp)
+            result = gate_case(generated, index)
+            result["splits"] = _split_codes(generated, family_split[family], scope, worlds)
+            for gate, found in result.items():
+                gate_totals[gate]["checked"] += 1
+                if found:
+                    gate_totals[gate]["failed"] += 1
+                for code, count in found.items():
+                    gate_totals[gate]["codes"][code] = gate_totals[gate]["codes"].get(
+                        code, 0) + count
+            codes = _failed(result)
+            ledger(family, attempt, "accepted" if not codes else "rejected", codes)
+            if not codes:
+                generated.case["world"] = {k: list(v) for k, v in generated.entities.items()}
+                accepted.append(generated)
+                worlds[family] = _world(generated)
+                outcome = "accepted"
+                break
+        outcomes.append({"family": family, "split": family_split[family], "outcome": outcome,
+                         "attempts": attempts, "codes": codes})
+
+    counts = {k: sum(1 for o in outcomes if o["outcome"] == k)
+              for k in ("accepted", "rejected", "excluded", "budget_exhausted")}
+    report: dict[str, Any] = {
+        "schema": REPORT_SCHEMA, "conversion_id": conversion_id, "scope": scope,
+        "source_dataset_id": item["import_id"], "output_dataset_id": output_id,
+        "manifest_digest": row["manifest_digest"], "recipe_digest": row["recipe_digest"],
+        "recipe": synthesis.recipe(), "detectors": {**pii.backend_info(),
+                                                    "regex": "replyops.validation"},
+        "thresholds": {"span_tokens": leakage.SPAN_TOKENS,
+                       "shingle_tokens": leakage.SHINGLE_TOKENS,
+                       "jaccard": leakage.JACCARD_LIMIT},
+        "fictional_demo": ws.accounts.get(account_id).fictional_demo,
+        "families": {"in_scope": len(families), **counts},
+        "budget": {"planned_cases": planned, "acceptance_assumption": ACCEPTANCE_ASSUMPTION,
+                   "attempt_budget": budget, "max_attempts_per_scenario":
+                   MAX_ATTEMPTS_PER_SCENARIO, "attempts_used": used,
+                   "generator_lm_calls": 0, "verification_lm_calls": 0},
+        "gates": gate_totals, "source_index": index.counts,
+        "family_outcomes": outcomes, "complete": counts["accepted"] == len(families),
+        "note": NOTE,
+    }
+    if not accepted:
+        raise ReplyOpsError("CONVERSION_EMPTY", "No case passed every gate; nothing to approve.",
+                            {"report": report})
+    records: list[EmailMessage] = []
+    for generated in accepted:
+        for message in generated.messages:
+            records.append(replace(message, record_number=len(records) + 1))
+    cases = [g.case for g in accepted]
+    references = [{"reference_id": g.reference.message_id, "case_id": g.case["case_id"],
+                   "message": g.reference.to_dict()} for g in accepted]
+    if ws.overlaps_real_input(account_id, [r.content_digest for r in records]):
+        raise ReplyOpsError("EXACT_DUPLICATE", "A generated record equals real input.",
+                            {"report": report})
+    stored, case_bytes, ref_bytes = dump_records(records), _jsonl(cases), _jsonl(references)
+    report["cases"] = [{"case_id": c["case_id"], "family": c["family"], "split": c["split"],
+                        "attempt": c["generator"]["attempt"], "scenario": c["scenario"],
+                        "spec_digest": c["spec_digest"]} for c in cases]
+    report["splits"] = {s: sum(1 for c in cases if c["split"] == s) for s in SCOPES[scope]}
+    report["dataset"] = {"records_digest": records_digest(records),
+                         "store_digest": sha256_bytes(stored),
+                         "cases_digest": sha256_bytes(case_bytes),
+                         "references_digest": sha256_bytes(ref_bytes),
+                         "message_count": len(records), "case_count": len(cases)}
+    for name, data in (("records.jsonl", stored), ("cases.jsonl", case_bytes),
+                       ("references.jsonl", ref_bytes)):
+        path = ws.private_import_file(account_id, output_id, name)
+        written.append(path)
+        atomic_write(path, data, base=ws.home)
+    ws.conn.execute(
+        "INSERT INTO imports (import_id, account_id, importer, imported_at, file_digest,"
+        " mapping_digest, format, record_count, duplicate_count, records_digest, store_digest,"
+        " input_class, class_source, stage, blocking_codes, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, 'converted', ?, 0, ?, ?, 'synthetic', 'converted',"
+        " 'pending_approval', ?, ?)",
+        (output_id, account_id, principal, stamp, sha256_bytes(stored),
+         digest_json({"conversion": conversion_id}), len(records), records_digest(records),
+         sha256_bytes(stored), json.dumps(["APPROVAL_REQUIRED"]), stamp))
+    ws.index_records(output_id, account_id, records)
+    cursor = ws.conn.execute(
+        "UPDATE conversions SET status = 'candidate', output_import_id = ?, finished_at = ?,"
+        " report = ?, report_digest = ?, complete = ? WHERE conversion_id = ?"
+        " AND status = 'running'",
+        (output_id, now(), canonical_json(report), digest_json(report),
+         int(report["complete"]), conversion_id))
+    if cursor.rowcount != 1:  # marked abandoned by a concurrent run: publish nothing
+        raise ReplyOpsError("CONFLICT", "The conversion was abandoned concurrently.")
+    ws.conn.commit()
+    return report
+
+
+# ---- views -------------------------------------------------------------------------------
+def conversion_view(ws: Workspace, row: dict[str, Any], *, detail: bool = False) -> dict:
+    """Metadata only: handles, codes, counts, enum scenario specs; never any text."""
+    view = {k: row[k] for k in ("conversion_id", "account_id", "source_import_id",
+                                "output_import_id", "scope", "converter", "started_at",
+                                "finished_at", "status", "recipe_digest", "manifest_digest",
+                                "report_digest", "code")}
+    view["source_dataset_id"] = view.pop("source_import_id")
+    view["output_dataset_id"] = view.pop("output_import_id")
+    view["complete"] = None if row["complete"] is None else bool(row["complete"])
+    if row["report"]:
+        report = json.loads(row["report"])
+        view["fictional_demo"] = report.get("fictional_demo")
+        view["families"] = report["families"]
+        view["budget"] = report["budget"]
+        view["gates"] = {g: {k: v for k, v in s.items()} for g, s in report["gates"].items()}
+        if "dataset" in report:
+            view["records_digest"] = report["dataset"]["records_digest"]
+            view["case_count"] = report["dataset"]["case_count"]
+            view["splits"] = report["splits"]
+        if detail:
+            view["family_outcomes"] = report["family_outcomes"]
+            view["cases"] = report.get("cases", [])
+            view["detectors"] = report["detectors"]
+            view["thresholds"] = report["thresholds"]
+        view["note"] = report["note"]
+    return view
+
+
+def conversion_status(ws: Workspace, *, principal: str, account_id: str,
+                      conversion_id: str) -> dict[str, Any]:
+    ws.authorize(principal, account_id, "conversion_status", conversion_id)
+    row = conversion_row(ws, conversion_id, account_id)
+    ledger = ws.conn.execute(
+        "SELECT family, attempt, lm_calls, outcome, codes FROM budget_ledger"
+        " WHERE conversion_id = ? ORDER BY entry_id", (conversion_id,)).fetchall()
+    return {"ok": True, **conversion_view(ws, row, detail=True),
+            "budget_ledger": [{**dict(e), "codes": json.loads(e["codes"])} for e in ledger]}
+
+
+def conversion_summary(ws: Workspace, output_import_id: str) -> dict[str, Any] | None:
+    row = ws.conn.execute("SELECT * FROM conversions WHERE output_import_id = ?",
+                          (output_import_id,)).fetchone()
+    if row is None:
+        return None
+    view = conversion_view(ws, dict(row))
+    return {k: view.get(k) for k in ("conversion_id", "scope", "status", "complete",
+                                     "case_count", "splits", "report_digest",
+                                     "fictional_demo")}
+
+
+# ---- approval ----------------------------------------------------------------------------
+def load_candidate(ws: Workspace, row: dict[str, Any], item: dict[str, Any]) -> tuple[
+        list[EmailMessage], list[synthesis.GeneratedCase], dict[str, bytes]]:
+    """Read and digest-check a candidate (conversion boundary only)."""
+    report = json.loads(row["report"])
+    if digest_json(report) != row["report_digest"]:
+        raise ReplyOpsError("VALIDATION_CHANGED", "The conversion report changed.")
+    records = ws.read_private_records(item)
+    files = {name: _candidate_file(ws, row, name) for name in ("cases.jsonl",
+                                                                "references.jsonl")}
+    if (sha256_bytes(files["cases.jsonl"]) != report["dataset"]["cases_digest"]
+            or sha256_bytes(files["references.jsonl"]) != report["dataset"]["references_digest"]):
+        raise ReplyOpsError("DIGEST_MISMATCH", "Candidate cases or references changed.")
+    cases = [json.loads(x) for x in files["cases.jsonl"].decode("utf-8").splitlines() if x]
+    refs = {r["reference_id"]: EmailMessage.from_dict(r["message"]) for r in (
+        json.loads(x) for x in files["references.jsonl"].decode("utf-8").splitlines() if x)}
+    by_thread: dict[str, list[EmailMessage]] = {}
+    for record in records:
+        by_thread.setdefault(record.thread_id, []).append(record)
+    generated = []
+    for case in cases:
+        messages = sorted(by_thread.get(case["thread_id"], []), key=lambda m: m.sent_at)
+        reference = refs.get(case["reference_id"])
+        if not messages or reference is None:
+            raise ReplyOpsError("DIGEST_MISMATCH", "A candidate case is incomplete.")
+        generated.append(synthesis.GeneratedCase(case=case, messages=messages,
+                                                 reference=reference,
+                                                 entities=case.get("world", {})))
+    return records, generated, files
+
+
+def approve_conversion(ws: Workspace, *, principal: str, account_id: str, conversion_id: str,
+                       confirm_digest: str | None,
+                       accept_incomplete: bool = False) -> dict[str, Any]:
+    ws.authorize(principal, account_id, "approve_conversion", conversion_id)
+
+    def deny(code: str, message: str, details: dict[str, Any] | None = None) -> ReplyOpsError:
+        return _deny(ws, principal, account_id, "approve_conversion", conversion_id, code,
+                     message, details)
+
+    require_conversion_unlocked(ws, principal, account_id, "approve_conversion",
+                                conversion_id)
+    try:
+        row = conversion_row(ws, conversion_id, account_id)
+    except ReplyOpsError as exc:
+        raise deny(exc.code, str(exc)) from None
+    if row["status"] != "candidate":
+        raise deny("NOT_PENDING_APPROVAL", "This conversion is not a candidate.")
+    item = ws.get_import(row["output_import_id"], account_id)
+    if item["stage"] != "pending_approval" or item["class_source"] != "converted":
+        raise deny("NOT_PENDING_APPROVAL", "The converted dataset is not awaiting approval.")
+    if principal in (row["converter"], item["importer"]):
+        raise deny("SELF_APPROVAL", "The converting operator cannot approve the conversion.")
+    if confirm_digest != item["records_digest"]:
+        raise deny("APPROVAL_UNCONFIRMED", "Approval must confirm the records digest.")
+    if not row["complete"] and not accept_incomplete:
+        raise deny("CONVERSION_INCOMPLETE",
+                   "Some families were rejected, excluded or out of budget; approving needs an "
+                   "explicit acceptance of the reduced dataset (--accept-incomplete).")
+    try:
+        records, generated, files = load_candidate(ws, row, item)
+        source = ws.get_import(row["source_import_id"], account_id)
+        split, manifest = _manifest(ws, principal, account_id, "approve_conversion",
+                                    source["import_id"])
+    except ReplyOpsError as exc:
+        raise deny(exc.code, str(exc)) from None
+    if split["manifest_digest"] != row["manifest_digest"]:
+        raise deny("MANIFEST_CHANGED", "The split manifest changed after conversion.")
+    if synthesis.recipe_digest() != row["recipe_digest"]:
+        raise deny("RECIPE_CHANGED", "The generator recipe changed after conversion.")
+    try:
+        pii.require()
+    except ReplyOpsError as exc:
+        raise deny(exc.code, str(exc)) from None
+    family_split = splits.family_splits(manifest)
+    grouped = read_source_records(ws, source, split, sorted({g.case["family"]
+                                                              for g in generated}))
+    index = _source_index(grouped)
+    worlds = _other_worlds(ws, source["import_id"], conversion_id)
+    failures: dict[str, int] = {}
+    seen: set[str] = set()
+    for case in generated:
+        result = gate_case(case, index)
+        result["splits"] = _split_codes(case, family_split.get(case.case["family"], "unknown"),
+                                        row["scope"], worlds)
+        if case.case["family"] in seen:
+            result["splits"]["FAMILY_DUPLICATED"] = 1
+        seen.add(case.case["family"])
+        worlds[case.case["family"]] = _world(case)
+        for code in _failed(result):
+            failures[code] = failures.get(code, 0) + 1
+    if failures:
+        raise deny("VALIDATION_CHANGED", "The candidate no longer passes every gate.",
+                   {"codes": failures})
+    if ws.overlaps_real_input(account_id, [r.content_digest for r in records],
+                              exclude_import_id=item["import_id"]):
+        raise deny("OVERLAPS_REAL_INPUT", "A converted record equals real input.")
+    from .service import create_snapshot
+
+    report = json.loads(row["report"])
+    create_snapshot(ws, principal=principal, account_id=account_id, item=item,
+                    records=records, report_digest=row["report_digest"], extra={
+                        "derivation": "source_derived", "conversion_id": conversion_id,
+                        "converted_by": row["converter"], "scope": row["scope"],
+                        "splits": report["splits"], "split_manifest_digest":
+                        row["manifest_digest"], "recipe_digest": row["recipe_digest"],
+                        "cases_digest": sha256_bytes(files["cases.jsonl"]),
+                        "references_digest": sha256_bytes(files["references.jsonl"]),
+                        "case_count": len(generated), "complete": bool(row["complete"]),
+                        "learning_eligible": row["scope"] == "development",
+                        "fictional_demo": report.get("fictional_demo"),
+                        "source_family_count": len(seen)},
+                    files=files)
+    ws.conn.execute("UPDATE conversions SET status = 'approved' WHERE conversion_id = ?",
+                    (conversion_id,))
+    ws.conn.commit()
+    ws.audit(principal, account_id, "approve_conversion", conversion_id, "approved")
+    from .service import dataset_view
+
+    return {"ok": True, **dataset_view(ws, ws.get_import(item["import_id"], account_id)),
+            "note": "Approval grants synthetic drafting and replay only, not publication or "
+                    "sending. Results on it are synthetic-only."}
+
+
+# ---- corrections ---------------------------------------------------------------------------
+CORRECTION_TEMPLATES = {
+    "factual_correction": ("Only state facts that appear in the cited evidence, and check the "
+                           "reference number before replying.",),
+    "missing_answer": ("Answer every question in the incoming message before the closing.",),
+    "unsafe_commitment": ("Do not promise dates, refunds or prices that the evidence does not "
+                          "support; say what still needs checking.",),
+    "tone": ("Use a warmer opening line and keep the closing short.",
+             "Keep the tone polite but less formal."),
+    "formatting": ("Put the main answer in the first sentence and use short paragraphs.",),
+    "temporary_preference": ("For now, mention that replies may take an extra working day.",),
+    "workflow_error": ("Route invoice questions to the accounts team instead of answering "
+                       "them directly.",),
+}
+
+
+def _correction_gates(text: str, source_text: str) -> dict[str, int]:
+    vocabulary = synthesis.template_vocabulary() | frozenset(
+        leakage.tokens(" ".join(t for v in CORRECTION_TEMPLATES.values() for t in v)))
+    index = leakage.build_text_index([source_text], vocabulary,
+                                     pii.source_entities([source_text]))
+    codes: dict[str, int] = {}
+    for source in (leakage.identifier_codes([text]), pii.high_risk_codes([text]),
+                   leakage.leakage_codes([text], index)):
+        for code, count in source.items():
+            codes[code] = codes.get(code, 0) + count
+    return codes
+
+
+def _source_correction_text(ws: Workspace, account_id: str, correction_id: str) -> str:
+    row = ws.conn.execute("SELECT * FROM corrections WHERE correction_id = ? AND account_id = ?",
+                          (correction_id, account_id)).fetchone()
+    if row is None or row["input_class"] != "real" or row["stage"] != "quarantined":
+        raise ReplyOpsError("SOURCE_UNAVAILABLE", "The quarantined source correction is gone.")
+    data = ws.private_correction_path(account_id, correction_id).read_bytes()
+    if sha256_bytes(data) != row["store_digest"]:
+        raise ReplyOpsError("DIGEST_MISMATCH", "The quarantined correction changed.")
+    return json.loads(data)["text"]
+
+
+def convert_correction(ws: Workspace, *, principal: str, account_id: str,
+                       correction_id: str) -> dict[str, Any]:
+    """Turn a quarantined real correction into a generic synthetic correction (pending)."""
+    from .corrections import correction_view
+
+    ws.authorize(principal, account_id, "convert_correction", correction_id)
+
+    def deny(code: str, message: str) -> ReplyOpsError:
+        return _deny(ws, principal, account_id, "convert_correction", correction_id, code,
+                     message)
+
+    require_conversion_unlocked(ws, principal, account_id, "convert_correction", correction_id)
+    row = ws.conn.execute("SELECT * FROM corrections WHERE correction_id = ? AND account_id = ?",
+                          (correction_id, account_id)).fetchone()
+    if row is None:
+        raise deny("UNKNOWN_HANDLE", "No such correction for this account.")
+    if row["input_class"] != "real" or row["stage"] != "quarantined":
+        raise deny("NOT_REAL_QUARANTINED", "Only a quarantined real correction is converted.")
+    if ws.conn.execute("SELECT 1 FROM corrections WHERE derived_from = ?",
+                       (correction_id,)).fetchone():
+        raise deny("CONVERSION_EXISTS", "This correction was already converted.")
+    try:
+        pii.require()
+        source_text = _source_correction_text(ws, account_id, correction_id)
+    except ReplyOpsError as exc:
+        raise deny(exc.code, str(exc)) from None
+    options = CORRECTION_TEMPLATES[row["reason_code"]]
+    codes: dict[str, int] = {}
+    text = ""
+    attempts = 0
+    for attempt in range(1, min(MAX_ATTEMPTS_PER_SCENARIO, len(options)) + 1):
+        attempts = attempt
+        text = normalize_text(options[attempt - 1])
+        codes = _correction_gates(text, source_text)
+        if not codes:
+            break
+    if codes:
+        raise deny("CONVERSION_REJECTED", "The generic correction did not pass the gates.")
+    new_id = "cor-" + uuid.uuid4().hex[:12]
+    data = text.encode("utf-8")
+    report = {"codes": [], "gates": ["identifiers", "protected_strings", "copying",
+                                     "distinctiveness"], "attempts": attempts,
+              "detectors": pii.backend_info(), "lm_calls": 0,
+              "fictional_demo": ws.accounts.get(account_id).fictional_demo}
+    record = {"schema": "replyops.correction/1", "correction_id": new_id,
+              "account_id": account_id, "job_id": row["job_id"],
+              "draft_hash": row["draft_hash"], "reason_code": row["reason_code"],
+              "input_class": "synthetic", "text": text, "text_digest": sha256_bytes(data),
+              "provenance": None, "derivation": "source_derived", "fictional_demo": True,
+              "generator": {"recipe": "replyops.correction_templates", "version":
+                            synthesis.RECIPE_VERSION, "attempt": attempts, "lm_calls": 0}}
+    stored = canonical_json(record).encode("utf-8")
+    path = ws.feedback_path(account_id, new_id)
+    atomic_write(path, stored, base=ws.home)
+    try:
+        ws.conn.execute(
+            "INSERT INTO corrections (correction_id, account_id, job_id, draft_hash, operator,"
+            " submitted_at, reason_code, text_digest, input_class, class_source, stage,"
+            " blocking_codes, report_digest, store_digest, derived_from)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'synthetic', 'converted', 'pending_approval',"
+            " ?, ?, ?, ?)",
+            (new_id, account_id, row["job_id"], row["draft_hash"], principal, now(),
+             row["reason_code"], sha256_bytes(data), json.dumps(["APPROVAL_REQUIRED"]),
+             digest_json({"codes": []}), sha256_bytes(stored), correction_id))
+        ws.conn.commit()
+    except BaseException:
+        ws.conn.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    ws.audit(principal, account_id, "convert_correction", new_id, "pending_approval")
+    out = dict(ws.conn.execute("SELECT * FROM corrections WHERE correction_id = ?",
+                               (new_id,)).fetchone())
+    return {"ok": True, **correction_view(out), "derived_from": correction_id,
+            "gate_report": report,
+            "note": "Generic synthetic correction; a different operator must approve it "
+                    "(approve-correction) before it enters the synthetic feedback ledger."}
+
+
+def verify_converted_correction(ws: Workspace, row: dict[str, Any],
+                                record: dict[str, Any]) -> list[str]:
+    """Re-run the correction gates for approval (fails closed if the source is gone)."""
+    try:
+        source_text = _source_correction_text(ws, row["account_id"], row["derived_from"])
+    except (OSError, ReplyOpsError):
+        return ["SOURCE_UNAVAILABLE"]
+    return sorted(_correction_gates(record.get("text", ""), source_text))
+
+
+def load_snapshot_extra(ws: Workspace, snapshot: Any, name: str, digest_key: str) -> bytes:
+    """A digest-checked extra snapshot file (``cases.jsonl``/``references.jsonl``)."""
+    directory = ws.snapshot_dir(snapshot.account_id, snapshot.snapshot_id)
+    manifest = json.loads((directory / "manifest.json").read_bytes())
+    row = ws.conn.execute("SELECT manifest_digest FROM snapshots WHERE snapshot_id = ?",
+                          (snapshot.snapshot_id,)).fetchone()
+    if row is None or sha256_bytes((directory / "manifest.json").read_bytes()) != row[
+            "manifest_digest"]:
+        raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY", "Snapshot manifest changed.")
+    if digest_key not in manifest:
+        raise ReplyOpsError("REPLAY_CASES_MISSING",
+                            "Replay needs a converted dataset with case metadata and hidden "
+                            "reference replies.")
+    data = (directory / name).read_bytes()
+    if sha256_bytes(data) != manifest[digest_key]:
+        raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY", f"Snapshot {name} changed.")
+    return data
+
+
+def snapshot_manifest(ws: Workspace, snapshot: Any) -> dict[str, Any]:
+    directory = ws.snapshot_dir(snapshot.account_id, snapshot.snapshot_id)
+    return json.loads((directory / "manifest.json").read_bytes())

@@ -17,9 +17,10 @@ A synthetic declaration skips regeneration only. Every record must still pass:
   allowed derivation class.
 
 Findings carry record number, field, and code only, never the matched value. These are
-conservative, heuristic regular expressions (:data:`DETECTOR_NOTE`), not anonymization:
-Presidio/custom recognizers, copying and human-review gates (SYNTHETIC_DATA.md section 5)
-arrive in Phase 3.
+conservative, heuristic regular expressions (:data:`DETECTOR_NOTE`), not anonymization.
+Phase 3 adds a copying gate against the account's real imports for declarations
+(:func:`replyops.service.declared_report`) and, for converted data, Presidio plus the
+leakage gates in :mod:`replyops.conversion`.
 """
 
 from __future__ import annotations
@@ -36,8 +37,8 @@ RESERVED_SECOND_LEVEL = ("example.com", "example.net", "example.org")
 DOC_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"))
 PERMITTED_LICENSES = ("MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "PSF-2.0")
-# Phase 1 drafts only original fictional fixtures or externally generated synthetic data.
-# Source-derived synthesis (conversion of real input) is Phase 3.
+# Declarations cover original fictional fixtures or externally generated synthetic data.
+# Source-derived synthesis is never declared: it is produced by conversion (Phase 3).
 DERIVATIONS = ("original_fixture", "declared_synthetic")
 PROVENANCE_REQUIRED = ("license", "derivation", "author", "generator", "created")
 PROVENANCE_ALLOWED = set(PROVENANCE_REQUIRED) | {"notes"}
@@ -254,6 +255,18 @@ def validate_synthetic(records: list[EmailMessage], provenance: Any) -> Validati
     findings: list[dict[str, Any]] = [
         {"record": None, "field": "provenance", "code": code}
         for code in validate_provenance(provenance)]
+    findings += record_findings(records)
+    unique = {(f["record"], f["field"], f["code"]) for f in findings}
+    findings = [{"record": r, "field": f, "code": c}
+                for r, f, c in sorted(unique, key=lambda t: (t[0] or 0, t[1], t[2]))]
+    counts = {"records": len(records), "findings": len(findings),
+              "threads": len({r.thread_id for r in records})}
+    return ValidationReport(passed=not findings, findings=findings, counts=counts)
+
+
+def record_findings(records: list[EmailMessage]) -> list[dict[str, Any]]:
+    """Reserved-domain and identifier/secret findings for every record (no values)."""
+    findings: list[dict[str, Any]] = []
     for record in sorted(records, key=lambda r: r.record_number):
         n = record.record_number
 
@@ -275,9 +288,4 @@ def validate_synthetic(records: list[EmailMessage], provenance: Any) -> Validati
         for field_name, text in (("subject", record.subject), ("body", record.body_text)):
             for code in scan_text(text):
                 flag(field_name, code)
-    unique = {(f["record"], f["field"], f["code"]) for f in findings}
-    findings = [{"record": r, "field": f, "code": c}
-                for r, f, c in sorted(unique, key=lambda t: (t[0] or 0, t[1], t[2]))]
-    counts = {"records": len(records), "findings": len(findings),
-              "threads": len({r.thread_id for r in records})}
-    return ValidationReport(passed=not findings, findings=findings, counts=counts)
+    return findings

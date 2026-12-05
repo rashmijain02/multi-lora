@@ -2,7 +2,9 @@
 
 **Status:** Phases 0 and 1 implemented offline; Phase 2 drafting/revision runs offline with a
 deterministic fake LM only (no model calls, no sending; its approved-model smoke is still
-open); phases 3-5 remain design. See [What runs today](#what-runs-today-phases-1-2) and the
+open); Phase 3 conversion of real input into approved synthetic data, its gates, and
+point-in-time replay run offline (template + Faker generator, local Presidio, fake LM);
+phases 4-5 remain design. See [What runs today](#what-runs-today-phases-1-3) and the
 [Phase 0/1 evidence](evidence/phase-0.md).
 **Theme:** personal email drafting, replay, and governed continuous improvement with DSPy/GEPA.
 "Theme G" remains a provisional label until its official wording is supplied.
@@ -80,9 +82,9 @@ consent filtering, creator/approver separation, immutable releases and rollback.
 | 4 | Bounded GEPA, independent evaluation and explicit DSPy release components | Passing evidence, separate approver, budget/consent checks and compatible rollback |
 | 5 | Existing Portal read views and scoped scheduling over approved synthetic data; mailbox draft projection is future real-mail design, not in phases 0-5 | No UI/cron permission escalation; operational and revocation tests |
 
-Phases 0 and 1 are implemented, and Phase 2 runs with a fake LM only (see
-[What runs today](#what-runs-today-phases-1-2)); phases 3-5 remain a plan. No real model calls,
-GEPA, conversion of real input, or services exist yet.
+Phases 0 and 1 are implemented, Phase 2 runs with a fake LM only, and Phase 3 conversion,
+gates and replay run offline (see [What runs today](#what-runs-today-phases-1-3)); phases 4-5
+remain a plan. No real model calls, GEPA, or services exist yet.
 
 ## Synthetic-data tools and licensing
 
@@ -158,10 +160,11 @@ in the delivered workflow. It does not require the fictional personas or a mail 
 No existing PersonaDesk permissions are changed: ReplyOps registers only when a profile's
 plugin settings opt in.
 
-## What runs today (Phases 1-2)
+## What runs today (Phases 1-3)
 
 Code lives in `workshops/prompt-evolution-lab` (package `replyops`, standard library only
-except the lazily imported Phase 2 DSPy worker, with its own `pyproject.toml` and `uv.lock`). PersonaDesk gains only an opt-in hook: the plugin
+except the lazily imported Phase 2 DSPy worker and Phase 3 Faker/Presidio, with its own
+`pyproject.toml` and `uv.lock`). PersonaDesk gains only an opt-in hook: the plugin
 setting `replyops: true` registers two read-only tools (`pd_ro_dataset_status`,
 `pd_ro_job_status`, metadata-only receipts) in a separate `replyops` toolset, a guard that
 restricts ReplyOps-bound profiles to those tools, and the operator-only `hermes replyops`
@@ -178,8 +181,9 @@ legacy fixture jobs keep their single-draft lifecycle.
   can declare `synthetic`, confirming the file's SHA-256 and supplying a provenance/license
   manifest. File names, mapping keys and record fields never change the class.
 - **Validate and approve**: a declared-synthetic import must use reserved fictional domains
-  and pass identifier/secret pattern checks (regex heuristics; Presidio and copying gates
-  arrive in Phase 3). A different authorized operator approves the exact records digest,
+  and pass identifier/secret pattern checks (regex heuristics) plus, since Phase 3, a copying
+  check against the account's quarantined real imports, so lightly edited real mail cannot be
+  declared synthetic. A different authorized operator approves the exact records digest,
   which creates an immutable snapshot outside the private store.
 - **Fake draft** (Phase 1 baseline, kept as the fallback): a deterministic offline drafter
   writes an unsent draft for one approved synthetic thread into the PersonaDesk
@@ -205,7 +209,8 @@ Phase 2 adds, still offline:
   treated as real text and are never learning material. `history` lists revisions, reviews
   and corrections as metadata only.
 - **Corrections** (`correct`): correction text is real by default and is stored only in the
-  private quarantine, not used as feedback until Phase 3 conversion exists. Only an explicit
+  private quarantine and never used as feedback itself (Phase 3 can derive a generic synthetic
+  correction from it; see below). Only an explicit
   `synthetic` declaration by the authorized submitting operator, confirming the text's
   SHA-256 and passing the provenance/license and identifier/secret checks, is held as
   `pending_approval`; it enters the synthetic feedback ledger only after a *different*
@@ -216,6 +221,70 @@ Phase 2 adds, still offline:
   only the actor, handle and outcome.
 - Model-callable tools are unchanged: `pd_ro_job_status` additionally reports the revision
   number, the review decision's hash binding and `approval_valid`, still metadata only.
+
+Phase 3 adds, still offline (no LM in conversion; the fake LM in replay):
+
+- **Real-input conversion lock**: until per-operator credentials exist, `split`, `convert`,
+  `approve-conversion` and `convert-correction` refuse with `REAL_CONVERSION_LOCKED` unless the
+  account is marked `"fictional_demo": true` in `config/accounts.json`, meaning its "real"
+  inputs are original fictional repository fixtures (the `ro-demo-owner` account is). The flag
+  is part of the pinned authorization config, so changing it needs `config-pin`; conversion
+  reports, dataset receipts and snapshot manifests record `fictional_demo`. A registry pinned
+  before this flag existed reports `CONFIG_CHANGED` once and needs one re-pin.
+- **Split before generation** (`split <dataset>`): a quarantined real import's threads are
+  grouped into source families (threads sharing a normalized 12-token span are merged; very
+  common spans count as boilerplate) and assigned by first-message time to train, validation
+  and sealed test (default 60/20/20). A family still active when a later partition starts is
+  `quarantined` and never converted. Families get opaque `fam-<hmac>` handles; the key and
+  the family-to-thread lineage stay in the private store. The manifest (handles, splits,
+  counts) is immutable, its digest is stored, and it freezes the generator recipe digest.
+- **Convert** (`convert <dataset> --scope development|sealed_test`): reads only the scope's
+  source families (development = train + validation; `sealed_test` = test families only, in a
+  separate run that the development converter may not perform). Each family is abstracted into
+  a scenario spec made of allowlisted enum values only (intent, actions, tone, turns, length,
+  missing-detail, follow-up, language); unsupported language or an unresolved intent excludes
+  the family. A template + Faker generator (no LM) builds a fictional world (seeded Faker
+  names, `person-NNN@w<tag>.example.test`, `SYN-` references, dates in a synthetic future
+  epoch, fictional facts) and renders a thread, a hidden reference reply, an optional later
+  follow-up and a rubric. Every attempt runs every gate, none can be skipped:
+  structure/semantics (chronology, linkage, recipient scope, rubric obligations, prohibited
+  claims); identifiers (reserved domains, the Phase 1 detectors, and local Presidio
+  2.2.366 with spaCy `en_core_web_sm`: card, SSN, IBAN, IP, phone, crypto); protected source
+  strings (addresses and their name parts, phones, IDs, URLs, sign-off names, proper nouns,
+  Presidio names/places/organizations); copying (any shared normalized 12-token span, 5-token
+  shingle Jaccard >= 0.30, exact duplicates); distinctiveness (any non-common, non-template
+  source token); splits (inherited split in scope, no shared fictional world). Output starts as
+  a `pending_approval` candidate (`class_source: converted`), never approved automatically.
+- **Budget ledger**: at most two attempts per scenario and `ceil(N/0.8)` attempts in total for
+  N in-scope families (`--attempt-cap` may lower it); every attempt is recorded with its
+  outcome codes and `lm_calls: 0`. Families that fail or run out of budget make the dataset
+  incomplete. A run left `running` by a crash is never approvable and is marked `ABANDONED`.
+- **Gate report** (`conversion-status <conv>`, alias `gates`): counts and reason codes per gate,
+  per-family outcomes by handle, the enum scenario specs for review, the budget ledger and the
+  detector versions; never source or generated text.
+- **Approve** (`approve-conversion <conv> --confirm-digest <records_digest>`): a different
+  authorized operator; every file digest, the split manifest, the frozen recipe and all gates
+  are checked again against the source, then an immutable snapshot is written
+  (`messages.jsonl`, `cases.jsonl`, and the hidden `references.jsonl`, all digest-bound by the
+  manifest). An incomplete dataset needs `--accept-incomplete`. `approve` and `declare` refuse
+  converted datasets. Phase 2 `draft` works on the approved converted snapshot unchanged.
+- **Replay** (`replay <dataset> [--split ...] [--sealed-evaluation]`): for each case the
+  context is the target message and earlier messages of its own thread
+  (`historical_fidelity`); the DSPy program runs with a fresh fake LM; only then is the
+  hidden reference read, the prompts the LM received are checked for the reference and for
+  every message at or after the cutoff (`HINDSIGHT_LEAK` otherwise), and the draft is scored
+  (token F1, length ratio, prohibited claims). Cases must match their family's split and no
+  family may appear in another conversion of the source. Sealed test cases replay only with
+  `--sealed-evaluation`, and the exposure is recorded. The report has handles, digests,
+  counts and numbers only.
+- **Corrections** (`convert-correction <cor>`): a quarantined real correction becomes a
+  generic correction for its reason code (original templates), gated against the source text;
+  it is `pending_approval` until a different operator runs `approve-correction`.
+- **Revocation**: purging a real import also deletes its split manifest, conversions, budget
+  ledger, converted datasets, snapshots and replay reports; purging a real correction deletes
+  its converted corrections. This cascade is intended (owner decision): PersonaDesk jobs drafted
+  from a deleted snapshot stay in the ledger but report `snapshot_integrity:
+  SNAPSHOT_MISSING`, so their approval is no longer valid.
 
 Setup and checks (start at the repository root):
 
@@ -243,8 +312,23 @@ a declaration it is still classified real and quarantined. To exercise the synth
 `hermes -p <profile> replyops ...`. Runtime state stays in the git-ignored
 `workshops/prompt-evolution-lab/artifacts/` folder.
 
-`draft` needs DSPy, so it runs from this workshop's environment; inside a Hermes environment
-without DSPy it fails with `DSPY_UNAVAILABLE`.
+Phase 3 from the same folder (`alice` imports and converts; `bob` approves):
+
+```powershell
+uv run replyops --profile ro-demo import <export.csv> --mapping <mapping.json>   # real, quarantined
+uv run replyops --profile ro-demo split <dataset>
+uv run replyops --profile ro-demo convert <dataset> --scope development
+uv run replyops --profile ro-demo gates <conversion>
+uv run replyops --profile ro-demo approve-conversion <conversion> --confirm-digest <records_digest>   # second operator
+uv run replyops --profile ro-demo replay <converted-dataset>
+```
+
+`draft` and `replay` need DSPy, and `convert` needs Faker and Presidio with the spaCy model, so
+they run from this workshop's environment; inside a Hermes environment without them they fail
+with `DSPY_UNAVAILABLE`, `FAKER_UNAVAILABLE` or `PRESIDIO_UNAVAILABLE`. `uv sync` installs the
+pinned `en_core_web_sm` 3.8.0 wheel (about 13 MB, from the spaCy models release) once; nothing
+is downloaded at run time (Presidio's auto-download is never reached, and its e-mail/URL
+recognizers, which can fetch a public-suffix list, are not registered).
 
 ### Security boundaries and known limitations
 
@@ -255,6 +339,9 @@ without DSPy it fails with `DSPY_UNAVAILABLE`.
   is one operator, and a person who can run commands as two listed OS users (or edit
   `operators.json` and re-pin it) can act as both. Genuine separation of importer and
   approver needs a separate per-operator credential, planned before any real-data phase.
+  Phase 3 conversion approvals and the development/sealed-test operator separation rest on
+  the same OS-account identity, so they share this limitation; for that reason converting real
+  input is locked (`REAL_CONVERSION_LOCKED`) except for accounts marked `fictional_demo`.
 - **Pinned authorization config.** The commands always read `config/accounts.json` and
   `config/operators.json` from this workshop (there is no environment override). The
   registry records their digest on first use and refuses a different configuration with
@@ -283,10 +370,26 @@ without DSPy it fails with `DSPY_UNAVAILABLE`.
 - **File permissions.** On POSIX the runtime home, private folders and registry are created
   owner-only (0700/0600). On Windows `os.chmod` cannot set ACLs, so privacy relies on the
   user profile's default ACLs; keep `REPLYOPS_HOME` inside your profile.
+- **Phase 3 gates are heuristics.** String overlap, regular expressions and a small spaCy
+  model cannot see every paraphrase, quasi-identifier combination or unusual event; a passing
+  report is not proof of anonymity, and the approver is the human review. Short source words
+  that are common English or appear in the original templates are deliberately not protected.
+  The abstraction is keyword-based: it is coarse and may misclassify intent. Presidio is
+  required for conversion (no regex-only fallback).
+- **Synthetic-only evidence.** Replay and every score on converted data describe fictional
+  threads generated from coarse specs, scored against a fake LM's placeholder drafts. They
+  are pipeline checks, not draft quality and not evidence about real mail. Synthetic siblings
+  do not add independent samples: one canonical case per source family is generated.
+- **Lineage, seeds and determinism.** Family handles are HMACs keyed per import from a
+  random per-account secret created once in the private store (`private/<account>/keys`);
+  the key and lineage stay private. Generator seeds derive from the handle and attempt, so the
+  same import, recipe and registry always give the same candidates (no regenerate-until-pass);
+  a new registry has a new secret and therefore different fictional worlds. A seed is not a
+  privacy control.
 
 Not yet implemented: any real or hosted model call (including the Phase 2 approved-model
-smoke), conversion of real input or corrections, Presidio/copying/review gates, replay, GEPA,
-Portal views, and any mailbox access.
+smoke), the optional DSPy/local-model scenario generator, multiple variants per family,
+current-policy replay mode, GEPA, Portal views, and any mailbox access.
 
 ## Registration check
 
@@ -308,6 +411,7 @@ hosted inference consent covers approved synthetic content only.
 Use approved local storage and separately approved endpoints; publish only original
 fictional fixtures and reviewed aggregates. The proposal does not access any actual mailbox.
 Synthetic generation does not remove source rights, consent, confidentiality, or deletion
-obligations automatically. Only phases 0-1 and the fake-LM part of Phase 2 are implemented:
-real imports and corrections stay quarantined, and no conversion or privacy gate has run on
-real data.
+obligations automatically. Phases 0-1, the fake-LM part of Phase 2 and Phase 3 are
+implemented and tested on original fictional fixtures only: real imports and corrections stay
+quarantined, converted datasets are separate restricted derived data, and no conversion or
+privacy gate has been run on anyone's real mail.

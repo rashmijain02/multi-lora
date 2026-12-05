@@ -5,8 +5,10 @@
 Corrections follow the same classification rule as imports (SYNTHETIC_DATA.md section 1):
 
 * omitted declaration or explicit ``real`` -> the text is stored only in the private
-  quarantine (``private/<account>/corrections``) and is not feedback/learning material until
-  Phase 3 conversion exists;
+  quarantine (``private/<account>/corrections``) and is never feedback/learning material
+  itself; Phase 3 ``convert-correction`` derives a generic synthetic correction from it
+  (:func:`replyops.conversion.convert_correction`), which again needs a second operator's
+  approval;
 * explicit ``synthetic`` by the authorized submitting operator, confirming the SHA-256 of the
   exact text bytes and supplying a provenance manifest, is validated (provenance/license plus
   identifier/secret patterns). A passing declaration is held as ``pending_approval``; only an
@@ -16,7 +18,9 @@ Corrections follow the same classification rule as imports (SYNTHETIC_DATA.md se
 
 Unknown or repeated declaration values are rejected. A correction is bound to the exact draft
 revision hash it corrects. Purge deletes a quarantined real import or a quarantined correction
-(registry rows and private files); its audit entry records only the actor, handle, and outcome.
+(registry rows and private files) together with everything derived from it (split manifest,
+conversions, converted datasets and their snapshots, replay reports, converted corrections);
+its audit entry records only the actor, handle, and outcome.
 """
 
 from __future__ import annotations
@@ -44,6 +48,8 @@ def correction_view(row: dict[str, Any]) -> dict[str, Any]:
     view = {k: row[k] for k in ("correction_id", "job_id", "draft_hash", "operator",
                                 "submitted_at", "reason_code", "text_digest", "input_class",
                                 "class_source", "stage", "approver", "approved_at")}
+    if row.get("derived_from"):
+        view["derived_from"] = row["derived_from"]
     view["blocking_codes"] = json.loads(row["blocking_codes"])
     return view
 
@@ -134,8 +140,8 @@ def submit_correction(
         "SELECT * FROM corrections WHERE correction_id = ?", (correction_id,)).fetchone())),
         "note": ("Declared synthetic and validated: awaiting approval by a second operator "
                  "before it enters the synthetic feedback ledger." if accepted else
-                 "Treated as real: quarantined privately; not used as feedback until Phase 3 "
-                 "conversion.")}
+                 "Treated as real: quarantined privately; never used as feedback itself. "
+                 "convert-correction can derive a generic synthetic correction from it.")}
 
 
 def approve_correction(ws: Workspace, *, principal: str, account_id: str, correction_id: str,
@@ -164,8 +170,13 @@ def approve_correction(ws: Workspace, *, principal: str, account_id: str, correc
     if sha256_bytes(data) != row["store_digest"]:
         raise deny("DIGEST_MISMATCH", "The correction changed after validation.")
     record = json.loads(data)
-    codes = sorted(set(validate_provenance(record.get("provenance")))
-                   | set(scan_text(record.get("text", ""))))
+    if row["class_source"] == "converted":
+        from .conversion import verify_converted_correction
+
+        codes = verify_converted_correction(ws, dict(row), record)
+    else:
+        codes = sorted(set(validate_provenance(record.get("provenance")))
+                       | set(scan_text(record.get("text", ""))))
     if codes or digest_json({"codes": codes}) != row["report_digest"]:
         raise deny("VALIDATION_CHANGED", "Validation no longer matches the declared text.")
     stamp = now()
@@ -199,6 +210,34 @@ def synthetic_feedback(ws: Workspace, account_id: str) -> list[dict[str, Any]]:
 
 
 # ---- retention ---------------------------------------------------------------------------
+def _derived_import_statements(ws: Workspace, account_id: str, handle: str,
+                               targets: list[Any]) -> list[tuple[str, tuple[Any, ...]]]:
+    """Deletion revokes derivatives (SYNTHETIC_DATA.md section 6): every conversion of the
+    source, its candidate/approved dataset, snapshot files and replay reports."""
+    statements: list[tuple[str, tuple[Any, ...]]] = []
+    for conv in ws.conn.execute("SELECT conversion_id, output_import_id FROM conversions"
+                                " WHERE source_import_id = ? AND account_id = ?",
+                                (handle, account_id)).fetchall():
+        output = conv["output_import_id"]
+        if output:
+            targets.append(ws.private_records_path(account_id, output).parent)
+            for snap in ws.conn.execute("SELECT snapshot_id FROM snapshots WHERE import_id = ?",
+                                        (output,)).fetchall():
+                targets.append(ws.snapshot_dir(account_id, snap["snapshot_id"]))
+            for run in ws.conn.execute("SELECT replay_id FROM replay_runs WHERE dataset_id = ?",
+                                       (output,)).fetchall():
+                targets.append(ws.replay_report_path(account_id, run["replay_id"]))
+            statements += [("DELETE FROM replay_runs WHERE dataset_id = ?", (output,))]
+            statements += [(f"DELETE FROM {table} WHERE import_id = ?", (output,))
+                           for table in ("validations", "declarations", "snapshots",
+                                         "imports")]
+        statements += [("DELETE FROM budget_ledger WHERE conversion_id = ?",
+                         (conv["conversion_id"],)),
+                       ("DELETE FROM conversions WHERE conversion_id = ?",
+                        (conv["conversion_id"],))]
+    return statements
+
+
 def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
           confirm_digest: str | None) -> dict[str, Any]:
     """Delete a quarantined real import (``imp-``) or quarantined correction (``cor-``)."""
@@ -217,8 +256,13 @@ def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
             raise deny("NOT_QUARANTINED", "Only quarantined real corrections can be purged.")
         if confirm_digest != row["text_digest"]:
             raise deny("PURGE_UNCONFIRMED", "Purge must confirm the correction's text digest.")
-        target = ws.private_correction_path(account_id, handle)
+        targets = [ws.private_correction_path(account_id, handle)]
         statements = [("DELETE FROM corrections WHERE correction_id = ?", (handle,))]
+        for derived in ws.conn.execute("SELECT correction_id FROM corrections WHERE"
+                                       " derived_from = ?", (handle,)).fetchall():
+            targets.append(ws.feedback_path(account_id, derived["correction_id"]))
+            statements.append(("DELETE FROM corrections WHERE correction_id = ?",
+                               (derived["correction_id"],)))
     else:
         try:
             item = ws.get_import(handle, account_id)
@@ -228,24 +272,28 @@ def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
             raise deny("NOT_QUARANTINED", "Only quarantined real imports can be purged.")
         if confirm_digest != item["file_digest"]:
             raise deny("PURGE_UNCONFIRMED", "Purge must confirm the import's file digest.")
-        target = ws.private_records_path(account_id, handle).parent
-        statements = [(f"DELETE FROM {table} WHERE import_id = ?", (handle,))
-                      for table in ("validations", "declarations", "snapshots", "imports")]
+        targets = [ws.private_records_path(account_id, handle).parent]
+        statements = _derived_import_statements(ws, account_id, handle, targets)
+        statements += [(f"DELETE FROM {table} WHERE import_id = ?", (handle,))
+                       for table in ("split_manifests", "validations", "declarations",
+                                     "snapshots", "imports")]
     # Move the private files aside first so a failed registry delete can be undone.
-    tomb = target.with_name(f".purging-{target.name}")
-    moved = target.exists()
-    if moved:
-        target.rename(tomb)
+    moved = []
     try:
+        for target in targets:
+            if target.exists():
+                tomb = target.with_name(f".purging-{target.name}")
+                target.rename(tomb)
+                moved.append((target, tomb))
         for sql, params in statements:
             ws.conn.execute(sql, params)
         ws.conn.commit()
     except BaseException:
         ws.conn.rollback()
-        if moved:
+        for target, tomb in moved:
             tomb.rename(target)
         raise
-    if moved:
+    for _, tomb in moved:
         if tomb.is_dir():
             shutil.rmtree(tomb)
         else:

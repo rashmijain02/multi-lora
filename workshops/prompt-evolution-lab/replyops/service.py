@@ -5,13 +5,16 @@
 Classification is decided here and only here:
 
 * omitted declaration -> ``real`` (default), quarantined, blocked from drafting;
-* explicit ``real`` -> quarantined; conversion arrives in Phase 3;
+* explicit ``real`` -> quarantined; only Phase 3 conversion (:mod:`replyops.conversion`)
+  turns it into a separate, approved synthetic dataset;
 * explicit ``synthetic`` by the authorized importing operator, confirmed against the exact
   file digest and accompanied by a provenance manifest -> validation, then an approval by a
   *different* authorized operator creates an immutable synthetic snapshot.
 
 Unknown values, repeated or conflicting declarations, and unauthorized actors are rejected.
 File names, mapping contents, and record fields are never consulted for classification.
+A declared-synthetic import is also compared with the account's quarantined real imports
+(Phase 3 copying gate), so lightly edited real mail cannot be declared synthetic.
 """
 
 from __future__ import annotations
@@ -26,10 +29,11 @@ from typing import Any
 
 from .adapters import parse_export
 from .errors import ReplyOpsError
+from .leakage import copying_codes
 from .mapping import FieldMapping
 from .records import digest_json, dump_records, records_digest, sha256_bytes
 from .registry import SNAPSHOT_GRANTS, Workspace, atomic_write, now
-from .validation import DETECTOR_NOTE, validate_synthetic
+from .validation import DETECTOR_NOTE, ValidationReport, validate_synthetic
 
 DECLARATION_VALUES = ("real", "synthetic")
 
@@ -59,7 +63,40 @@ def dataset_view(ws: Workspace, item: dict[str, Any]) -> dict[str, Any]:
         view["snapshot"]["integrity"] = "verified" if problem is None else problem
     if item["class_source"] == "explicit" and ws.declaration(item["import_id"]):
         view["validation_note"] = DETECTOR_NOTE
+    if item["class_source"] == "converted":
+        from .conversion import conversion_summary
+
+        view["conversion"] = conversion_summary(ws, item["import_id"])
     return view
+
+
+def declared_report(ws: Workspace, account_id: str, import_id: str, records: list[Any],
+                    provenance: Any) -> ValidationReport:
+    """Phase 1 validation plus the Phase 3 copying gate against the account's quarantined
+    real imports (read inside the conversion boundary; findings carry codes only)."""
+    report = validate_synthetic(records, provenance)
+    sources: list[str] = []
+    rows = ws.conn.execute(
+        "SELECT import_id FROM imports WHERE account_id = ? AND input_class = 'real'"
+        " AND import_id != ? ORDER BY import_id", (account_id, import_id)).fetchall()
+    for row in rows:
+        real = ws.get_import(row["import_id"], account_id)
+        try:
+            sources += [t for r in ws.read_private_records(real)
+                        for t in (r.subject, r.body_text)]
+        except (OSError, ReplyOpsError):
+            report.findings.append({"record": None, "field": "records",
+                                    "code": "REAL_SOURCE_UNREADABLE"})
+    texts = [t for r in records for t in (r.subject, r.body_text)]
+    for code in sorted(copying_codes(texts, sources)):
+        report.findings.append({"record": None, "field": "records", "code": code})
+    if report.findings:
+        unique = {(f["record"], f["field"], f["code"]) for f in report.findings}
+        report.findings = [{"record": r, "field": f, "code": c} for r, f, c in sorted(
+            unique, key=lambda t: (t[0] or 0, t[1], t[2]))]
+        report.counts["findings"] = len(report.findings)
+        report.passed = False
+    return report
 
 
 def _refuse_real_overlap(ws: Workspace, principal: str, account_id: str, action: str,
@@ -177,6 +214,9 @@ def declare_import(
 
     if declared is None:
         raise deny("UNKNOWN_DECLARATION", "Declaration must be exactly 'real' or 'synthetic'.")
+    if item["class_source"] == "converted":
+        raise deny("NOT_DECLARABLE", "A converted dataset is not an import; it cannot be "
+                   "declared (approve it with approve-conversion).")
     if principal != item["importer"]:
         raise deny("DECLARATION_NOT_BY_IMPORTER",
                    "Only the authorized importing operator may declare this import.")
@@ -199,7 +239,7 @@ def declare_import(
     records = ws.read_private_records(item)
     _refuse_real_overlap(ws, principal, account_id, "declare", import_id,
                          [r.content_digest for r in records], exclude_import_id=import_id)
-    report = validate_synthetic(records, provenance)
+    report = declared_report(ws, account_id, import_id, records, provenance)
     ws.conn.execute(
         "INSERT INTO validations (import_id, ran_at, passed, report_digest, findings, counts)"
         " VALUES (?, ?, ?, ?, ?, ?)",
@@ -245,7 +285,11 @@ def approve_import(
 
     if item["input_class"] != "synthetic":
         raise deny("REAL_INPUT_QUARANTINED",
-                   "Real/default input is quarantined until Phase 3 conversion exists.")
+                   "Real/default input stays quarantined; convert it into a separate synthetic "
+                   "dataset instead (split, convert, approve-conversion).")
+    if item["class_source"] == "converted":
+        raise deny("CONVERSION_APPROVAL_REQUIRED",
+                   "A converted dataset is approved with approve-conversion.")
     if item["stage"] == "approved":
         raise deny("ALREADY_APPROVED", "This import already has an approved snapshot.")
     if item["stage"] != "pending_approval":
@@ -259,15 +303,30 @@ def approve_import(
         raise deny("APPROVAL_UNCONFIRMED", "Approval must confirm the records digest.")
     records = ws.read_private_records(item)
     provenance = json.loads(declaration["provenance"]) if declaration["provenance"] else None
-    report = validate_synthetic(records, provenance)
+    _refuse_real_overlap(ws, principal, account_id, "approve", import_id,
+                         [r.content_digest for r in records], exclude_import_id=import_id)
+    report = declared_report(ws, account_id, import_id, records, provenance)
     latest = ws.conn.execute(
         "SELECT report_digest FROM validations WHERE import_id = ?"
         " ORDER BY validation_id DESC LIMIT 1", (import_id,)).fetchone()
     if not report.passed or latest is None or latest["report_digest"] != report.digest:
         raise deny("VALIDATION_CHANGED", "Validation no longer matches the declared content.")
-    _refuse_real_overlap(ws, principal, account_id, "approve", import_id,
-                         [r.content_digest for r in records], exclude_import_id=import_id)
 
+    create_snapshot(ws, principal=principal, account_id=account_id, item=item,
+                    records=records, report_digest=report.digest, extra={
+                        "provenance_digest": declaration["provenance_digest"],
+                        "declared_by": declaration["operator"],
+                        "derivation": (provenance or {}).get("derivation")})
+    ws.audit(principal, account_id, "approve", import_id, "approved")
+    return {"ok": True, **dataset_view(ws, ws.get_import(import_id, account_id)),
+            "note": "Approval grants synthetic drafting only, not publication or sending."}
+
+
+def create_snapshot(ws: Workspace, *, principal: str, account_id: str, item: dict[str, Any],
+                    records: list[Any], report_digest: str, extra: dict[str, Any],
+                    files: dict[str, bytes] | None = None) -> str:
+    """Write an immutable approved snapshot (messages, manifest, optional extra files) and
+    mark the import approved, atomically. Returns the snapshot ID."""
     snapshot_id = "snap-" + uuid.uuid4().hex[:12]
     data = dump_records(records)
     snapshot_digest = sha256_bytes(data)
@@ -275,12 +334,11 @@ def approve_import(
     threads = len({r.thread_id for r in records})
     manifest = {
         "schema": "replyops.snapshot/1", "snapshot_id": snapshot_id, "account_id": account_id,
-        "dataset_id": import_id, "snapshot_digest": snapshot_digest,
-        "records_digest": item["records_digest"], "report_digest": report.digest,
-        "provenance_digest": declaration["provenance_digest"], "declared_by": declaration[
-            "operator"], "approved_by": principal, "approved_at": stamp,
+        "dataset_id": item["import_id"], "snapshot_digest": snapshot_digest,
+        "records_digest": item["records_digest"], "report_digest": report_digest,
+        "approved_by": principal, "approved_at": stamp,
         "message_count": len(records), "thread_count": threads,
-        "grants": list(SNAPSHOT_GRANTS), "derivation": (provenance or {}).get("derivation"),
+        "grants": list(SNAPSHOT_GRANTS), **extra,
     }
     manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8")
     target = ws.snapshot_dir(account_id, snapshot_id)
@@ -289,6 +347,8 @@ def approve_import(
     try:
         (staging / "messages.jsonl").write_bytes(data)
         (staging / "manifest.json").write_bytes(manifest_bytes)
+        for name, content in (files or {}).items():
+            (staging / name).write_bytes(content)
         staging.rename(target)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -298,18 +358,16 @@ def approve_import(
             "INSERT INTO snapshots (snapshot_id, account_id, import_id, snapshot_digest,"
             " records_digest, report_digest, approver, approved_at, message_count,"
             " thread_count, manifest_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (snapshot_id, account_id, import_id, snapshot_digest, item["records_digest"],
-             report.digest, principal, stamp, len(records), threads,
+            (snapshot_id, account_id, item["import_id"], snapshot_digest,
+             item["records_digest"], report_digest, principal, stamp, len(records), threads,
              sha256_bytes(manifest_bytes)))
-        _update(ws, import_id, stage="approved", blocking_codes=[])
+        _update(ws, item["import_id"], stage="approved", blocking_codes=[])
         ws.conn.commit()
     except BaseException:
         ws.conn.rollback()
         shutil.rmtree(target, ignore_errors=True)
         raise
-    ws.audit(principal, account_id, "approve", import_id, "approved")
-    return {"ok": True, **dataset_view(ws, ws.get_import(import_id, account_id)),
-            "note": "Approval grants synthetic drafting only, not publication or sending."}
+    return snapshot_id
 
 
 def list_datasets(ws: Workspace, *, principal: str, account_id: str) -> list[dict[str, Any]]:

@@ -59,6 +59,15 @@ def no_network(monkeypatch):
     assert attempts == [], f"network calls attempted: {attempts}"
 
 
+@pytest.fixture(autouse=True)
+def fixed_family_secret(monkeypatch):
+    """Pin the per-account family secret (normally random, created once per registry) so a
+    test's split handles, generator seeds and converted candidates are identical on every run
+    and every fresh runtime home. ``test_conversion`` covers the stored secret itself."""
+    monkeypatch.setattr("replyops.conversion.account_secret",
+                        lambda ws, account_id: bytes(range(32)))
+
+
 @pytest.fixture
 def config(tmp_path, monkeypatch) -> Path:
     """Accounts from the lab config plus a second account; alice and bob operate the demo."""

@@ -202,3 +202,21 @@ def test_job_receipts_stay_metadata_only_through_phase2(enabled, ws, store):
                     "Acknowledge and answer", "Delivery window", "Any update", "body",
                     "plan", "author", "alice"):
         assert private not in rendered
+
+
+def test_converted_dataset_status_is_metadata_only(enabled, ws):
+    """Phase 3 adds no tool; the existing status tool reports conversion counts only."""
+    from replyops import pii
+
+    if pii.unavailable_reason() is not None:
+        pytest.skip(f"Presidio unavailable: {pii.unavailable_reason()}")
+    from phase3_fixtures import THREADS, approve, real_import, split_and_convert
+
+    register(enabled)
+    approved = approve(ws, split_and_convert(ws, real_import(ws)))
+    status = enabled.call("pd_ro_dataset_status", dataset_id=approved["dataset_id"])
+    assert status["dataset"]["conversion"]["case_count"] == 5
+    rendered = json.dumps(status)
+    assert "body" not in rendered and "example.test" not in rendered
+    for sender, subject, body, *_ in THREADS:
+        assert sender not in rendered and subject not in rendered and body not in rendered

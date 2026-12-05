@@ -1,14 +1,18 @@
 # Synthetic-First Learning and Permissive Licensing
 
-**Status:** implementation specification, not a working generator or verified privacy system.
+**Status:** implementation specification. Phase 3 implements an offline subset (template + Faker
+generator, local Presidio and string-overlap gates, split manifests, budget ledger, approval and
+replay; see [Phase 3 implementation](#8-phase-3-implementation-status)). It is not a verified
+privacy system.
 **Non-bypassable requirement:** input is treated as real unless an authorized user explicitly
 declares it already synthetic. Real/default input must be converted before downstream
 drafting, replay, evaluation, or prompt optimization. A synthetic declaration skips
 regeneration only; it does not skip validation, privacy/quality/license checks, or approval.
 Raw emails, merely redacted copies, original replies, and raw edits stay inside conversion.
 
-**Scope of current work:** specifications and design only. No generator, plugin, connector,
-data-processing job, or runtime enforcement is implemented by these documents.
+**Scope of this document:** the specification. What is implemented, and how, is listed in
+[section 8](#8-phase-3-implementation-status) and the workshop guide; everything else here is
+still design.
 
 ## 1. Two data boundaries
 
@@ -121,6 +125,9 @@ Inspect controller context and tool receipts so raw mail cannot leak through orc
 - Reviewed exception (owner decision, 2026-12-05): `MPL-2.0` is permitted for **unmodified**
   third-party dependencies only (currently `certifi`, and `tqdm`/`orjson` via DSPy). MPL-2.0 is
   file-level copyleft; modifying those files, or vendoring them, requires a new review.
+- Reviewed permissive additions (owner decision, 2026-12-05): `0BSD`, `Zlib` and `CC0-1.0` are
+  permitted (currently through numpy's compound license expression), with notices preserved.
+- Phase 3 pinned closure: see the [dependency inventory](#phase-3-dependency-inventory) below.
 - Before installation/release, audit **the complete pinned dependency closure**, including
   Presidio NLP backends and model packages, language resources, tokenizers, model weights,
   sample datasets, and container base images. Top-level MIT licenses do not certify these.
@@ -133,6 +140,42 @@ Inspect controller context and tool receipts so raw mail cannot leak through orc
   Even when approved, it reads raw source only inside the private conversion boundary.
 - Hosted APIs are optional integrations governed by provider terms, not MIT software.
   Do not make a proprietary service a required step of the default workflow.
+
+### Phase 3 dependency inventory
+
+Packages added to `workshops/prompt-evolution-lab/uv.lock` by Phase 3 (dependency groups
+`synthesis` and `presidio`), with the license read from each installed distribution's metadata
+(`License-Expression`, else `License`/classifiers) on 2026-12-05. All are unmodified.
+`presidio-anonymizer` is **not** installed: conversion reconstructs text instead of redacting
+it, so the anonymizer (and its `cryptography` dependency) is not needed.
+
+| Package | Version | SPDX (from metadata) | Role |
+|---|---|---|---|
+| faker | 40.69.0 | MIT | Fictional entities |
+| presidio-analyzer | 2.2.366 | MIT | Local PII detection |
+| en-core-web-sm | 3.8.0 | MIT (model package) | spaCy NER model, pinned wheel URL |
+| spacy | 3.8.18 | MIT | NLP engine |
+| spacy-legacy / spacy-loggers | 3.0.12 / 1.0.5 | MIT | spaCy |
+| thinc | 8.3.14 | MIT | spaCy |
+| blis | 1.3.4 | BSD-3-Clause (classifier: BSD) | spaCy |
+| cymem / murmurhash / preshed | 2.0.16 / 1.0.16 / 3.0.13 | MIT | spaCy |
+| srsly / catalogue / confection / wasabi / weasel | 2.5.6 / 2.0.10 / 1.3.4 / 1.1.3 / 1.0.1 | MIT | spaCy |
+| cloudpathlib / smart-open | 0.26.0 / 10.0.3 | MIT | weasel |
+| typer / rich / markdown-it-py / mdurl / annotated-doc | 0.29.3 / 15.0.0 / 4.3.0 / 0.1.2 / 0.0.7 | MIT | CLI helpers |
+| shellingham | 1.5.4 | ISC | typer |
+| click | 8.5.1 | BSD-3-Clause | presidio |
+| jinja2 / markupsafe | 3.1.6 / 3.0.4 | BSD-3-Clause | spaCy |
+| numpy | 2.4.6 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | presidio, spaCy |
+| phonenumbers | 9.0.45 | Apache-2.0 | presidio phone recognizer |
+| tldextract / requests-file / filelock | 5.4.0 / 3.0.1 / 4.3.3 | BSD-3-Clause / Apache-2.0 / MIT | presidio (recognizers that use tldextract are not registered) |
+| httpx / httpcore / h11 | 0.29.0 / 1.0.9 / 0.16.0 | BSD-3-Clause / BSD-3-Clause / MIT | transitive (not called by ReplyOps; tests block sockets) |
+| setuptools / tzdata / wrapt | 84.2.1 / 2026.6 / 2.5.2 | MIT / Apache-2.0 / BSD-2-Clause | transitive |
+
+numpy's compound expression (`0BSD`, `Zlib`, `CC0-1.0` beside BSD-3-Clause and MIT) is
+covered by the owner decision of 2026-12-05 in the license policy above. Open review items:
+`en_core_web_sm` is MIT-licensed as a package, but its training-corpus
+provenance (OntoNotes 5) is not covered by this audit; source digests and notice files for
+redistribution are recorded only in `uv.lock` hashes so far. Nothing is redistributed today.
 
 This license applies to original ReplyOps contributions only, not the repository as a whole,
 the existing PersonaDesk project, imported emails, correspondents' text, or generated
@@ -318,5 +361,38 @@ The future suite must demonstrate:
    schema, detected private material, unknown license, revoked consent or absent
    approval. A file name or embedded flag never creates that exemption.
 
-These are planned tests, not tests of implemented code. See the [proposal](PROPOSAL.md) for
-overall evaluation and the [workshop guide](README.md) for the learning sequence.
+Phase 3 covers items 1-3, 5, 7, 8 (deletion, crash and budget) and the conversion part of 6
+with offline tests on original fictional fixtures (section 8); items 4 and 9 are covered for
+changed artifacts, unknown license and absent approval, not for revoked consent or missing
+language support beyond the English-only check. GEPA, reflection and optimization are Phase 4.
+See the [proposal](PROPOSAL.md) for overall evaluation and the [workshop guide](README.md) for
+the learning sequence.
+
+## 8. Phase 3 implementation status
+
+Implemented in `workshops/prompt-evolution-lab/replyops` (`splits`, `synthesis`, `leakage`,
+`pii`, `conversion`, `replay`), offline, with tests in `tests/test_conversion.py`,
+`tests/test_leakage.py` and `tests/test_replay.py`:
+
+- Steps 1-2: default-real import and quarantine (Phase 1); an immutable source-family split
+  manifest (time-ordered, near-duplicate threads merged, boundary-spanning families
+  quarantined, opaque HMAC handles, recipe digest frozen) before any abstraction.
+- Steps 3-4: keyword abstraction into allowlisted enum specs; unsupported language and
+  unresolved intent are excluded. Specs are reviewed as part of the conversion report; there is
+  no separate per-spec approval step yet.
+- Steps 5-7: the template + Faker generator (no LM) and structure/semantic validation.
+- Step 8: identifier/secret detectors, Presidio high-risk entities, protected source strings,
+  copying (12-token span, 5-shingle Jaccard 0.30, exact duplicates) and distinctiveness gates
+  inside the private boundary, codes and counts only; planted-leak tests for each.
+- Steps 9-10: second-operator approval of the exact records digest after re-running every
+  gate; snapshots carry cases and hidden reference replies; drafting and replay read only
+  approved snapshots.
+- Section 6: two attempts per scenario, `ceil(N/0.8)` total, a per-attempt ledger, zero LM
+  calls, incomplete datasets need explicit acceptance.
+
+Not implemented: the optional DSPy/local-model scenario generator, multiple variants per
+family, a separate scenario-spec approval step, consent records beyond the operator allowlist,
+non-English recognizers, and per-operator credentials (four-eyes rests on OS accounts).
+Because of that last gap, converting real input is **locked** (`REAL_CONVERSION_LOCKED`) for
+every account not marked `"fictional_demo": true` in the pinned `accounts.json` (owner decision,
+2026-12-05); only fixture accounts convert today.

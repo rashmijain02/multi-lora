@@ -11,8 +11,9 @@ script ``replyops --profile <profile> <command>`` runs the same handlers for tes
 Commands: ``digest``, ``import``, ``declare``, ``approve``, ``list``, ``status``,
 ``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer with the offline
 fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-correction``,
-``purge``, ``config-pin``. Nothing here
-sends mail or calls a networked model.
+``purge``, ``config-pin``, and Phase 3 ``split``, ``convert``, ``conversion-status`` (alias
+``gates``), ``approve-conversion``, ``convert-correction`` and ``replay``. Nothing here sends
+mail or calls a networked model.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import corrections, drafter, drafting, identity, service
+from . import conversion, corrections, drafter, drafting, identity, service, splits
 from .accounts import require_id
 from .errors import ReplyOpsError
 from .mapping import load_mapping
@@ -119,6 +120,43 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     pin.add_argument("--confirm-digest", required=True,
                      help="config_digest reported by the CONFIG_CHANGED refusal")
 
+    spl = subs.add_parser("split", help="Assign source families to train/validation/sealed "
+                          "test (a quarantined real import; before any conversion; immutable)")
+    spl.add_argument("dataset")
+    spl.add_argument("--fractions", help="train,validation,test (default 0.6,0.2,0.2)")
+
+    conv = subs.add_parser("convert", help="Convert one scope of a split real import into a "
+                           "candidate synthetic dataset (template + Faker, all gates)")
+    conv.add_argument("dataset")
+    conv.add_argument("--scope", choices=sorted(conversion.SCOPES), required=True,
+                      help="development (train+validation) or sealed_test (separate operator)")
+    conv.add_argument("--attempt-cap", type=int,
+                      help="Lower total attempt cap (at most ceil(N/0.8))")
+
+    for name in ("conversion-status", "gates"):
+        cst = subs.add_parser(name, help="Gate report, budget ledger, family outcomes "
+                              "(codes and counts only)")
+        cst.add_argument("conversion")
+
+    apc = subs.add_parser("approve-conversion",
+                          help="Approve a candidate conversion (not your own)")
+    apc.add_argument("conversion")
+    apc.add_argument("--confirm-digest", required=True,
+                     help="The converted dataset's records_digest")
+    apc.add_argument("--accept-incomplete", action="store_true",
+                     help="Explicitly accept a reduced dataset (rejected/excluded families)")
+
+    cvc = subs.add_parser("convert-correction",
+                          help="Derive a generic synthetic correction from a quarantined one")
+    cvc.add_argument("correction")
+
+    rpl = subs.add_parser("replay", help="Point-in-time replay of an approved converted "
+                          "dataset with the offline fake LM (metadata-only report)")
+    rpl.add_argument("dataset")
+    rpl.add_argument("--split", choices=list(splits.SPLITS))
+    rpl.add_argument("--sealed-evaluation", action="store_true",
+                     help="Required to replay sealed test cases; the exposure is recorded")
+
     purge = subs.add_parser("purge", help="Delete a quarantined real import or correction")
     purge.add_argument("handle", help="imp-... or cor-...")
     purge.add_argument("--confirm-digest", required=True,
@@ -175,7 +213,9 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
     command = getattr(args, "ro_command", None)
     if command is None:
         cc.out("Usage: replyops {digest,import,declare,approve,list,status,fake-draft,draft,"
-               "show,revise,review,history,correct,purge} ...")
+               "show,revise,review,history,correct,approve-correction,purge,config-pin,split,"
+               "convert,conversion-status,gates,approve-conversion,convert-correction,"
+               "replay} ...")
         return 1
     if command == "config-pin":
         ws = cc.workspace_factory(verify_config=False)
@@ -216,6 +256,33 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
             result = corrections.approve_correction(
                 ws, principal=cc.principal, account_id=account_id,
                 correction_id=args.correction, confirm_digest=args.confirm_digest)
+        elif command == "split":
+            result = conversion.assign_split(
+                ws, principal=cc.principal, account_id=account_id, import_id=args.dataset,
+                fractions=splits.parse_fractions(args.fractions))
+        elif command == "convert":
+            result = conversion.convert(
+                ws, principal=cc.principal, account_id=account_id, import_id=args.dataset,
+                scope=args.scope, attempt_cap=args.attempt_cap)
+        elif command in ("conversion-status", "gates"):
+            result = conversion.conversion_status(
+                ws, principal=cc.principal, account_id=account_id,
+                conversion_id=args.conversion)
+        elif command == "approve-conversion":
+            result = conversion.approve_conversion(
+                ws, principal=cc.principal, account_id=account_id,
+                conversion_id=args.conversion, confirm_digest=args.confirm_digest,
+                accept_incomplete=args.accept_incomplete)
+        elif command == "convert-correction":
+            result = conversion.convert_correction(
+                ws, principal=cc.principal, account_id=account_id,
+                correction_id=args.correction)
+        elif command == "replay":
+            from .replay import replay
+
+            result = replay(ws, principal=cc.principal, account_id=account_id,
+                            dataset_id=args.dataset, split=args.split,
+                            sealed_evaluation=args.sealed_evaluation)
         elif command == "purge":
             result = corrections.purge(ws, principal=cc.principal, account_id=account_id,
                                        handle=args.handle, confirm_digest=args.confirm_digest)
