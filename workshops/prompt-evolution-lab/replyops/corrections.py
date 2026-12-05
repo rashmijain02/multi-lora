@@ -21,6 +21,17 @@ revision hash it corrects. Purge deletes a quarantined real import or a quaranti
 (registry rows and private files) together with everything derived from it (split manifest,
 conversions, converted datasets and their snapshots, replay reports, converted corrections);
 its audit entry records only the actor, handle, and outcome.
+
+Real-history guard: every real, quarantined, rejected-synthetic, purged or withdrawn correction
+text leaves a keyed one-way fingerprint (:meth:`Workspace.index_correction_text`). A synthetic
+declaration is refused (``OVERLAPS_REAL_INPUT``) at submission *and* at approval when its folded
+text equals an indexed text or at least half of its word 3-grams occur in one indexed text, so
+a rejected text cannot be resubmitted with the flagged token removed. Larger rewrites evade
+this near-duplicate check (documented limitation).
+
+Withdraw (``withdraw``) takes back a pending/approved synthetic import or correction: it is
+re-classified real and quarantined (``WITHDRAWN``), its snapshot/feedback files are deleted,
+and its digests count as real history from then on.
 """
 
 from __future__ import annotations
@@ -28,6 +39,7 @@ from __future__ import annotations
 import json
 import shutil
 import uuid
+from pathlib import Path
 from typing import Any
 
 from .drafter import owned_job
@@ -90,6 +102,9 @@ def submit_correction(
     if declared is not None and confirm_digest != text_digest:
         raise deny("DECLARATION_UNCONFIRMED",
                    "An explicit declaration must confirm the text's SHA-256 digest.")
+    if declared == "synthetic" and ws.correction_overlaps_history(account_id, text):
+        raise deny("OVERLAPS_REAL_INPUT", "This text matches real correction history for this "
+                   "account; it cannot be declared synthetic.")
 
     codes: list[str] = []
     report_digest = provenance_digest = None
@@ -123,6 +138,8 @@ def submit_correction(
             (correction_id, account_id, job_id, draft_hash, principal, stamp, reason_code,
              text_digest, input_class, "default" if declared is None else "explicit", stage,
              json.dumps(blocking), provenance_digest, report_digest, sha256_bytes(stored)))
+        if input_class == "real":  # real, default, or a rejected synthetic declaration
+            ws.index_correction_text(account_id, correction_id, text)
         ws.conn.commit()
     except BaseException:
         ws.conn.rollback()
@@ -179,6 +196,9 @@ def approve_correction(ws: Workspace, *, principal: str, account_id: str, correc
                        | set(scan_text(record.get("text", ""))))
     if codes or digest_json({"codes": codes}) != row["report_digest"]:
         raise deny("VALIDATION_CHANGED", "Validation no longer matches the declared text.")
+    if ws.correction_overlaps_history(account_id, record.get("text", "")):
+        raise deny("OVERLAPS_REAL_INPUT", "This text matches real correction history for this "
+                   "account; it cannot be approved as synthetic.")
     stamp = now()
     cursor = ws.conn.execute(
         "UPDATE corrections SET stage = 'synthetic_feedback', blocking_codes = '[]',"
@@ -301,3 +321,104 @@ def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
     ws.audit(principal, account_id, "purge", handle, "purged")
     return {"ok": True, "purged": handle,
             "note": "Registry rows and private files were deleted; the audit keeps no content."}
+
+
+def _move_aside(paths: list[Path]) -> list[tuple[Path, Path]]:
+    moved = []
+    for target in paths:
+        if target.exists():
+            tomb = target.with_name(f".withdrawing-{target.name}")
+            target.rename(tomb)
+            moved.append((target, tomb))
+    return moved
+
+
+def withdraw(ws: Workspace, *, principal: str, account_id: str, handle: str,
+             confirm_digest: str | None) -> dict[str, Any]:
+    """Withdraw a pending/approved synthetic import (``imp-``) or correction (``cor-``).
+
+    It is re-classified real and quarantined (blocking code ``WITHDRAWN``), so it leaves
+    drafting and feedback eligibility; its snapshot or feedback file (and an import's
+    private records) are deleted; its digests stay in the real-history index (treated as
+    suspect). The audit entry records only the actor, handle and outcome. Any authorized
+    operator of the account may withdraw (a safety action, not an approval).
+    """
+    ws.authorize(principal, account_id, "withdraw", handle)
+
+    def deny(code: str, message: str) -> ReplyOpsError:
+        ws.audit(principal, account_id, "withdraw", handle, "denied", code)
+        return ReplyOpsError(code, message)
+
+    blocking = json.dumps(["WITHDRAWN"])
+    if handle.startswith("cor-"):
+        row = ws.conn.execute("SELECT * FROM corrections WHERE correction_id = ?"
+                              " AND account_id = ?", (handle, account_id)).fetchone()
+        if row is None:
+            raise deny("UNKNOWN_HANDLE", "No such correction for this account.")
+        if row["input_class"] != "synthetic" or row["stage"] not in ("pending_approval",
+                                                                    "synthetic_feedback"):
+            raise deny("NOT_WITHDRAWABLE", "Only pending or approved synthetic corrections "
+                       "can be withdrawn.")
+        if confirm_digest != row["text_digest"]:
+            raise deny("WITHDRAW_UNCONFIRMED", "Withdraw must confirm the text digest.")
+        path = ws.feedback_path(account_id, handle)
+        text = None
+        try:
+            text = json.loads(path.read_bytes()).get("text")
+        except (OSError, ValueError, AttributeError):
+            pass
+        moved = _move_aside([path])
+        try:
+            cursor = ws.conn.execute(
+                "UPDATE corrections SET input_class = 'real', stage = 'quarantined',"
+                " blocking_codes = ? WHERE correction_id = ? AND stage = ?",
+                (blocking, handle, row["stage"]))
+            if cursor.rowcount != 1:
+                raise ReplyOpsError("CONFLICT", "The correction changed concurrently.")
+            if isinstance(text, str):
+                ws.index_correction_text(account_id, handle, text)
+            ws.conn.commit()
+        except BaseException:
+            ws.conn.rollback()
+            for target, tomb in moved:
+                tomb.rename(target)
+            raise
+    else:
+        try:
+            item = ws.get_import(handle, account_id)
+        except ReplyOpsError as exc:
+            raise deny(exc.code, str(exc)) from None
+        if item["input_class"] != "synthetic" or item["stage"] not in ("pending_approval",
+                                                                      "approved"):
+            raise deny("NOT_WITHDRAWABLE", "Only pending or approved synthetic imports can be "
+                       "withdrawn.")
+        if confirm_digest != item["file_digest"]:
+            raise deny("WITHDRAW_UNCONFIRMED", "Withdraw must confirm the import's file digest.")
+        snapshot = ws.snapshot_for_import(handle)
+        paths = [ws.private_records_path(account_id, handle).parent]
+        if snapshot is not None:
+            paths.append(ws.snapshot_dir(account_id, snapshot["snapshot_id"]))
+        moved = _move_aside(paths)
+        try:
+            ws.conn.execute("DELETE FROM snapshots WHERE import_id = ?", (handle,))
+            cursor = ws.conn.execute(
+                "UPDATE imports SET input_class = 'real', stage = 'quarantined',"
+                " blocking_codes = ?, updated_at = ? WHERE import_id = ? AND stage = ?",
+                (blocking, now(), handle, item["stage"]))
+            if cursor.rowcount != 1:
+                raise ReplyOpsError("CONFLICT", "The import changed concurrently.")
+            ws.conn.commit()
+        except BaseException:
+            ws.conn.rollback()
+            for target, tomb in moved:
+                tomb.rename(target)
+            raise
+    for _target, tomb in moved:
+        if tomb.is_dir():
+            shutil.rmtree(tomb)
+        else:
+            tomb.unlink()
+    ws.audit(principal, account_id, "withdraw", handle, "withdrawn")
+    return {"ok": True, "withdrawn": handle,
+            "note": "Re-classified real and quarantined; files deleted; its digests now count "
+                    "as real history. The audit keeps no content."}

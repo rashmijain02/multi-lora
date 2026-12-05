@@ -20,7 +20,7 @@ from typing import Any
 
 from .errors import ImportRejected
 from .mapping import FieldMapping
-from .records import EmailMessage, normalize_text, sha256_bytes
+from .records import EmailMessage, digest_json, normalize_text
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_PROBLEMS = 100
@@ -256,7 +256,6 @@ def parse_export(
     if len(rows) > mapping.max_records:
         raise ImportRejected("TOO_MANY_RECORDS", "Import exceeds max_records.",
                              {"record_count": len(rows)})
-    file_digest = sha256_bytes(data)
     owned = set(owned_addresses)
     parsed: list[dict[str, Any]] = []
     for row in rows:
@@ -283,7 +282,12 @@ def parse_export(
             continue
         flags = []
         if message_id is None:
-            message_id = "local-" + sha256_bytes(f"{file_digest}:{n}".encode())[:20]
+            # Derived from this record's own content (never the whole-file digest), so the
+            # same record keeps its ID when other bytes of the export change.
+            message_id = "local-" + digest_json({
+                "from": sender, "to": list(to), "cc": list(cc), "sent_at": sent_at,
+                "subject": subject, "body": body, "in_reply_to": in_reply_to,
+                "references": list(references)})[:20]
             flags.append("message_id_assigned")
         if sender in owned:
             direction = "outbound"

@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .errors import PermissionDenied
 
@@ -39,6 +40,9 @@ class Account:
 class Accounts:
     version: str
     accounts: dict[str, Account]
+    # Every profile named in accounts.json, enabled or not: such a profile is ReplyOps-bound
+    # (deny-all-unless-granted) even while its account is disabled.
+    named_profiles: frozenset[str] = field(default_factory=frozenset)
 
     def get(self, account_id: str) -> Account:
         account = self.accounts.get(account_id)
@@ -56,7 +60,8 @@ class Accounts:
         raise PermissionDenied(None, "Profile is not bound to a ReplyOps account.")
 
     def is_bound_profile(self, profile_name: str | None) -> bool:
-        return any(a.hermes_profile == profile_name for a in self.accounts.values())
+        return profile_name in self.named_profiles or any(
+            a.hermes_profile == profile_name for a in self.accounts.values())
 
 
 def require_id(value: object, label: str) -> str:
@@ -66,11 +71,20 @@ def require_id(value: object, label: str) -> str:
 
 
 def load_accounts(config: Path) -> Accounts:
-    raw = json.loads((config / ACCOUNTS_FILE).read_text(encoding="utf-8-sig"))
+    return accounts_from_raw(json.loads((config / ACCOUNTS_FILE).read_text(encoding="utf-8-sig")))
+
+
+def accounts_from_raw(raw: Any) -> Accounts:
+    """Build the account view from an already parsed ``accounts.json`` document."""
+    if raw is None:
+        raise FileNotFoundError(f"{ACCOUNTS_FILE} is missing.")
     accounts: dict[str, Account] = {}
     profiles: set[str] = set()
+    named: set[str] = set()
     for account_id, item in raw["accounts"].items():
         require_id(account_id, "account_id")
+        if isinstance(item.get("hermes_profile"), str):
+            named.add(item["hermes_profile"])
         if not item.get("enabled"):
             continue
         profile = require_id(item["hermes_profile"], "hermes_profile")
@@ -86,7 +100,8 @@ def load_accounts(config: Path) -> Accounts:
         if not isinstance(demo, bool):
             raise ValueError(f"fictional_demo for {account_id} must be true or false.")
         accounts[account_id] = Account(account_id, profile, owned, tools, demo)
-    return Accounts(version=str(raw["version"]), accounts=accounts)
+    return Accounts(version=str(raw["version"]), accounts=accounts,
+                    named_profiles=frozenset(named))
 
 
 def load_operators(config: Path) -> dict[str, tuple[str, ...]]:
@@ -94,7 +109,13 @@ def load_operators(config: Path) -> dict[str, tuple[str, ...]]:
     path = config / OPERATORS_FILE
     if not path.is_file():
         return {}
-    raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    return operators_from_raw(json.loads(path.read_text(encoding="utf-8-sig")))
+
+
+def operators_from_raw(raw: Any) -> dict[str, tuple[str, ...]]:
+    """``{os_user: allowed account IDs}`` from a parsed document (``None``: nobody)."""
+    if raw is None:
+        return {}
     return {user: tuple(ids) for user, ids in raw.get("operators", {}).items()}
 
 

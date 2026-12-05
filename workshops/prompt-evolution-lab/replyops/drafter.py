@@ -13,10 +13,12 @@ import the plugin). Jobs use ``source_type='replyops_snapshot'`` with ``fixture_
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from typing import Any
 
 from .errors import PermissionDenied, ReplyOpsError
-from .records import EmailMessage, canonical_json, sha256_bytes
+from .records import EmailMessage, canonical_json, digest_json, sha256_bytes
 from .registry import Snapshot, Workspace
 
 SOURCE_TYPE = "replyops_snapshot"
@@ -38,15 +40,16 @@ def resolve_snapshot(ws: Workspace, account_id: str, dataset_id: str) -> Snapsho
     return ws.load_snapshot(account_id, snapshot["snapshot_id"])
 
 
-def opaque_handle(prefix: str, snapshot: Snapshot, value: str) -> str:
+def opaque_handle(prefix: str, snapshot: Snapshot, value: str, *, key: bytes) -> str:
     """A content-free handle for a thread or message ID inside one snapshot.
 
     Thread IDs can be subject lines or provider IDs, so they never appear in a job's
-    ``source_ref``/``source_key`` (which tool receipts show). The digest is keyed by the
-    snapshot digest so a handle cannot be checked against a guessed ID without the snapshot.
+    ``source_ref``/``source_key`` (which tool receipts show). The handle is an HMAC under the
+    registry's private key (:meth:`Workspace.handle_key`, never in receipts), so knowing the
+    snapshot digest (which receipts do show) does not let anyone confirm a guessed ID.
     """
     material = canonical_json([snapshot.snapshot_digest, value]).encode("utf-8")
-    return f"{prefix}-{sha256_bytes(material)[:16]}"
+    return f"{prefix}-{hmac.new(key, material, hashlib.sha256).hexdigest()[:16]}"
 
 
 def _greeting_name(address: str) -> str:
@@ -86,7 +89,8 @@ def draft_thread(
     if not incoming:
         raise ReplyOpsError("NO_INCOMING_MESSAGE", "Thread has no incoming message to answer.")
     target = incoming[-1]
-    source_ref = f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id)}"
+    source_ref = (f"{snapshot.snapshot_id}#"
+                  f"{opaque_handle('th', snapshot, thread_id, key=ws.handle_key())}")
     job, created = store.create_job(
         source_key=f"replyops:{account_id}:{source_ref}:{TASK}", principal=principal,
         client_id=account_id, profile=account.hermes_profile, task=TASK, release_id=None,
@@ -129,6 +133,30 @@ def job_snapshot_problem(ws: Workspace, job: dict[str, Any]) -> str | None:
     return ws.snapshot_problem(dict(row))
 
 
+APPROVAL_SCHEMA = "replyops.approval/1"
+
+
+def approval_digest(draft: dict[str, Any]) -> str:
+    """ReplyOps approval binding over the whole draft record.
+
+    PersonaDesk's ``artifact_hash`` covers job, revision, account, body and evidence only;
+    this digest also binds the subject, plan, reason codes, input class and the rest of the
+    writer record, the uncertainties and the blocked actions. It is stored at approval
+    (``review_bindings``) and recomputed for ``approval_valid``; legacy fixture jobs are not
+    affected."""
+    return digest_json({"schema": APPROVAL_SCHEMA, **{k: draft[k] for k in (
+        "job_id", "revision", "client_id", "artifact_hash", "body", "evidence",
+        "uncertainties", "blocked_actions", "writer")}})
+
+
+def approval_binding_valid(ws: Workspace, review: dict[str, Any],
+                           draft: dict[str, Any]) -> bool:
+    row = ws.conn.execute("SELECT * FROM review_bindings WHERE review_id = ?",
+                          (review["review_id"],)).fetchone()
+    return bool(row is not None and row["draft_hash"] == draft["artifact_hash"]
+                and row["approval_digest"] == approval_digest(draft))
+
+
 def job_receipt(store: Any, job: dict[str, Any], ws: Workspace | None = None) -> dict[str, Any]:
     """Metadata-only job view: never the draft body, plan, reasons, or any message text.
 
@@ -152,7 +180,8 @@ def job_receipt(store: Any, job: dict[str, Any], ws: Workspace | None = None) ->
             "applies_to_latest": last["draft_hash"] == draft["artifact_hash"]}
         receipt["approval_valid"] = bool(
             job["status"] == "approved" and last is not None and last["decision"] == "approve"
-            and last["draft_hash"] == draft["artifact_hash"] and problem is None)
+            and last["draft_hash"] == draft["artifact_hash"] and problem is None
+            and ws is not None and approval_binding_valid(ws, last, draft))
     return receipt
 
 

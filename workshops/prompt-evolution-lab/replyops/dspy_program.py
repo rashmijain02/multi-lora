@@ -33,7 +33,7 @@ from .errors import ReplyOpsError
 from .records import sha256_bytes
 
 PROGRAM_ID = "replyops.plan_write"
-PROGRAM_VERSION = "2.0.0"
+PROGRAM_VERSION = "2.1.0"  # 2.1: list/literal outputs are str fields parsed strictly here
 FAKE_LM_ID = "fake"
 FAKE_LM_VERSION = "1"
 DISPOSITIONS = ("draft", "clarify", "do_not_reply")
@@ -62,10 +62,15 @@ def load_dspy():
 
 @functools.cache
 def components() -> dict[str, Any]:
-    """Build the signatures and module once, on first use."""
-    from typing import Literal
+    """Build the signatures and module once, on first use.
 
+    Every structured output is declared ``str``: DSPy 3.5's ChatAdapter repairs non-``str``
+    fields (``json_repair``/``ast.literal_eval``) and coerces ``Literal`` spellings, so typed
+    list/literal fields would silently accept truncated or malformed output. As ``str`` the
+    adapter returns the raw text, and :func:`run_program` parses it with strict ``json.loads``
+    plus schema checks (no repair, no retry)."""
     dspy = load_dspy()
+    json_list = "A JSON array of strings, e.g. [\"a\", \"b\"]"
 
     class PlanReply(dspy.Signature):
         """Plan a reply to the target incoming message using only the supplied thread context
@@ -75,11 +80,12 @@ def components() -> dict[str, Any]:
         thread_context: str = dspy.InputField(desc="Thread up to the target, tagged [ctx-N]")
         user_profile: str = dspy.InputField()
         policy: str = dspy.InputField()
-        disposition: Literal["draft", "clarify", "do_not_reply"] = dspy.OutputField()
-        requested_answers: list[str] = dspy.OutputField()
-        cited_evidence: list[str] = dspy.OutputField(desc="ctx-N IDs supporting the plan")
-        unresolved_questions: list[str] = dspy.OutputField()
-        cautions: list[str] = dspy.OutputField()
+        disposition: str = dspy.OutputField(desc="Exactly one of: draft, clarify, do_not_reply")
+        requested_answers: str = dspy.OutputField(desc=json_list)
+        cited_evidence: str = dspy.OutputField(desc=json_list + " of ctx-N IDs supporting "
+                                               "the plan")
+        unresolved_questions: str = dspy.OutputField(desc=json_list)
+        cautions: str = dspy.OutputField(desc=json_list)
 
     class WriteReply(dspy.Signature):
         """Write the reply described by the plan, using only the cited evidence. Ask about
@@ -91,9 +97,10 @@ def components() -> dict[str, Any]:
         policy: str = dspy.InputField()
         subject: str = dspy.OutputField()
         body: str = dspy.OutputField()
-        cited_evidence: list[str] = dspy.OutputField(desc="ctx-N IDs the body relies on")
-        unresolved: list[str] = dspy.OutputField()
-        reason_codes: list[str] = dspy.OutputField()
+        cited_evidence: str = dspy.OutputField(desc=json_list + " of ctx-N IDs the body "
+                                               "relies on")
+        unresolved: str = dspy.OutputField(desc=json_list)
+        reason_codes: str = dspy.OutputField(desc=json_list)
 
     class ReplyProgram(dspy.Module):
         def __init__(self):
@@ -224,9 +231,36 @@ class ProgramResult:
 
 
 def _string_list(value: Any, name: str) -> list[str]:
+    """Strictly parse a JSON array of strings from the raw field text (no repair)."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value, parse_constant=_reject_constant)
+        except ValueError:
+            raise ReplyOpsError("INVALID_PROGRAM_OUTPUT",
+                                f"{name} is not a strict JSON array.") from None
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ReplyOpsError("INVALID_PROGRAM_OUTPUT", f"{name} must be a list of strings.")
     return value
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(name)
+
+
+def _disposition(value: Any) -> str:
+    """Exactly one of :data:`DISPOSITIONS`; quoted, bracketed or re-cased forms are refused."""
+    if not isinstance(value, str) or value not in DISPOSITIONS:
+        raise ReplyOpsError("INVALID_PROGRAM_OUTPUT", "Unknown plan disposition.")
+    return value
+
+
+def lm_network(lm: Any) -> bool | str:
+    """``False`` only for the in-process fake LM; otherwise the LM's own boolean ``network``
+    attribute if it declares one, else ``"unknown"`` (never assumed offline)."""
+    if isinstance(lm, _fake_lm_class()):
+        return False
+    declared = getattr(lm, "network", None)
+    return declared if isinstance(declared, bool) else "unknown"
 
 
 def _check_citations(ids: list[str], allowed: set[str], stage: str) -> list[str]:
@@ -251,15 +285,14 @@ def run_program(context: DraftContext, lm: Any) -> ProgramResult:
         with dspy.context(lm=lm, adapter=adapter):
             plan = program.plan(thread_context=context.render(), user_profile=USER_PROFILE,
                                 policy=POLICY)
-            if plan.disposition not in DISPOSITIONS:
-                raise ReplyOpsError("INVALID_PROGRAM_OUTPUT", "Unknown plan disposition.")
-            if plan.disposition == "do_not_reply":
+            disposition = _disposition(plan.disposition)
+            if disposition == "do_not_reply":
                 raise ReplyOpsError("DISPOSITION_DO_NOT_REPLY",
                                     "The planner proposed no reply; no draft was written.")
             plan_cited = _check_citations(_string_list(plan.cited_evidence, "cited_evidence"),
                                           allowed, "planner")
             plan_record = {
-                "disposition": plan.disposition,
+                "disposition": disposition,
                 "requested_answers": _string_list(plan.requested_answers, "requested_answers"),
                 "cited_evidence": plan_cited,
                 "unresolved_questions": _string_list(plan.unresolved_questions,
@@ -287,4 +320,4 @@ def run_program(context: DraftContext, lm: Any) -> ProgramResult:
         writer={"backend": "replyops-dspy", "program": PROGRAM_ID,
                 "program_version": PROGRAM_VERSION, "lm": getattr(lm, "lm_id", "custom"),
                 "lm_version": FAKE_LM_VERSION if getattr(lm, "lm_id", None) == FAKE_LM_ID
-                else None, "dspy": dspy.__version__, "network": False})
+                else None, "dspy": dspy.__version__, "network": lm_network(lm)})

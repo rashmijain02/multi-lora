@@ -433,14 +433,34 @@ def test_converted_dataset_cannot_be_declared_or_approved_as_an_import(ws):
     assert err.value.code == "CONVERSION_APPROVAL_REQUIRED"
 
 
-def test_lightly_edited_real_mail_cannot_be_declared_synthetic(ws):
-    """Phase 3 copying gate on explicit declarations: editing a header changes every record
-    digest (so OVERLAPS_REAL_INPUT misses it), but the copied bodies are still caught."""
+def _lightly_edited_rows(shift_dates: bool) -> list[dict[str, str]]:
+    from datetime import datetime, timedelta
+
     rows = [{**r, "Message-ID": r["Message-ID"].replace("src", "edit")} for r in
             conversion_rows()]
     for row in rows:
         row["From"] = row["From"].replace("client.replyops.test", "example.test")
         row["Body"] = row["Body"].replace(PLANTED_PHONE, "555-0142")
+        if shift_dates:  # changes every normalized overlap digest (sent_at is part of the key)
+            row["Date"] = (datetime.fromisoformat(row["Date"]) + timedelta(days=1)).isoformat()
+    return rows
+
+
+def test_lightly_edited_real_mail_cannot_be_declared_synthetic(ws):
+    """Header edits alone are caught by the normalized real-history overlap index."""
+    rows = _lightly_edited_rows(shift_dates=False)
+    real_import(ws)
+    data = csv_bytes(rows)
+    with pytest.raises(ReplyOpsError) as err:
+        import_csv(ws, rows, declare="synthetic", confirm_digest=sha256_bytes(data),
+                   provenance=PROVENANCE)
+    assert err.value.code == "OVERLAPS_REAL_INPUT"
+
+
+def test_copied_bodies_are_caught_when_the_overlap_index_misses(ws):
+    """Phase 3 copying gate on explicit declarations: with every header and date edited, no
+    overlap digest matches, but the copied bodies are still caught."""
+    rows = _lightly_edited_rows(shift_dates=True)
     real_import(ws)
     data = csv_bytes(rows)
     with pytest.raises(ReplyOpsError) as err:
