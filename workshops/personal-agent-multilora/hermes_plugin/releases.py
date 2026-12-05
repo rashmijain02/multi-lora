@@ -1,7 +1,9 @@
 """Versioned persona releases: memory, skill, and adapter versions behind one pointer.
 
 Manifests are immutable once written. Promotion needs a passing evaluation and an approver
-who did not create the candidate; rollback re-points to the previous verified manifest.
+who did not create the candidate. The active pointer keeps a stack of the releases that
+were active before it; rollback pops that stack, so repeated rollbacks walk further back and
+never re-activate a release that was rolled back. Re-activating one needs a new promotion.
 Nothing here is model-callable.
 """
 
@@ -91,23 +93,34 @@ def _pointer(root: Path, client_id: str) -> Path:
     return _dir(root, client_id) / "ACTIVE.json"
 
 
-def active_release(root: Path, client_id: str) -> dict[str, Any] | None:
+def _read_pointer(root: Path, client_id: str) -> dict[str, Any] | None:
     pointer = _pointer(root, client_id)
     if not pointer.is_file():
         return None
     data = json.loads(pointer.read_text(encoding="utf-8"))
+    if "history" not in data:  # pointers written before the history stack existed
+        data["history"] = [data["previous"]] if data.get("previous") else []
+    return data
+
+
+def active_release(root: Path, client_id: str) -> dict[str, Any] | None:
+    data = _read_pointer(root, client_id)
+    if data is None:
+        return None
     manifest = load_release(root, client_id, data["release_id"])
     if manifest["manifest_hash"] != data["manifest_hash"]:
         raise ReleaseError("Active pointer does not match its manifest.")
-    return {**manifest, "previous_active": data.get("previous")}
+    history = data["history"]
+    return {**manifest, "previous_active": history[-1] if history else None}
 
 
-def _set_active(root: Path, client_id: str, manifest: dict[str, Any], **extra: Any) -> None:
-    current = active_release(root, client_id)
+def _set_active(root: Path, client_id: str, manifest: dict[str, Any], history: list[str],
+                **extra: Any) -> None:
     data = {
         "release_id": manifest["release_id"],
         "manifest_hash": manifest["manifest_hash"],
-        "previous": current["release_id"] if current else None,
+        "previous": history[-1] if history else None,
+        "history": history,
         "changed_at": datetime.now(UTC).isoformat(timespec="seconds"),
         **extra,
     }
@@ -124,16 +137,26 @@ def promote(root: Path, client_id: str, release_id: str, approver: str) -> dict[
         raise ReleaseError("The candidate's creator cannot approve its own release.")
     if _file_digest(root, manifest["evaluation"]["report"]) != manifest["evaluation"]["sha"]:
         raise ReleaseError("Evaluation report changed after the candidate was created.")
-    _set_active(root, client_id, manifest, approver=approver, action="promote")
+    active_release(root, client_id)  # refuse to build on a tampered pointer
+    pointer = _read_pointer(root, client_id)
+    history = []
+    if pointer is not None:
+        history = list(pointer["history"])
+        if pointer["release_id"] != release_id:  # re-promoting the active release adds no step
+            history.append(pointer["release_id"])
+    _set_active(root, client_id, manifest, history, approver=approver, action="promote")
     return active_release(root, client_id)
 
 
 def rollback(root: Path, client_id: str, approver: str) -> dict[str, Any]:
     current = active_release(root, client_id)
-    if current is None or not current.get("previous_active"):
+    pointer = _read_pointer(root, client_id)
+    if current is None or pointer is None or not pointer["history"]:
         raise ReleaseError("No previous release to roll back to.")
-    target = load_release(root, client_id, current["previous_active"])
-    _set_active(root, client_id, target, approver=approver, action="rollback")
+    *history, target_id = pointer["history"]
+    target = load_release(root, client_id, target_id)
+    _set_active(root, client_id, target, history, approver=approver, action="rollback",
+                rolled_back=current["release_id"])
     return active_release(root, client_id)
 
 
