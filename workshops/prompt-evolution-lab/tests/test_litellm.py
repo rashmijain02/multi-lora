@@ -380,3 +380,23 @@ def test_smoke_script_plumbing_offline(key_env, monkeypatch, capsys):
     assert len(wire.requests) == 2 and KEY not in out
     assert '"lm": "litellm/claude-sonnet-5.5"' in out and '"network": true' in out
     assert "warehouse" in out
+
+
+def test_system_instructions_are_folded_into_the_first_user_turn():
+    """Copilot-backed LiteLLM upstreams drop the system message; the fold keeps the
+    field-format instructions visible to the model without changing any content."""
+    from dspy._vendor.lm15.types import Message, Request
+
+    from replyops.dspy_program import _system_into_user
+
+    request = Request(model="m", system="FORMAT RULES",
+                      messages=(Message.user("[[ ## thread_context ## ]] ctx"),
+                                Message.assistant("ok"), Message.user("next")))
+    folded = _system_into_user(request)
+    assert folded.system is None
+    assert len(folded.messages) == 3 and folded.messages[1:] == request.messages[1:]
+    text = "".join(part.text for part in folded.messages[0].parts)
+    assert text.startswith("FORMAT RULES") and text.endswith("[[ ## thread_context ## ]] ctx")
+    plain = Request(model="m", messages=(Message.user("x"),))
+    assert _system_into_user(plain) is plain
+    assert _system_into_user("a string prompt") == "a string prompt"

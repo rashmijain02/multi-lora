@@ -23,6 +23,7 @@ path refuses it.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import ipaddress
 import json
@@ -75,7 +76,8 @@ def components() -> dict[str, Any]:
     adapter returns the raw text, and :func:`run_program` parses it with strict ``json.loads``
     plus schema checks (no repair, no retry)."""
     dspy = load_dspy()
-    json_list = "A JSON array of strings, e.g. [\"a\", \"b\"]"
+    json_list = ("Only a single-line JSON array of strings, e.g. [\"a\", \"b\"] or []; "
+                 "no bullets, prose or code fences")
 
     class PlanReply(dspy.Signature):
         """Plan a reply to the target incoming message using only the supplied thread context
@@ -85,7 +87,9 @@ def components() -> dict[str, Any]:
         thread_context: str = dspy.InputField(desc="Thread up to the target, tagged [ctx-N]")
         user_profile: str = dspy.InputField()
         policy: str = dspy.InputField()
-        disposition: str = dspy.OutputField(desc="Exactly one of: draft, clarify, do_not_reply")
+        disposition: str = dspy.OutputField(desc="Only one bare word: draft, clarify or "
+                                            "do_not_reply. No other text; the plan is not the "
+                                            "reply")
         requested_answers: str = dspy.OutputField(desc=json_list)
         cited_evidence: str = dspy.OutputField(desc=json_list + " of ctx-N IDs supporting "
                                                "the plan")
@@ -474,6 +478,28 @@ def litellm_lm(model: str) -> Any:
     return _litellm_lm_class()(model, api_base, endpoint, key)
 
 
+def _system_into_user(prompt: Any) -> Any:
+    """Move the system instructions to the front of the first user message.
+
+    Some LiteLLM upstreams (the GitHub Copilot provider) drop or override the request's system
+    message, so the model never sees DSPy's field-format instructions and answers in free text.
+    The same text as the opening of the first user turn is honoured. Content is unchanged."""
+    from dspy._vendor.lm15.types import Message, Request
+
+    if not isinstance(prompt, Request) or not prompt.system or not prompt.messages:
+        return prompt
+    first = prompt.messages[0]
+    if first.role != "user":
+        return prompt
+    system = prompt.system
+    text = system if isinstance(system, str) else "".join(
+        getattr(part, "text", "") or "" for part in system)
+    if not text.strip():
+        return dataclasses.replace(prompt, system=None)
+    merged = Message(role="user", parts=(*Message.user(text + "\n\n").parts, *first.parts))
+    return dataclasses.replace(prompt, system=None, messages=(merged, *prompt.messages[1:]))
+
+
 @functools.cache
 def _litellm_lm_class():
     dspy = load_dspy()
@@ -487,6 +513,12 @@ def _litellm_lm_class():
                              api_key=api_key, timeout=LITELLM_TIMEOUT_SECONDS)
             self.lm_id = LITELLM_PREFIX + model
             self.lm_endpoint = endpoint
+
+        def __call__(self, prompt: Any = None, **kwargs: Any) -> Any:
+            return super().__call__(_system_into_user(prompt), **kwargs)
+
+        async def acall(self, prompt: Any = None, **kwargs: Any) -> Any:
+            return await super().acall(_system_into_user(prompt), **kwargs)
 
         def update_history(self, entry: dict[str, Any]) -> None:
             """Count the call without keeping its prompt or completion (no global history)."""

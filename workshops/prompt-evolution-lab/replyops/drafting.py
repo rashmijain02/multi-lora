@@ -173,7 +173,7 @@ def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], source: Any, c
               "mode": source.mode}
     store.save_draft(
         job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
-        uncertainties=[*result.plan["unresolved_questions"], *result.unresolved,
+        uncertainties=[*dict.fromkeys([*result.plan["unresolved_questions"], *result.unresolved]),
                        *(["Offline fake LM output: placeholder text, not a quality claim."]
                          if result.writer.get("lm") == dspy_program.FAKE_LM_ID else [])],
         blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
