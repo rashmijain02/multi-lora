@@ -83,21 +83,36 @@ REPORT_SCHEMA = "replyops.conversion_report/1"
 NOTE = ("Gates are heuristic (regular expressions, Presidio, n-gram overlap); a pass is not "
         "proof of anonymity. Results on converted data are synthetic-only evidence.")
 Generator = Callable[..., synthesis.GeneratedCase]
-# Conversion domains. The split freezes one domain's recipe digest; convert and approval
+# Conversion domains. The split freezes one domain's recipe digest (for helpdesk including the
+# generator LM name, which the manifest also records as ``generator_lm``); convert and approval
 # derive the domain from that digest (an unknown digest is RECIPE_CHANGED).
 DOMAINS = ("email", "helpdesk")
 
 
-def recipe_digest_for(domain: str) -> str:
+def recipe_digest_for(domain: str, generator_lm: str | None = None) -> str:
     if domain == "email":
         return synthesis.recipe_digest()
     if domain == "helpdesk":
-        return helpdesk.recipe_digest()
+        return helpdesk.recipe_digest(generator_lm)
     raise ReplyOpsError("INVALID_DOMAIN", f"domain must be one of {list(DOMAINS)}.")
 
 
-def domain_for_digest(digest: str) -> str | None:
-    return next((d for d in DOMAINS if recipe_digest_for(d) == digest), None)
+def domain_for_digest(digest: str, manifest: dict[str, Any] | None = None) -> str | None:
+    """``email``, ``helpdesk``, ``helpdesk-unfrozen`` (a helpdesk split made before the
+    generator LM was frozen with the split) or ``None`` (unknown: RECIPE_CHANGED)."""
+    if digest == synthesis.recipe_digest():
+        return "email"
+    frozen = (manifest or {}).get("generator_lm")
+    if isinstance(frozen, str) and digest == helpdesk.recipe_digest(frozen):
+        return "helpdesk"
+    if digest == helpdesk.recipe_digest(None):
+        return "helpdesk-unfrozen"
+    return None
+
+
+UNFROZEN_MESSAGE = ("This helpdesk split predates the frozen generator LM, so it cannot be "
+                    "converted or approved. Purge the import, import it again and split it "
+                    "with --domain helpdesk --generator-lm <name>.")
 
 
 def _vocabulary(domain: str) -> frozenset[str]:
@@ -124,7 +139,8 @@ def split_row(ws: Workspace, import_id: str) -> dict[str, Any] | None:
 
 def split_view(row: dict[str, Any]) -> dict[str, Any]:
     manifest = json.loads(row["manifest"])
-    return {"dataset_id": row["import_id"], "manifest_digest": row["manifest_digest"],
+    extra = {"generator_lm": manifest["generator_lm"]} if "generator_lm" in manifest else {}
+    return {**extra, "dataset_id": row["import_id"], "manifest_digest": row["manifest_digest"],
             "recipe_digest": row["recipe_digest"], "created_by": row["created_by"],
             "created_at": row["created_at"], "family_count": manifest["family_count"],
             "counts": manifest["counts"], "fractions": manifest["fractions"],
@@ -376,18 +392,30 @@ def lineage_contamination(ws: Workspace, account_id: str, source_import_id: str,
 
 def assign_split(ws: Workspace, *, principal: str, account_id: str, import_id: str,
                  fractions: tuple[float, float, float] | None = None,
-                 domain: str = "email") -> dict[str, Any]:
+                 domain: str = "email", generator_lm: str | None = None) -> dict[str, Any]:
     """Assign the split of one import. Threads already assigned in another import of the same
     account (matched through the lineage index) inherit that split, or are quarantined when
     the inherited splits disagree or conflict with time order (:func:`splits.assign_splits`).
     ``domain`` selects the recipe frozen with the manifest (``email``: template + Faker;
     ``helpdesk``: :mod:`replyops.helpdesk`); both conversions of the import must use it.
+    A helpdesk split also freezes ``generator_lm`` (required; ``fake`` or a configured name
+    such as ``litellm/<model>``): it is part of the recipe digest and recorded in the
+    manifest, so the development and sealed-test conversions use the same generator LM.
     """
     ws.authorize(principal, account_id, "split", import_id)
     if domain not in DOMAINS:
         raise _deny(ws, principal, account_id, "split", import_id, "INVALID_DOMAIN",
                     f"domain must be one of {list(DOMAINS)}.")
+    if domain == "email" and generator_lm is not None:
+        raise _deny(ws, principal, account_id, "split", import_id, "OPTION_NOT_APPLICABLE",
+                    "A generator LM applies to helpdesk splits only.")
     item = _real_source(ws, principal, account_id, "split", import_id)
+    if domain == "helpdesk":
+        try:
+            helpdesk.check_generator_name(generator_lm)
+        except ReplyOpsError as exc:
+            raise _deny(ws, principal, account_id, "split", import_id, exc.code,
+                        str(exc)) from None
     if split_row(ws, import_id) is not None:
         raise _deny(ws, principal, account_id, "split", import_id, "SPLIT_ALREADY_ASSIGNED",
                     "This import already has a split manifest; it is immutable.")
@@ -405,8 +433,11 @@ def assign_split(ws: Workspace, *, principal: str, account_id: str, import_id: s
     ws.conn.execute("BEGIN IMMEDIATE")
     try:
         manifest, lineage = splits.assign_splits(
-            records, fractions or splits.DEFAULT_FRACTIONS, recipe_digest_for(domain),
-            import_id, key, prior=_prior_splits(ws, account_id, import_id, thread_keys))
+            records, fractions or splits.DEFAULT_FRACTIONS,
+            recipe_digest_for(domain, generator_lm), import_id, key,
+            prior=_prior_splits(ws, account_id, import_id, thread_keys))
+        if domain == "helpdesk":
+            manifest["generator_lm"] = generator_lm
         lineage_bytes = canonical_json(lineage).encode("utf-8")
         atomic_write(path, lineage_bytes, base=ws.home)
         ws.conn.execute(
@@ -593,7 +624,10 @@ def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, s
             raise _deny(ws, principal, account_id, "convert", import_id, exc.code,
                         str(exc)) from None
     row, manifest = _manifest(ws, principal, account_id, "convert", import_id)
-    domain = domain_for_digest(row["recipe_digest"])
+    domain = domain_for_digest(row["recipe_digest"], manifest)
+    if domain == "helpdesk-unfrozen":
+        raise _deny(ws, principal, account_id, "convert", import_id,
+                    "GENERATOR_LM_NOT_FROZEN", UNFROZEN_MESSAGE)
     if domain is None:
         raise _deny(ws, principal, account_id, "convert", import_id, "RECIPE_CHANGED",
                     "The generator recipe differs from the one frozen with the split manifest.")
@@ -605,12 +639,20 @@ def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, s
         if labels is None:
             raise _deny(ws, principal, account_id, "convert", import_id, "LABELS_REQUIRED",
                         "A helpdesk conversion needs the enum-only labels file (--labels).")
+        frozen = manifest["generator_lm"]
+        named = (generator_lm if generator_lm is None or isinstance(generator_lm, str)
+                 else getattr(generator_lm, "generator_name", None))
+        if generator_lm is not None and named != frozen:
+            raise _deny(ws, principal, account_id, "convert", import_id,
+                        "GENERATOR_LM_MISMATCH",
+                        f"This split froze the generator LM '{frozen}'; convert uses it "
+                        "(omit --generator-lm or pass the same name).")
         try:
             label_map = helpdesk.load_labels(labels)
             if generator is None:
-                lm = (helpdesk.resolve_generator_lm(generator_lm)
-                      if generator_lm is None or isinstance(generator_lm, str) else generator_lm)
-                generator = helpdesk.HelpdeskGenerator(lm)
+                lm = (helpdesk.resolve_generator_lm(frozen) if generator_lm is None
+                      or isinstance(generator_lm, str) else generator_lm)
+                generator = helpdesk.HelpdeskGenerator(lm, frozen)
         except ReplyOpsError as exc:
             raise _deny(ws, principal, account_id, "convert", import_id, exc.code,
                         str(exc)) from None
@@ -805,7 +847,7 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
         info = generator.info() if hasattr(generator, "info") else {
             "lm": "custom", "network": "unknown", "lm_calls": calls()}
         report["domain"] = "helpdesk"
-        report["recipe"] = helpdesk.recipe()
+        report["recipe"] = helpdesk.recipe(info.get("frozen_lm"))
         report["generator"] = {**info, "lm_calls": calls(),
                                "sent_to_lm": "enum spec + per-case nonce only"}
         report["labels_digest"] = helpdesk.labels_digest(labels or {})
@@ -1006,7 +1048,9 @@ def approve_conversion(ws: Workspace, *, principal: str, account_id: str, conver
         raise deny(exc.code, str(exc)) from None
     if split["manifest_digest"] != row["manifest_digest"]:
         raise deny("MANIFEST_CHANGED", "The split manifest changed after conversion.")
-    domain = domain_for_digest(row["recipe_digest"])
+    domain = domain_for_digest(row["recipe_digest"], manifest)
+    if domain == "helpdesk-unfrozen":
+        raise deny("GENERATOR_LM_NOT_FROZEN", UNFROZEN_MESSAGE)
     if domain is None:
         raise deny("RECIPE_CHANGED", "The generator recipe changed after conversion.")
     try:

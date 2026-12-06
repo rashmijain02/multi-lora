@@ -398,7 +398,14 @@ def vocabulary() -> frozenset[str]:
             | frozenset(HELPDESK_WORDS))
 
 
-def recipe() -> dict[str, Any]:
+# The recipe ``lm`` field of helpdesk splits made before the generator LM was frozen with the
+# split (recipe 1.0.0 as first released). Such splits are refused (GENERATOR_LM_NOT_FROZEN).
+UNFROZEN_LM = "injected; recorded per conversion"
+
+
+def recipe(generator_lm: str | None = None) -> dict[str, Any]:
+    """The frozen recipe. ``generator_lm`` is the generator LM name frozen with the split
+    (``fake`` or e.g. ``litellm/<model>``); ``None`` gives the legacy unfrozen recipe."""
     return {"recipe": RECIPE_ID, "version": RECIPE_VERSION, "locale": synthesis.FAKER_LOCALE,
             "faker": synthesis.faker_version(), "case_schema": CASE_SCHEMA,
             "prompt": digest_json(PROMPT_TEMPLATES), "spec_allowlist": digest_json(
@@ -407,11 +414,33 @@ def recipe() -> dict[str, Any]:
             "rubric": digest_json({"id": RUBRIC_ID, "prohibited": PROHIBITED,
                                    "detectors": {k: v.pattern for k, v in DETECTORS.items()}}),
             "vocabulary": digest_json(sorted(HELPDESK_WORDS)), "temperature": TEMPERATURE,
-            "epoch": synthesis.EPOCH.isoformat(), "lm": "injected; recorded per conversion"}
+            "epoch": synthesis.EPOCH.isoformat(),
+            "lm": UNFROZEN_LM if generator_lm is None else generator_lm}
 
 
-def recipe_digest() -> str:
-    return digest_json(recipe())
+def recipe_digest(generator_lm: str | None = None) -> str:
+    return digest_json(recipe(generator_lm))
+
+
+def check_generator_name(name: Any) -> str:
+    """A generator LM name that can be frozen with a split: ``fake`` (offline),
+    ``litellm/<model>`` or a name registered in ``dspy_program.LM_FACTORIES``. The name is
+    checked, not resolved: no endpoint or key is needed to split."""
+    from . import dspy_program
+
+    if name is None:
+        raise ReplyOpsError("GENERATOR_LM_REQUIRED",
+                            "A helpdesk split freezes its generator LM: pass --generator-lm "
+                            "fake or --generator-lm litellm/<model>.")
+    prefix = dspy_program.LITELLM_PREFIX
+    if not isinstance(name, str) or not (
+            name == FAKE_GENERATOR_LM or name in dspy_program.LM_FACTORIES or (
+                name.startswith(prefix)
+                and dspy_program.LITELLM_MODEL.fullmatch(name[len(prefix):]))):
+        raise ReplyOpsError("GENERATOR_LM_INVALID",
+                            "The generator LM must be 'fake', litellm/<model> or a configured "
+                            "LM name.")
+    return name
 
 
 # ---- LM output -----------------------------------------------------------------------------
@@ -485,12 +514,14 @@ class HelpdeskGenerator:
     callable ``lm(prompt, cache=False, temperature=...) -> [text]`` (a ``dspy.BaseLM`` or
     :class:`FakeGeneratorLM`); ``lm_calls`` counts every call."""
 
-    def __init__(self, lm: Any):
+    def __init__(self, lm: Any, frozen_lm: str | None = None):
         self.lm = lm
+        self.frozen_lm = frozen_lm
         self.lm_calls = 0
 
     def info(self) -> dict[str, Any]:
-        return {"recipe": RECIPE_ID, "version": RECIPE_VERSION, "lm": lm_id(self.lm),
+        return {"recipe": RECIPE_ID, "version": RECIPE_VERSION, "frozen_lm": self.frozen_lm,
+                "lm": lm_id(self.lm),
                 "network": lm_network(self.lm), "temperature": TEMPERATURE, "cache": False,
                 "lm_calls": self.lm_calls}
 
@@ -556,7 +587,8 @@ def _render(spec: dict[str, Any], fields: dict[str, str], *, family: str, split:
                                          for code, p in PROHIBITED]},
         "derivation": "source_derived", "language": "en",
         "generator": {"recipe": RECIPE_ID, "version": RECIPE_VERSION,
-                      "recipe_digest": recipe_digest(), "faker": synthesis.faker_version(),
+                      "recipe_digest": recipe_digest(info.get("frozen_lm")),
+                      "faker": synthesis.faker_version(), "frozen_lm": info.get("frozen_lm"),
                       "lm": info["lm"], "network": info["network"],
                       "temperature": TEMPERATURE, "cache": False, "seed": seed, "nonce": nonce,
                       "attempt": attempt, "lm_calls": 1},
@@ -662,6 +694,7 @@ class FakeGeneratorLM:
 
     lm_id = FAKE_GENERATOR_LM_ID
     model = FAKE_GENERATOR_LM_ID
+    generator_name = FAKE_GENERATOR_LM  # the name a split freezes for this LM
     network = False
     cache = False
 

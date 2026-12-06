@@ -144,6 +144,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     spl.add_argument("--domain", choices=list(conversion.DOMAINS), default="email",
                      help="Conversion recipe frozen with the split: email (template + Faker, "
                           "default) or helpdesk (enum spec -> generator LM)")
+    spl.add_argument("--generator-lm", help="Helpdesk only, required: the generator LM frozen "
+                     "with the split ('fake' or litellm/<model>); both conversions use it")
 
     conv = subs.add_parser("convert", help="Convert one scope of a split real import into a "
                            "candidate synthetic dataset (the split's recipe: template + Faker, or "
@@ -155,9 +157,9 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                       help="Lower total attempt cap (at most ceil(N/0.8))")
     conv.add_argument("--labels", help="Helpdesk splits only: enum-only labels file (JSON, "
                       "replyops.helpdesk_labels/1, e.g. from scripts/prepare_hf_tickets.py)")
-    conv.add_argument("--generator-lm", help="Helpdesk splits only: the LM that writes cases "
-                      "from the enum spec: 'fake' (offline, default) or a configured LM name "
-                      "(dspy_program.production_lm, e.g. litellm/<model>)")
+    conv.add_argument("--generator-lm", help="Helpdesk splits only, optional: must equal the "
+                      "generator LM frozen with the split (GENERATOR_LM_MISMATCH otherwise); "
+                      "omit it to use the frozen one")
 
     for name in ("conversion-status", "gates"):
         cst = subs.add_parser(name, help="Gate report, budget ledger, family outcomes "
@@ -330,7 +332,8 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
         elif command == "split":
             result = conversion.assign_split(
                 ws, principal=cc.principal, account_id=account_id, import_id=args.dataset,
-                fractions=splits.parse_fractions(args.fractions), domain=args.domain)
+                fractions=splits.parse_fractions(args.fractions), domain=args.domain,
+                generator_lm=args.generator_lm)
         elif command == "convert":
             result = conversion.convert(
                 ws, principal=cc.principal, account_id=account_id, import_id=args.dataset,

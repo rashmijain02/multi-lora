@@ -202,7 +202,7 @@ def import_prepared(ws, adapter, *, account=DEMO, principal="alice", **kwargs):
 
 def split_helpdesk(ws, dataset, principal="alice", account=DEMO):
     return conversion.assign_split(ws, principal=principal, account_id=account,
-                                   import_id=dataset, domain="helpdesk")
+                                   import_id=dataset, domain="helpdesk", generator_lm="fake")
 
 
 def convert(ws, dataset, labels, *, scope="development", principal="alice", **kwargs):
@@ -396,15 +396,16 @@ def test_recipe_frozen_by_domain_and_options_checked(ws, adapter):
                                 domain="tickets")
     assert err.value.code == "INVALID_DOMAIN"
     split = split_helpdesk(ws, dataset)
-    assert split["recipe_digest"] == helpdesk.recipe_digest() != conversion.recipe_digest_for(
-        "email")
+    assert split["generator_lm"] == "fake"
+    assert split["recipe_digest"] == helpdesk.recipe_digest("fake") != (
+        conversion.recipe_digest_for("email"))
     with pytest.raises(ReplyOpsError) as err:
         conversion.convert(ws, principal="alice", account_id=DEMO, import_id=dataset,
                            scope="development")
     assert err.value.code == "LABELS_REQUIRED"
     with pytest.raises(ReplyOpsError) as err:
-        convert(ws, dataset, labels, generator_lm="no-such-lm")
-    assert err.value.code == "LM_NOT_CONFIGURED"
+        convert(ws, dataset, labels, generator_lm="litellm/other-model")
+    assert err.value.code == "GENERATOR_LM_MISMATCH"
     bad = {"schema": helpdesk.LABELS_SCHEMA, "labels": {"<x>": {"queue": "Acme"}}}
     with pytest.raises(ReplyOpsError) as err:
         convert(ws, dataset, bad)
@@ -435,7 +436,8 @@ def test_real_conversion_lock_still_applies(ws, adapter):
                           mapping=FieldMapping.from_dict(result["mapping"]))
     with pytest.raises(ReplyOpsError) as err:
         conversion.assign_split(ws, principal="alice", account_id=OTHER,
-                                import_id=receipt["dataset_id"], domain="helpdesk")
+                                import_id=receipt["dataset_id"], domain="helpdesk",
+                                generator_lm="fake")
     assert err.value.code == "REAL_CONVERSION_LOCKED"
     with pytest.raises(ReplyOpsError) as err:
         conversion.convert(ws, principal="alice", account_id=OTHER,
@@ -577,8 +579,9 @@ def test_cli_helpdesk_route(home, config, tmp_path, monkeypatch, capsys, adapter
                          str(out / "mapping.json"))
     assert code == 0 and imported["input_class"] == "real"
     dataset = imported["dataset_id"]
-    code, split = run("alice", "split", dataset, "--domain", "helpdesk")
-    assert code == 0 and split["recipe_digest"] == helpdesk.recipe_digest()
+    code, split = run("alice", "split", dataset, "--domain", "helpdesk", "--generator-lm",
+                      "fake")
+    assert code == 0 and split["recipe_digest"] == helpdesk.recipe_digest("fake")
     code, converted = run("alice", "convert", dataset, "--scope", "development", "--labels",
                           str(out / "labels.json"), "--generator-lm", "fake")
     assert code == 0 and converted["generator"]["network"] is False
@@ -590,3 +593,152 @@ def test_cli_helpdesk_route(home, config, tmp_path, monkeypatch, capsys, adapter
     assert code == 0 and approved["stage"] == "approved"
     code, replayed = run("bob", "replay", approved["dataset_id"])
     assert code == 0 and replayed["leakage_free"]
+
+
+# ---- generator LM frozen with the split ------------------------------------------------
+def test_helpdesk_split_requires_and_validates_a_generator_lm(ws, adapter):
+    dataset, _ = import_prepared(ws, adapter)
+    invalid = "GENERATOR_LM_INVALID"
+    for name, code in ((None, "GENERATOR_LM_REQUIRED"), ("gpt", invalid),
+                       ("litellm/", invalid), ("litellm/a b", invalid)):
+        with pytest.raises(ReplyOpsError) as err:
+            conversion.assign_split(ws, principal="alice", account_id=DEMO, import_id=dataset,
+                                    domain="helpdesk", generator_lm=name)
+        assert err.value.code == code
+    assert conversion.split_row(ws, dataset) is None
+    split = conversion.assign_split(ws, principal="alice", account_id=DEMO, import_id=dataset,
+                                    domain="helpdesk", generator_lm="litellm/some-model")
+    assert split["generator_lm"] == "litellm/some-model"
+    assert split["recipe_digest"] == helpdesk.recipe_digest("litellm/some-model")
+    assert split["recipe_digest"] != helpdesk.recipe_digest("fake")
+
+
+def test_email_split_refuses_a_generator_lm(ws):
+    from phase3_fixtures import real_import
+
+    dataset = real_import(ws)
+    with pytest.raises(ReplyOpsError) as err:
+        conversion.assign_split(ws, principal="alice", account_id=DEMO, import_id=dataset,
+                                generator_lm="fake")
+    assert err.value.code == "OPTION_NOT_APPLICABLE"
+    assert "generator_lm" not in conversion.assign_split(
+        ws, principal="alice", account_id=DEMO, import_id=dataset)
+
+
+def test_convert_uses_the_frozen_lm_and_refuses_another(ws, adapter):
+    dataset, labels = import_prepared(ws, adapter)
+    conversion.assign_split(ws, principal="alice", account_id=DEMO, import_id=dataset,
+                            domain="helpdesk", generator_lm="litellm/frozen-model")
+    for other in ("fake", "litellm/another-model", helpdesk.FakeGeneratorLM()):
+        with pytest.raises(ReplyOpsError) as err:
+            convert(ws, dataset, labels, generator_lm=other)
+        assert err.value.code == "GENERATOR_LM_MISMATCH"
+    assert ws.conn.execute("SELECT COUNT(*) FROM conversions").fetchone()[0] == 0
+
+
+def test_both_scopes_use_the_frozen_lm(ws, adapter):
+    dataset, labels = import_prepared(ws, adapter)
+    split_helpdesk(ws, dataset)
+    dev = convert(ws, dataset, labels)  # no --generator-lm: the frozen one
+    sealed = convert(ws, dataset, labels, scope="sealed_test", principal="bob",
+                     generator_lm="fake")  # the same name is accepted
+    for receipt in (dev, sealed):
+        assert receipt["generator"]["frozen_lm"] == "fake"
+        report = json.loads(conversion.conversion_row(
+            ws, receipt["conversion_id"], DEMO)["report"])
+        assert report["recipe"]["lm"] == "fake"
+        assert report["recipe_digest"] == helpdesk.recipe_digest("fake")
+        assert all(c["generator"]["frozen_lm"] == "fake" for c in candidate_cases(ws, receipt))
+
+
+def test_unfrozen_legacy_helpdesk_split_is_refused(ws, adapter):
+    """A helpdesk split made before the LM was frozen (no ``generator_lm``, legacy recipe
+    digest) is refused for conversion and approval; the documented recovery is purge,
+    re-import and split again."""
+    from replyops import splits
+
+    dataset, labels = import_prepared(ws, adapter)
+    split_helpdesk(ws, dataset)
+    candidate = convert(ws, dataset, labels)
+    row = conversion.split_row(ws, dataset)
+    manifest = json.loads(row["manifest"])
+    del manifest["generator_lm"]
+    manifest["recipe_digest"] = helpdesk.recipe_digest(None)
+    from replyops.records import canonical_json
+
+    ws.conn.execute("UPDATE split_manifests SET manifest = ?, manifest_digest = ?,"
+                    " recipe_digest = ? WHERE import_id = ?",
+                    (canonical_json(manifest), splits.manifest_digest(manifest),
+                     manifest["recipe_digest"], dataset))
+    ws.conn.execute("UPDATE conversions SET recipe_digest = ?, manifest_digest = ?"
+                    " WHERE conversion_id = ?", (manifest["recipe_digest"],
+                                                 splits.manifest_digest(manifest),
+                                                 candidate["conversion_id"]))
+    ws.conn.commit()
+    with pytest.raises(ReplyOpsError) as err:
+        convert(ws, dataset, labels, scope="sealed_test", principal="bob")
+    assert err.value.code == "GENERATOR_LM_NOT_FROZEN"
+    with pytest.raises(ReplyOpsError) as err:
+        conversion.approve_conversion(ws, principal="bob", account_id=DEMO,
+                                      conversion_id=candidate["conversion_id"],
+                                      confirm_digest=candidate["records_digest"],
+                                      accept_incomplete=True)
+    assert err.value.code == "GENERATOR_LM_NOT_FROZEN"
+
+
+# ---- the shipped ro-helpdesk-owner account -----------------------------------------------
+def _config(directory, accounts, operators):
+    directory.mkdir(exist_ok=True)
+    (directory / "accounts.json").write_text(json.dumps(accounts), encoding="utf-8")
+    (directory / "operators.json").write_text(json.dumps({"operators": operators}),
+                                               encoding="utf-8")
+    return directory
+
+
+def test_shipped_helpdesk_account_is_locked_until_a_two_operator_repin(tmp_path):
+    from replyops.registry import Workspace
+
+    shipped = json.loads((LAB / "config" / "accounts.json").read_text(encoding="utf-8"))
+    entry = shipped["accounts"]["ro-helpdesk-owner"]
+    assert entry["hermes_profile"] == "ro-helpdesk" and entry["fictional_demo"] is False
+    assert entry["owned_addresses"] == ["support@helpdesk.replyops.test"]
+    operators = {"alice": ["ro-demo-owner", "ro-helpdesk-owner"], "bob": ["ro-helpdesk-owner"]}
+
+    # An existing home pinned before the account existed refuses the new config, and a
+    # re-pin cannot add the account (documented side effect; the check is not weakened).
+    old = {**shipped, "accounts": {"ro-demo-owner": shipped["accounts"]["ro-demo-owner"]}}
+    config = _config(tmp_path / "config", old, {"alice": ["ro-demo-owner"]})
+    Workspace.open(tmp_path / "old-home", config).close()
+    _config(config, shipped, operators)
+    with pytest.raises(ReplyOpsError) as err:
+        Workspace.open(tmp_path / "old-home", config)
+    assert err.value.code == "CONFIG_CHANGED"
+    ws = Workspace.open(tmp_path / "old-home", config, verify_config=False)
+    with pytest.raises(ReplyOpsError) as err:
+        ws.repin_config("alice", ws.config_digest)
+    ws.close()
+    assert err.value.code in ("PERMISSION_DENIED", "SELF_GRANT")
+    # Recovery: the previous config opens the old home again.
+    _config(config, old, {"alice": ["ro-demo-owner"]})
+    Workspace.open(tmp_path / "old-home", config).close()
+
+    # A fresh home pins the locked account; the flag flips only with two operators.
+    _config(config, shipped, operators)
+    home = tmp_path / "helpdesk-home"
+    ws = Workspace.open(home, config)
+    assert ws.accounts.get("ro-helpdesk-owner").fictional_demo is False
+    ws.close()
+    unlocked = json.loads(json.dumps(shipped))
+    unlocked["accounts"]["ro-helpdesk-owner"]["fictional_demo"] = True
+    _config(config, unlocked, operators)
+    ws = Workspace.open(home, config, verify_config=False)
+    first = ws.repin_config("alice", ws.config_digest)
+    assert first["pinned"] is False and first["pending_confirmation"] is True
+    with pytest.raises(ReplyOpsError) as err:
+        ws.repin_config("alice", ws.config_digest)
+    assert err.value.code == "SECOND_OPERATOR_REQUIRED"
+    assert ws.repin_config("bob", ws.config_digest)["pinned"] is True
+    ws.close()
+    ws = Workspace.open(home, config)
+    assert ws.accounts.get("ro-helpdesk-owner").fictional_demo is True
+    ws.close()

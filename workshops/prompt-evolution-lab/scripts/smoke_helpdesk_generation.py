@@ -10,8 +10,9 @@ same governed route an owner uses, in process, with simulated operator names:
    confirms), which is what unlocks ``REAL_CONVERSION_LOCKED`` for that account only;
 3. a 20-ticket sample of the downloaded CSV is prepared (``prepare_hf_tickets.prepare``) and
    imported without a declaration (real input, quarantined);
-4. ``split --domain helpdesk``, then ``convert --scope development`` with the generator LM
-   named by ``--generator-lm`` (resolved through ``replyops.dspy_program.production_lm``);
+4. ``split --domain helpdesk --generator-lm <name>`` (the LM is frozen with the split), then
+   ``convert --scope development``, which uses the frozen LM (resolved through
+   ``replyops.dspy_program.production_lm``);
 5. optionally ``approve-conversion`` by operator B (``--approve``).
 
 Only enum specs and a per-case nonce are sent to the generator LM; nothing from the tickets.
@@ -93,14 +94,14 @@ def run(args: argparse.Namespace, root: Path) -> dict:
                               mapping=FieldMapping.from_dict(prepared["mapping"]))
         dataset = receipt["dataset_id"]
         split = conversion.assign_split(ws, principal=OPERATOR_A, account_id=ACCOUNT,
-                                        import_id=dataset, domain="helpdesk")
+                                        import_id=dataset, domain="helpdesk",
+                                        generator_lm=args.generator_lm)
         out = {"repin_pinned": pins, "imported": receipt["record_count"],
                "split_counts": split["counts"]}
         try:
             converted = conversion.convert(
                 ws, principal=OPERATOR_A, account_id=ACCOUNT, import_id=dataset,
-                scope="development", labels=prepared["labels"],
-                generator_lm=args.generator_lm)
+                scope="development", labels=prepared["labels"])  # the frozen generator LM
         except ReplyOpsError as exc:
             report = (exc.details or {}).get("report") or {}
             return {**out, "ok": False, "error": exc.code,

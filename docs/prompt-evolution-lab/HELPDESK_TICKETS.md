@@ -2,9 +2,9 @@
 
 **Status:** implemented offline. The adapter, the helpdesk conversion domain, the LM
 spec-to-text generator and its gates run in the test suite with an offline fake generator LM.
-A run with a real generator LM needs the `litellm/<model>` factory in
-`replyops/dspy_program.py`, which is being added on a separate branch. That run has not been
-done yet, so no generated-quality or acceptance-rate claim is made here.
+A real generator LM uses the `litellm/<model>` factory in `replyops/dspy_program.py`
+(frozen with the split, see [Gates](#gates)). No real-LM run has been done yet, so no
+generated-quality or acceptance-rate claim is made here.
 
 This page covers how ReplyOps uses the public Hugging Face support-ticket set as helpdesk input
 for learning (converted into synthetic cases) and for production drafting (raw tickets, after a
@@ -132,86 +132,147 @@ distinctiveness and splits. Each family gets at most two attempts, and the run g
 - **Expected rejections:** a free-writing real LM will be rejected more often than the fake
   one. That is the gates working.
 
-The split freezes the recipe: `split --domain helpdesk` records the helpdesk recipe digest.
-Both conversions and the approval derive the domain from that digest. `--labels` and
-`--generator-lm` are refused (`OPTION_NOT_APPLICABLE`) on an email split.
+The split freezes the recipe **and the generator LM**: `split --domain helpdesk --generator-lm
+<name>` (required; `fake` or `litellm/<model>`) records the name in the manifest
+(`generator_lm`) and in the recipe digest. Both conversions and the approval derive the domain
+and the LM from the manifest, so the development and sealed-test conversions always use the
+same generator LM:
+
+- `convert` without `--generator-lm` uses the frozen LM; the same name is accepted; any other
+  name (or an injected LM object of another name) is refused with `GENERATOR_LM_MISMATCH`.
+- A missing or malformed name at split time is `GENERATOR_LM_REQUIRED` /
+  `GENERATOR_LM_INVALID`; the name is checked, not resolved, so splitting needs no key.
+- `--labels` and `--generator-lm` are refused (`OPTION_NOT_APPLICABLE`) on an email split.
+- **Older helpdesk splits** (made before the LM was frozen: no `generator_lm`, the 1.0.0
+  recipe digest) are recognized but **refused** for both conversion and approval with
+  `GENERATOR_LM_NOT_FROZEN`. A split is immutable, so the recovery is: `purge <dataset>
+  --confirm-digest <file_digest>` the quarantined import, `import` it again (new dataset ID)
+  and `split` it with `--generator-lm`. (The refusal is tested; the purge/re-import recovery
+  uses the existing commands and is not separately exercised by the helpdesk tests.)
 
 ## Which account may convert
 
 `REAL_CONVERSION_LOCKED`, the second-operator approvals and the sealed-test isolation rules are
-unchanged. Only an account with `fictional_demo: true` may split or convert real input, and
-setting that flag on an existing registry needs **two different pinned operators**
-(`config-pin`: one proposes, the other confirms). The legitimate route is a dedicated account in
-a dedicated runtime home:
+unchanged. `config/accounts.json` now ships the account **`ro-helpdesk-owner`** (Hermes
+profile `ro-helpdesk`, owned address `support@helpdesk.replyops.test`) with
+**`"fictional_demo": false`**, so it cannot convert until two different pinned operators flip
+the flag with `config-pin` (one proposes, another confirms the same digest).
 
-1. Add the account to `config/accounts.json` with `"fictional_demo": false` and grant it to
-   your operators in `config/operators.json`. Use three OS accounts if you also convert the
-   sealed test.
+**Side effect on existing homes.** The authorization config is shared by every runtime home,
+and a re-pin can never add an account to an already pinned registry (the new account has no
+pinned operators, and granting it to yourself is a self-grant). There is no way to add an
+account without either touching existing homes or weakening that check, so the account is
+added and existing homes are recovered as follows:
 
-   ```json
-   "ro-helpdesk-owner": {"enabled": true, "hermes_profile": "ro-helpdesk",
-     "fictional_demo": false, "owned_addresses": ["support@helpdesk.replyops.test"],
-     "tools": ["pd_ro_dataset_status", "pd_ro_job_status"]}
-   ```
+- **Demo homes** (`replyops demo`) carry their own config and are unaffected.
+- **Tests** build their own config from the shipped file and are unaffected.
+- **A normal home pinned before this change** refuses every command with `CONFIG_CHANGED`,
+  and `config-pin` there is refused. To use it, temporarily put back the previous config
+  (from `workshops/prompt-evolution-lab`: `git show 2855e1f:workshops/prompt-evolution-lab/config/accounts.json > config/accounts.json`,
+  and remove the `ro-helpdesk-owner` lines from your git-ignored `config/operators.json`),
+  work in it, then restore with `git checkout -- config/accounts.json`. Or start a new home.
 
-2. Open a fresh home once so it pins that (locked) config. A re-pin cannot add an account to an
-   existing registry, so use a new home.
-3. Set `"fictional_demo": true`. Operator A runs `config-pin` (the result is pending), then
-   operator B confirms with the same digest.
+## Single-person runbook on one Windows machine
 
-The authorization config is shared by every home. While the new account is in it, existing
-homes report `CONFIG_CHANGED` and cannot re-pin it (see open questions).
+The operator is the Windows user of the process token (`replyops/identity.py`:
+`os.getlogin()`); there is no environment override and none should be added. One person
+therefore needs **separate local Windows accounts** to act as separate operators:
+
+| Step | Operator |
+|---|---|
+| propose the `fictional_demo` flip | A (your normal account) |
+| confirm the flip | B |
+| split, convert `development` | A |
+| approve the development conversion | B |
+| convert `sealed_test` | B (anyone but A) |
+| approve the sealed-test conversion | C (neither A nor B) |
+
+**Be clear about what this is:** the code enforces distinct OS identities, not distinct people.
+One person holding three passwords gives procedural separation only, not genuine four-eyes
+review (`identity.py` says the same). It is practical but laborious: every B/C step happens in a
+separate `runas` window.
+
+One-time setup (an elevated PowerShell for the first two commands):
+
+```powershell
+net user ro-op-b * /add          # prompts for a password; a standard (non-admin) user
+net user ro-op-c * /add
+# The lab venv's base Python is uv-managed under your profile; let the operators read it.
+icacls "$env:APPDATA\uv\python" /grant "ro-op-b:(OI)(CI)RX" "ro-op-c:(OI)(CI)RX"
+python -c "import os; print(os.getlogin())"   # your operator name for operators.json
+```
+
+The checkout must be readable and the runtime home writable by B and C (on this machine `G:\`
+grants Authenticated Users modify; check with `icacls .`). The same default ACL also means any
+local account can read the private quarantine: the documented Windows limitation of
+`paths.restrict_dir`.
+
+`config/operators.json` (git-ignored) lists all three for the account:
+
+```json
+{"operators": {"<your-windows-user>": ["ro-demo-owner", "ro-helpdesk-owner"],
+               "ro-op-b": ["ro-helpdesk-owner"], "ro-op-c": ["ro-helpdesk-owner"]}}
+```
+
+Open a window as another operator with `runas /user:ro-op-b pwsh` (or `powershell`), change to
+the checkout and then `workshops/prompt-evolution-lab`. In every window run the CLI from the
+lab venv directly, `.\.venv\Scripts\replyops.exe`, not `uv run` (B and C have no uv cache, and
+`uv run` may try to sync). A window that converts with `litellm/<model>` needs the proxy key in
+that session only, typed without echo: `$env:LITELLM_MASTER_KEY = Read-Host -MaskInput "key"`
+(pwsh 7). The proxy is on loopback, so it is reachable from every local account.
 
 ## Commands, end to end
 
-Start from the repository root:
+Start from the repository root. `RO` below stands for
+`.\.venv\Scripts\replyops.exe --profile ro-helpdesk --home artifacts/replyops-helpdesk`;
+the operator is the account of the window you type in.
 
 ```powershell
 Set-Location workshops/prompt-evolution-lab
-uv run python scripts/prepare_hf_tickets.py --sample 300 --seed 20261205
+uv run python scripts/prepare_hf_tickets.py --sample 300 --seed 20261205      # A
 
-# Config steps 1-3 above (the first command pins the locked config in the new home)
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk list
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk config-pin --confirm-digest <config_digest>   # A, then B
+RO list                                                    # A: first open pins the locked config
+# edit config/accounts.json: "ro-helpdesk-owner" -> "fictional_demo": true
+RO config-pin --confirm-digest <config_digest>             # A: pending (digest from CONFIG_CHANGED)
+RO config-pin --confirm-digest <config_digest>             # B: pinned
 
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk import artifacts/hf-helpdesk/tickets.csv --mapping artifacts/hf-helpdesk/mapping.json
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk split <dataset> --domain helpdesk
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk convert <dataset> --scope development --labels artifacts/hf-helpdesk/labels.json --generator-lm litellm/<model>   # operator A; "fake" for offline
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk gates <conversion>
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk approve-conversion <conversion> --confirm-digest <records_digest> --accept-incomplete   # operator B
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk convert <dataset> --scope sealed_test --labels artifacts/hf-helpdesk/labels.json --generator-lm litellm/<model>   # operator B
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk approve-conversion <sealed-conversion> --confirm-digest <records_digest> --accept-incomplete   # operator C
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk draft <converted-dataset> --thread <thread-id>
-uv run replyops --profile ro-helpdesk --home artifacts/replyops-helpdesk replay <converted-dataset>
+RO import artifacts/hf-helpdesk/tickets.csv --mapping artifacts/hf-helpdesk/mapping.json   # A
+RO split <dataset> --domain helpdesk --generator-lm litellm/<model>                          # A ("fake" offline)
+RO convert <dataset> --scope development --labels artifacts/hf-helpdesk/labels.json          # A
+RO gates <conversion>                                                                         # B reviews
+RO approve-conversion <conversion> --confirm-digest <records_digest> --accept-incomplete     # B
+RO convert <dataset> --scope sealed_test --labels artifacts/hf-helpdesk/labels.json          # B
+RO approve-conversion <sealed-conversion> --confirm-digest <records_digest> --accept-incomplete   # C
+RO draft <converted-dataset> --thread <thread-id>                                             # A
+RO replay <converted-dataset>                                                                 # A or B
 ```
 
-`--accept-incomplete` is needed only when some families were rejected. Inside Hermes the same
-commands run as `hermes -p ro-helpdesk replyops <command>`. Production drafting on the raw
-tickets is
-`draft <imported-dataset> --thread <thread-id> --lm <name>` on the real import.
+The `fictional_demo` edit leaves `config/accounts.json` modified in your working tree; do not
+commit it. `--accept-incomplete` is needed only when some families were rejected. Inside Hermes
+the same commands run as `hermes -p ro-helpdesk replyops <command>`. Production drafting on the
+raw tickets (after a release) is `RO draft <imported-dataset> --thread <thread-id> --lm
+litellm/<model>` on the real import.
 
 ## Smoke run (not part of the tests)
 
 `scripts/smoke_helpdesk_generation.py` converts a 20-ticket sample in a temporary home. It
-uses a throwaway config and simulated operator names, flips `fictional_demo` through the
-two-operator re-pin, and prints metadata only. Start it from `workshops/prompt-evolution-lab`,
-with the LiteLLM proxy running and the `litellm/<model>` factory registered:
+uses a throwaway config and simulated operator names (in process, not OS accounts), freezes the
+LM at split, flips `fictional_demo` through the two-operator re-pin, and prints metadata only.
+From `workshops/prompt-evolution-lab`, with the LiteLLM proxy running and
+`LITELLM_MASTER_KEY` set:
 
 ```powershell
 uv run python scripts/smoke_helpdesk_generation.py --generator-lm litellm/<model> [--approve] [--keep]
 ```
 
-`--generator-lm fake` runs the same route offline. Until the factory branch is merged, any
-other name is refused with `LM_NOT_CONFIGURED`.
+`--generator-lm fake` runs the same route offline.
 
 ## Limits and open questions
 
 - The gates are heuristics, not proof of anonymity. Results on converted data are
   synthetic-only evidence.
 - Each generated case is single-turn, so there are no prior turns or follow-ups.
-- The generator LM is recorded per conversion but not frozen with the split. The development
-  and sealed-test conversions could use different LMs.
 - `fictional_demo` is the only conversion unlock today, and it was named for repository
   fixtures. Using it for this dataset is an owner decision made through the two-operator
   re-pin.
-- Adding an account changes the shared config, which affects existing homes (see above).
+- Separate Windows accounts held by one person are procedural separation, not four-eyes.

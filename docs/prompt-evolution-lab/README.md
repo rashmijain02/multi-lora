@@ -710,14 +710,14 @@ mailbox access or sending.
 The public Hugging Face support-ticket set (CC-BY-NC-4.0, non-commercial; origin unconfirmed,
 so imported as **real**) is the second input domain. `scripts/prepare_hf_tickets.py` turns an
 English sample into a ReplyOps import plus an enum-only labels file and a provenance record;
-`split --domain helpdesk` and `convert --labels ... --generator-lm <name>` then convert it with
+`split --domain helpdesk --generator-lm <name>` (the LM is frozen with the split) and `convert --labels ...` convert it with
 an LM that writes each fictional ticket and hidden reference reply **from the enum spec only**
 (queue, type, priority, allowlisted tags, tone, length, missing detail, expected actions); no
 source text reaches the prompt, and every gate, the budget, second-operator approval and
 `REAL_CONVERSION_LOCKED` apply unchanged. Production drafting on the raw tickets after a
 release needs nothing new. Provenance, the rubric, the legitimate unlock route and the exact
 commands: [HELPDESK_TICKETS.md](HELPDESK_TICKETS.md). Offline only so far (fake generator LM);
-a real generator LM needs the `litellm/<model>` factory from a separate branch.
+a real generator LM uses the `litellm/<model>` factory. The shipped `ro-helpdesk-owner` account starts locked (`fictional_demo: false`).
 
 ## Registration check
 
