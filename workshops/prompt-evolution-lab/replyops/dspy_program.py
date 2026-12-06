@@ -13,20 +13,25 @@ the command fails with ``DSPY_UNAVAILABLE``. On import this module sets
 ``LITELLM_LOCAL_MODEL_COST_MAP`` (if unset) so model metadata is never fetched, and every LM
 here is created with ``cache=False`` so prompts are not written to DSPy's disk cache.
 
-Phase 2 ships one LM: :class:`FakeReplyLM` (``lm="fake"``), a ``dspy.BaseLM`` with an
-in-process engine that answers deterministically from the prompt it receives. It makes no
-network call, loads no model, and its text is placeholder output, not a quality claim.
+Two LMs are wired. :class:`FakeReplyLM` (``lm="fake"``, the default) is a ``dspy.BaseLM``
+with an in-process engine that answers deterministically from the prompt it receives. It makes
+no network call, loads no model, and its text is placeholder output, not a quality claim.
+``lm="litellm/<model>"`` (:func:`litellm_lm`) is a real ``dspy.LM`` sent to an OpenAI-compatible
+LiteLLM proxy, for production drafting only: it declares ``network = True``, so every learning
+path refuses it.
 """
 
 from __future__ import annotations
 
 import functools
+import ipaddress
 import json
 import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from .context import DraftContext
 from .errors import ReplyOpsError
@@ -298,6 +303,12 @@ def _disposition(value: Any) -> str:
     return value
 
 
+def _is_lm_call_error(exc: Exception) -> bool:
+    from dspy.utils.exceptions import LMError
+
+    return isinstance(exc, LMError)
+
+
 def lm_network(lm: Any) -> bool | str:
     """``False`` only for the in-process fake LM; otherwise the LM's own boolean ``network``
     attribute if it declares one, else ``"unknown"`` (never assumed offline)."""
@@ -344,6 +355,9 @@ def plan_and_write(program: Any, context: DraftContext) -> dict[str, Any]:
     except ReplyOpsError:
         raise
     except Exception as exc:  # parse/type failures from the adapter: no retry, no repair
+        if _is_lm_call_error(exc):  # transport, auth, timeout, provider error: no content
+            raise ReplyOpsError("LM_CALL_FAILED", "The drafting model call failed.",
+                                {"error": type(exc).__name__}) from None
         raise ReplyOpsError("INVALID_PROGRAM_OUTPUT",
                             f"The program output failed its typed schema ({type(exc).__name__})."
                             ) from None
@@ -378,20 +392,107 @@ def run_program(context: DraftContext, lm: Any, *,
                 "program_version": PROGRAM_VERSION, "lm": getattr(lm, "lm_id", "custom"),
                 "lm_version": FAKE_LM_VERSION if getattr(lm, "lm_id", None) == FAKE_LM_ID
                 else None, "dspy": dspy.__version__, "network": lm_network(lm),
+                **({"lm_endpoint": lm.lm_endpoint} if isinstance(
+                    getattr(lm, "lm_endpoint", None), str) else {}),
                 **(program_meta or {})})
 
 
 # ---- production LM setting -----------------------------------------------------------------
 # Production drafting (real or synthetic input) may use any configured LM: a factory returning
 # a ``dspy.BaseLM`` that declares a boolean ``network`` attribute (recorded on every draft,
-# "unknown" if absent). This repository wires only the offline fake LM; adding a local or
-# hosted route means registering its factory here after the provider, data scope and
-# destination are approved. Learning paths (optimize, evaluate) accept offline LMs only.
+# "unknown" if absent). ``fake`` is the offline default; ``litellm/<model>`` names a model on
+# an OpenAI-compatible LiteLLM proxy (:func:`litellm_lm`). Learning paths (optimize, evaluate,
+# replay) accept offline LMs only and refuse every networked one.
 LM_FACTORIES: dict[str, Callable[[], Any]] = {FAKE_LM_ID: lambda: FakeReplyLM()}
+
+LITELLM_PREFIX = "litellm/"
+LITELLM_BASE_ENV = "REPLYOPS_LITELLM_BASE"
+LITELLM_KEY_ENV = "LITELLM_MASTER_KEY"
+LITELLM_DEFAULT_BASE = "http://127.0.0.1:4000"
+LITELLM_TIMEOUT_SECONDS = 120.0
+LITELLM_MAX_TOKENS = 4000
+LITELLM_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 
 
 def production_lm(name: str = FAKE_LM_ID) -> Any:
+    if isinstance(name, str) and name.startswith(LITELLM_PREFIX):
+        return litellm_lm(name[len(LITELLM_PREFIX):])
     factory = LM_FACTORIES.get(name)
     if factory is None:
         raise ReplyOpsError("LM_NOT_CONFIGURED", "No drafting LM is configured under that name.")
     return factory()
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def litellm_endpoint() -> tuple[str, str]:
+    """``(api_base, host[:port])`` from ``REPLYOPS_LITELLM_BASE`` (default loopback :4000).
+
+    The base must be an http(s) URL with no user info, query or fragment; plain http is
+    accepted for loopback hosts only, so real mail and the key never cross a network in clear.
+    Only the host and port are ever recorded."""
+    raw = os.environ.get(LITELLM_BASE_ENV, "").strip() or LITELLM_DEFAULT_BASE
+    problem = ReplyOpsError(
+        "LM_NOT_CONFIGURED",
+        f"{LITELLM_BASE_ENV} must be an http(s) URL without credentials, query or fragment "
+        "(plain http for a loopback host only).")
+    try:
+        parts = urlsplit(raw)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise problem from None
+    if (parts.scheme not in ("http", "https") or not host or parts.username is not None
+            or parts.password is not None or parts.query or parts.fragment
+            or "@" in parts.netloc or (parts.scheme == "http" and not _is_loopback(host))):
+        raise problem
+    shown = f"[{host}]" if ":" in host else host
+    return raw.rstrip("/"), f"{shown}:{port}" if port else shown
+
+
+def litellm_lm(model: str) -> Any:
+    """A real ``dspy.LM`` for ``model`` on the LiteLLM proxy (production drafting only).
+
+    The key is read only from ``LITELLM_MASTER_KEY`` and lives only in the LM object; it is
+    never part of an error, receipt, audit row, or log line. DSPy's response cache (memory and
+    disk) is off, the call history keeps no prompt or completion text, the native lm15 HTTP
+    engine is required (no LiteLLM client library, so no client-side LiteLLM logging or
+    callbacks), retries are off and each call has a timeout."""
+    if not isinstance(model, str) or not LITELLM_MODEL.fullmatch(model):
+        raise ReplyOpsError("LM_NOT_CONFIGURED", "The LiteLLM model name is not valid.")
+    key = os.environ.get(LITELLM_KEY_ENV, "").strip()
+    if not key:
+        raise ReplyOpsError("LM_NOT_CONFIGURED",
+                            f"Set {LITELLM_KEY_ENV} to use a LiteLLM drafting model.")
+    api_base, endpoint = litellm_endpoint()
+    return _litellm_lm_class()(model, api_base, endpoint, key)
+
+
+@functools.cache
+def _litellm_lm_class():
+    dspy = load_dspy()
+
+    class _LiteLLMReplyLM(dspy.LM):
+        network = True
+
+        def __init__(self, model: str, api_base: str, endpoint: str, api_key: str):
+            super().__init__(f"openai/{model}", model_type="chat", engine="lm15", cache=False,
+                             num_retries=0, max_tokens=LITELLM_MAX_TOKENS, api_base=api_base,
+                             api_key=api_key, timeout=LITELLM_TIMEOUT_SECONDS)
+            self.lm_id = LITELLM_PREFIX + model
+            self.lm_endpoint = endpoint
+
+        def update_history(self, entry: dict[str, Any]) -> None:
+            """Count the call without keeping its prompt or completion (no global history)."""
+            self.history.append({"lm": self.lm_id})
+
+        def __repr__(self) -> str:
+            return f"<ReplyOps LiteLLM LM {self.lm_id} at {self.lm_endpoint}>"
+
+    return _LiteLLMReplyLM
