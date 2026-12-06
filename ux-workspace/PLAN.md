@@ -42,6 +42,7 @@ Browser ── Hermes WebUI (fork, branch multilora-ux) ────────
    │        • injects extensions listed in extensions/multilora-manifest.json      │
    │        • workshop-hub/hub.js  → Workshop Hub panel                            │
    │        • personadesk/*        → Workshop 5 Workbench (optional)               │
+   │        • replyops/*           → ReplyOps panels (optional, port 8767)         │
    │                                                                              │
    │  fetch api/extensions/workshop-hub/sidecar/v1/...   (same origin, cookie)    │
    ▼                                                                              │
@@ -159,7 +160,7 @@ workshops/<dir>/workshop.json   one per workshop
 docs/<dir>/                    that workshop's README, plans, guides, and evidence
 
 external/hermes-webui/extensions/  (fork, branch multilora-ux)
-├── multilora-manifest.json  lists workshop-hub and personadesk
+├── multilora-manifest.json  lists workshop-hub, personadesk and replyops
 └── workshop-hub/{hub.js, hub.css, README.md}
 ```
 

@@ -1,13 +1,15 @@
 # ReplyOps: Bring Your Own Email, Build Better Drafts
 
 **Status:** Phases 0 and 1 implemented offline; Phase 2 drafting/revision runs offline with a
-deterministic fake LM only (no model calls, no sending; its approved-model smoke is still
-open); Phase 3 conversion of real input into approved synthetic data, its gates, and
+deterministic fake LM by default, and production drafting can opt into a model on a LiteLLM
+proxy (`--lm litellm/<model>`; no sending; its live smoke run is still open); Phase 3 conversion of real input into approved synthetic data, its gates, and
 point-in-time replay run offline (template + Faker generator, local Presidio, fake LM);
 Phase 4 (bounded `dspy.GEPA` job, independent sealed-test evaluator, DSPy program releases
 and rollback) runs offline with a fake LM and a fake reflection proposer: it proves the
-machinery and its gates only, and no quality improvement is or can be claimed. Phase 5
-remains design. See [What runs today](#what-runs-today-phases-1-4) and the
+machinery and its gates only, and no quality improvement is or can be claimed. Phase 5's
+read-only ReplyOps panels in Hermes WebUI (loopback sidecar plus WebUI extension) are
+implemented offline ([WORKBENCH.md](WORKBENCH.md)); Phase 5 scheduling and drills remain
+design. See [What runs today](#what-runs-today-phases-1-4) and the
 [Phase 0/1 evidence](evidence/phase-0.md).
 **Theme:** personal email drafting, replay, and governed continuous improvement with DSPy/GEPA.
 "Theme G" remains a provisional label until its official wording is supplied.
@@ -18,7 +20,8 @@ captures explicit user corrections, replays historical threads, and proposes ver
 improvements. It has **two modes** (owner decision 2026-12-05):
 
 - **Production drafting** may use the account's real imported mail directly, with any
-  configured model (local or hosted; this repository wires only the offline fake LM), and
+  configured model (local or hosted; this repository wires the offline fake LM and models on
+  a LiteLLM proxy, see "Production drafting with a LiteLLM model"), and
   needs no extra consent step. Drafts stay unsent and human-reviewed; purging the import
   blanks them.
 - **Learning** (training, optimization, evaluation, replay datasets, feedback) always goes
@@ -94,10 +97,12 @@ consent filtering, creator/approver separation, immutable releases and rollback.
 | 4 | Bounded GEPA, independent evaluation and explicit DSPy release components (implemented offline: fake LM and fake reflection) | Passing evidence, separate approver, budget/consent checks and compatible rollback |
 | 5 | Existing Portal read views and scoped scheduling over approved synthetic data; mailbox draft projection is future real-mail design, not in phases 0-5 | No UI/cron permission escalation; operational and revocation tests |
 
-Phases 0 and 1 are implemented, Phase 2 runs with a fake LM only, Phase 3 conversion, gates
-and replay run offline, and Phase 4 optimization, evaluation and releases run offline with
-fakes (see [What runs today](#what-runs-today-phases-1-4)); Phase 5 remains a plan. No real
-model calls or services exist yet; `dspy.GEPA` runs only against the fake LM.
+Phases 0 and 1 are implemented, Phase 2 runs with a fake LM by default (production drafting
+may opt into a LiteLLM-proxy model), Phase 3 conversion, gates and replay run offline,
+Phase 4 optimization, evaluation and releases run offline with fakes (see
+[What runs today](#what-runs-today-phases-1-4)), and Phase 5 read-only WebUI panels are
+implemented ([WORKBENCH.md](WORKBENCH.md)); its scheduling remains a plan. The only real model
+call is opt-in production drafting; `dspy.GEPA` runs only against the fake LM.
 
 ## Synthetic-data tools and licensing
 
@@ -225,8 +230,8 @@ legacy fixture jobs keep their single-draft lifecycle.
   out of `synthetic_feedback`, which takes only corrections of drafts of learning-eligible
   synthetic snapshots. Purging the real import blanks its production drafts
   (`SOURCE_REVOKED`). The drafting LM is a pluggable setting (`--lm`, registry
-  `dspy_program.LM_FACTORIES`); only the offline fake LM is registered, and each draft records
-  the LM ID and `network` honestly. The PersonaDesk job store gained migration 2 for the new
+  `dspy_program.LM_FACTORIES` plus `litellm/<model>`); the offline fake LM is the default, and
+  each draft records the LM ID and `network` honestly. The PersonaDesk job store gained migration 2 for the new
   source type; legacy fixture jobs are unchanged.
 
 Phase 2 adds, still offline:
@@ -489,6 +494,48 @@ with `DSPY_UNAVAILABLE`, `FAKER_UNAVAILABLE` or `PRESIDIO_UNAVAILABLE`. `uv sync
 pinned `en_core_web_sm` 3.8.0 wheel (about 13 MB, from the spaCy models release) once; nothing
 is downloaded at run time (Presidio's auto-download is never reached, and its e-mail/URL
 recognizers, which can fetch a public-suffix list, are not registered).
+
+### Production drafting with a LiteLLM model
+
+`draft --lm litellm/<model>` drafts with a real model behind an OpenAI-compatible
+[LiteLLM proxy](https://docs.litellm.ai/docs/simple_proxy) (for example `claude-sonnet-5.5`,
+`claude-haiku-5.5` or `claude-opus-5.5`, whatever names the proxy serves). It is for
+production drafting only. From `workshops/prompt-evolution-lab`:
+
+```powershell
+$env:LITELLM_MASTER_KEY = "<proxy key>"                 # required; read only from here
+$env:REPLYOPS_LITELLM_BASE = "http://127.0.0.1:4000"    # optional; this is the default
+uv run replyops --profile ro-demo draft <dataset> --thread <thread-id> --lm litellm/claude-sonnet-5.5
+uv run python scripts/smoke_litellm.py --lm litellm/claude-haiku-5.5   # manual smoke, fictional fixture
+```
+
+- **What is sent where.** Each draft makes two chat-completion calls (plan, then write) to
+  `<REPLYOPS_LITELLM_BASE>/chat/completions`. The plan call carries the point-in-time thread
+  context (the target message and earlier messages of the same thread, never later ones),
+  the default profile and the policy; the write call carries the plan and only the cited
+  context entries. The proxy forwards them to whichever provider it maps the model to, under
+  the proxy's own logging and retention settings. Plain `http` is accepted only for a
+  loopback host; anything else must be `https`, and a base with user info, a query or a
+  fragment is refused.
+- **Key handling.** The key comes only from `LITELLM_MASTER_KEY` (no flag, no file, no
+  `OPENAI_API_KEY` fallback); without it `draft` fails with `LM_NOT_CONFIGURED`, naming the
+  variable. The key is never printed, logged, audited, or written to receipts or drafts.
+- **No caching or transcript.** DSPy's response cache (memory and disk) is off for this LM,
+  and its call history keeps a call count only, no prompt or completion text. The client is
+  DSPy's native HTTP engine (`engine="lm15"`); the LiteLLM client library is not used, so
+  there is no client-side LiteLLM logging or callbacks. Prompt and draft text lands only in
+  the existing PersonaDesk draft store.
+- **Same checks as the fake LM.** The same `PlanReply` -> `WriteReply` program, ChatAdapter,
+  strict JSON parsing and citation checks run; there is no shortcut. Malformed output fails
+  with `INVALID_PROGRAM_OUTPUT` and citations outside the context with
+  `EVIDENCE_OUT_OF_CONTEXT`, and no draft is saved. A transport error, HTTP error or timeout
+  (120 s timeout, no retries) fails with `LM_CALL_FAILED`, with only the error class name.
+- **Receipts** record `lm: "litellm/<model>"`, `network: true` and `lm_endpoint` (host and
+  port only).
+- **Drafts are never sent.** They stay unsent for operator review, as with the fake LM.
+- **Learning paths refuse it.** The optimizer, evaluator and replay refuse any networked LM
+  (`NETWORK_LM_REFUSED`); only `draft` accepts `--lm`. `fake-draft` (Phase 1) and the demo stay
+  offline.
 
 ### Security boundaries and known limitations
 

@@ -11,16 +11,20 @@ Optional:
                              instead of clicking it in Settings -> Extensions
     --persona <id> --personadesk-db <path>
                              also start the Workshop 5 Workbench sidecar for one persona
+    --replyops-profile <profile> [--replyops-home <dir>] [--replyops-state-db <path>]
+                             also start the read-only ReplyOps sidecar for one account
+                             (prompt-evolution-lab Phase 5; needs that workshop's uv sync)
 
 What it sets up, so you do not have to:
 
-* WebUI loads ``external/hermes-webui/extensions/multilora-manifest.json`` (Workshop Hub and
-  the Workshop 5 Workbench).
+* WebUI loads ``external/hermes-webui/extensions/multilora-manifest.json`` (Workshop Hub, the
+  Workshop 5 Workbench and the ReplyOps panel).
 * WebUI state lives in ``ux-workspace/.state/webui`` (git-ignored), separate from any other
   WebUI you run. Your Hermes home and agent settings are passed through unchanged.
 * A WebUI password is required for the sidecar proxy. It comes from ``HERMES_WEBUI_PASSWORD``
   or is generated once into ``ux-workspace/.state/webui-password.txt``.
 * The hub sidecar gets the same ``HERMES_WEBUI_STATE_DIR``, so it finds the token WebUI mints.
+* Every sidecar binds to 127.0.0.1 only.
 """
 
 from __future__ import annotations
@@ -47,6 +51,8 @@ HUB_SIDECAR = WORKSPACE / "hub" / "hub_sidecar.py"
 PD_SIDECAR = REPO / "workshops" / "persona-portal" / "sidecar" / "personadesk_sidecar.py"
 HUB_PORT = 8766  # must match the workshop-hub origin in multilora-manifest.json
 PD_PORT = 8765   # must match the personadesk origin in multilora-manifest.json
+RO_LAB = REPO / "workshops" / "prompt-evolution-lab"
+RO_PORT = 8767   # must match the replyops origin in multilora-manifest.json
 STATE_ROOT = WORKSPACE / ".state"
 VENV = WORKSPACE / ".venv"
 
@@ -125,6 +131,27 @@ def build_sidecar_env(base: dict[str, str], *, state_dir: Path) -> dict[str, str
     return env
 
 
+def replyops_sidecar_env(sidecar_env: dict[str, str]) -> dict[str, str]:
+    """Workshop 2's PERSONADESK_STATE_DB must not silently become the ReplyOps ledger; the
+    ledger comes only from --replyops-state-db or the sidecar's <home>/state default."""
+    env = dict(sidecar_env)
+    env.pop("PERSONADESK_STATE_DB", None)
+    return env
+
+
+def replyops_sidecar_cmd(profile: str, *, home: str | None = None,
+                         state_db: str | None = None, lab: Path = RO_LAB) -> list[str]:
+    """The read-only ReplyOps sidecar, run with the workshop's own environment (it needs the
+    PersonaDesk ledger package). Always on 127.0.0.1."""
+    cmd = [str(venv_python(lab / ".venv")), "-m", "replyops.sidecar", "--profile", profile,
+           "--host", "127.0.0.1", "--port", str(RO_PORT)]
+    if home:
+        cmd += ["--home", home]
+    if state_db:
+        cmd += ["--state-db", state_db]
+    return cmd
+
+
 def login(port: int, password: str) -> str:
     status, _, hdrs = request(port, "POST", "/api/auth/login", body={"password": password})
     if status != 200:
@@ -196,6 +223,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--persona", default=None, help="also start the Workshop 5 Workbench sidecar for this persona")
     parser.add_argument("--personadesk-db", default=os.environ.get("PERSONADESK_STATE_DB"),
                         help="PersonaDesk state database for --persona")
+    parser.add_argument("--replyops-profile", default=None,
+                        help="also start the read-only ReplyOps sidecar for this account profile")
+    parser.add_argument("--replyops-home", default=None,
+                        help="ReplyOps runtime home (default: REPLYOPS_HOME or the lab's artifacts/replyops)")
+    parser.add_argument("--replyops-state-db", default=None,
+                        help="ReplyOps job ledger (default: <home>/state/<profile>.db)")
     args = parser.parse_args(argv)
 
     if args.setup:
@@ -209,7 +242,12 @@ def main(argv: list[str] | None = None) -> int:
         print("The fork is missing extensions/multilora-manifest.json. Run:\n"
               "  git submodule update --init external/hermes-webui")
         return 2
-    busy = [p for p in (HUB_PORT, args.port) + ((PD_PORT,) if args.persona else ()) if port_in_use(p)]
+    if args.replyops_profile and not venv_python(RO_LAB / ".venv").exists():
+        print("--replyops-profile needs the prompt-evolution-lab environment. Run:\n"
+              "  Set-Location workshops/prompt-evolution-lab ; uv sync")
+        return 2
+    optional = ((PD_PORT,) if args.persona else ()) + ((RO_PORT,) if args.replyops_profile else ())
+    busy = [p for p in (HUB_PORT, args.port) + optional if port_in_use(p)]
     if busy:
         print(f"Port(s) {', '.join(map(str, busy))} already in use. Stop the other process and retry.")
         return 2
@@ -230,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
             procs.append(spawn(
                 [sys.executable, str(PD_SIDECAR), "--persona", args.persona, "--port", str(PD_PORT)],
                 env=dict(sidecar_env, PERSONADESK_STATE_DB=args.personadesk_db)))
+        if args.replyops_profile:
+            procs.append(spawn(
+                replyops_sidecar_cmd(args.replyops_profile, home=args.replyops_home,
+                                     state_db=args.replyops_state_db),
+                cwd=RO_LAB, env=replyops_sidecar_env(sidecar_env)))
         procs.append(spawn(
             [str(webui_python), "server.py"], cwd=WEBUI_DIR,
             env=build_webui_env(base, state_dir=state_dir, password=password, port=args.port)))
@@ -239,7 +282,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         if args.grant_consent:
             cookie = login(args.port, password)
-            for ext_id in ["workshop-hub"] + (["personadesk"] if args.persona else []):
+            extra = (["personadesk"] if args.persona else []) + (
+                ["replyops"] if args.replyops_profile else [])
+            for ext_id in ["workshop-hub"] + extra:
                 print(f"Proxy consent for {ext_id}: HTTP {grant_consent(args.port, cookie, ext_id)}")
 
         source = "HERMES_WEBUI_PASSWORD" if os.environ.get("HERMES_WEBUI_PASSWORD") else \

@@ -8,7 +8,8 @@ For every selected case of an approved converted snapshot the runner:
    message plus earlier messages of the same synthetic thread only. Later messages (including
    a generated follow-up after the reference reply) are excluded; the reference reply itself
    is not in ``messages.jsonl`` at all but in a separate hidden file;
-2. runs the Phase 2 DSPy program with a fresh offline fake LM per case;
+2. runs the Phase 2 DSPy program with a fresh offline fake LM per case (a networked LM, such as
+   a ``litellm/...`` production model, is refused with ``NETWORK_LM_REFUSED``);
 3. only then reads the hidden reference reply, checks that neither it nor any message after the
    cutoff appears in any prompt the LM received (``FakeReplyLM.prompts``), and scores the
    draft against it.
@@ -188,6 +189,8 @@ def _run(ws: Workspace, *, principal: str, account_id: str, dataset_id: str, sna
                 thread_case.get(m.thread_id) != case["case_id"] for m in context.messages):
             raise deny("CUTOFF_VIOLATION", "The replay context does not match the case.")
         lm = lm_factory() if lm_factory else dspy_program.FakeReplyLM()
+        if dspy_program.lm_network(lm) is not False:
+            raise deny("NETWORK_LM_REFUSED", "Replay runs with offline LMs only.")
         program = dspy_program.run_program(context, lm)
         prompts = list(getattr(lm, "prompts", []))
         # Only after drafting is the hidden reference loaded (once) and compared.
