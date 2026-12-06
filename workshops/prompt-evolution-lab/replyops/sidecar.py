@@ -74,6 +74,9 @@ EXTENSION_ID = "replyops"
 TOKEN_HEADER = "X-Hermes-Sidecar-Token"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,256}$")
 JOB_ID_RE = re.compile(r"^job-[0-9a-f]{12}$")
+IMPORT_ID_RE = re.compile(r"^imp-[0-9a-f]{12}$")
+SNAPSHOT_ID_RE = re.compile(r"^snap-[0-9a-f]{12}$")
+PREVIEW_CHARS = 140
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 8767  # must match the replyops origin in the WebUI manifests
 VERBOSE_ENV = "REPLYOPS_SIDECAR_VERBOSE"
@@ -243,6 +246,15 @@ class ReplyOpsData:
         except ReplyOpsError:
             raise NotFound("profile not bound to a ReplyOps account") from None
         self.account_id = self.account.account_id
+        self._sources: dict[str, Any] = {}
+
+    def _resolve_source(self, dataset_id: str) -> Any:
+        from .drafter import resolve_draft_source
+
+        if dataset_id not in self._sources:
+            self._sources[dataset_id] = resolve_draft_source(
+                self.ws, self.account_id, dataset_id)
+        return self._sources[dataset_id]
 
     # ---- overview and imports ------------------------------------------------------------
     def overview(self) -> dict[str, Any]:
@@ -292,6 +304,69 @@ class ReplyOpsData:
         return [dataset_view(self.ws, self.ws.get_import(r["import_id"], self.account_id))
                 for r in rows]
 
+    def import_messages(self, dataset_id: str) -> dict[str, Any]:
+        """Threads and messages of one import (real or approved synthetic), read through the
+        same integrity check drafting uses. Sealed-test datasets are always refused."""
+        from .drafter import sealed_test_import
+
+        if not IMPORT_ID_RE.match(dataset_id):
+            raise NotFound("unknown import")
+        try:
+            self.ws.get_import(dataset_id, self.account_id)
+        except ReplyOpsError:
+            raise NotFound("unknown import") from None
+        if sealed_test_import(self.ws, dataset_id):
+            return {"dataset_id": dataset_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        try:
+            source = self._resolve_source(dataset_id)
+        except ReplyOpsError as exc:
+            return {"dataset_id": dataset_id, "available": False, "code": exc.code}
+        grouped: dict[str, list[Any]] = {}
+        for rec in source.snapshot.records:
+            grouped.setdefault(rec.thread_id, []).append(rec)
+        threads = []
+        for tid, msgs in grouped.items():
+            ordered = sorted(msgs, key=lambda m: (m.sent_at, m.message_id))
+            threads.append({
+                "thread_id": tid,
+                "subject": ordered[0].subject,
+                "message_count": len(ordered),
+                "started_at": ordered[0].sent_at,
+                "last_at": ordered[-1].sent_at,
+                "messages": [{
+                    "message_id": m.message_id, "sent_at": m.sent_at,
+                    "direction": m.direction, "from": m.from_addr,
+                    "to": list(m.to), "cc": list(m.cc),
+                    "subject": m.subject, "body": m.body_text,
+                } for m in ordered],
+            })
+        threads.sort(key=lambda t: (t["started_at"], t["thread_id"]))
+        return {
+            "dataset_id": dataset_id, "available": True, "mode": source.mode,
+            "input_class": source.input_class,
+            "snapshot_id": source.snapshot.snapshot_id,
+            "snapshot_digest": source.snapshot.snapshot_digest,
+            "thread_count": len(threads),
+            "message_count": len(source.snapshot.records),
+            "threads": threads,
+            "note": "Read-only view of stored records after integrity verification. "
+                    "Never cached or stored by the browser.",
+        }
+
+    def snapshot_messages(self, snapshot_id: str) -> dict[str, Any]:
+        """Threads and messages of one approved synthetic snapshot (never sealed-test)."""
+        if not SNAPSHOT_ID_RE.match(snapshot_id):
+            raise NotFound("unknown snapshot")
+        row = self.ws.conn.execute(
+            "SELECT import_id FROM snapshots WHERE snapshot_id = ? AND account_id = ?",
+            (snapshot_id, self.account_id)).fetchone()
+        if row is None:
+            raise NotFound("unknown snapshot")
+        result = self.import_messages(row["import_id"])
+        result["snapshot_id"] = snapshot_id
+        return result
+
     # ---- drafting jobs -------------------------------------------------------------------
     def _job_rows(self) -> list[dict[str, Any]]:
         from .drafter import SOURCE_TYPES, job_snapshot_id, sealed_test_import
@@ -315,6 +390,34 @@ class ReplyOpsData:
             out.append(job)
         return out
 
+    def _target_preview(self, job: dict[str, Any]) -> dict[str, Any] | None:
+        from .drafter import job_snapshot_id, job_snapshot_problem
+
+        if job_snapshot_problem(self.ws, job) is not None:
+            return None
+        drafts = self.store.drafts(job["job_id"])
+        if not drafts or drafts[-1]["writer"].get("revoked"):
+            return None
+        first = drafts[0]
+        cutoff = first["writer"].get("cutoff") or {}
+        target = cutoff.get("target_message_id") or next(
+            (e.get("message_id") for e in first["evidence"] if e.get("message_id")), None)
+        if not target:
+            return None
+        snapshot_id = job_snapshot_id(job)
+        dataset_id = self.ws.snapshot_for_import_of(snapshot_id) or snapshot_id
+        try:
+            source = self._resolve_source(dataset_id)
+        except ReplyOpsError:
+            return None
+        msg = next((m for m in source.snapshot.records if m.message_id == target), None)
+        if msg is None:
+            return None
+        return {
+            "subject": msg.subject, "from": msg.from_addr, "sent_at": msg.sent_at,
+            "body_preview": _body_preview(msg.body_text),
+        }
+
     def jobs(self) -> list[dict[str, Any]]:
         from .drafter import job_receipt
 
@@ -327,6 +430,10 @@ class ReplyOpsData:
             receipt["corrections"] = self.ws.conn.execute(
                 "SELECT COUNT(*) FROM corrections WHERE account_id = ? AND job_id = ?",
                 (self.account_id, job["job_id"])).fetchone()[0]
+            writer = (receipt.get("draft") or {}).get("writer") or {}
+            receipt["triage"] = ({k: writer.get(k) for k in ("priority", "tag")}
+                                 if "priority" in writer else None)
+            receipt["target_preview"] = self._target_preview(job)
             out.append(receipt)
         return out
 
@@ -546,6 +653,13 @@ class ReplyOpsData:
         return [{**dict(r), "simulated": bool(r["simulated"])} for r in rows]
 
 
+def _body_preview(text: str, limit: int = PREVIEW_CHARS) -> str:
+    collapsed = " ".join(str(text or "").split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 1].rstrip() + "…"
+
+
 def approval_state(job: dict[str, Any], receipt: dict[str, Any],
                    reviews: list[dict[str, Any]]) -> str:
     """One label for the job's review state.
@@ -585,6 +699,8 @@ ROUTES: dict[str, tuple[str, Route]] = {
     "/v1/audit": ("audit", ReplyOpsData.audit),
 }
 JOB_ROUTE = re.compile(r"^/v1/jobs/([^/]+)(/context)?$")
+IMPORT_MESSAGES_ROUTE = re.compile(r"^/v1/imports/([^/]+)/messages$")
+SNAPSHOT_MESSAGES_ROUTE = re.compile(r"^/v1/learning/snapshots/([^/]+)/messages$")
 
 
 class SidecarHandler(BaseHTTPRequestHandler):
@@ -661,7 +777,9 @@ class SidecarHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, path: str) -> tuple[int, dict[str, Any]]:
         job_match = JOB_ROUTE.match(path)
-        if path not in ROUTES and job_match is None:
+        imp_match = IMPORT_MESSAGES_ROUTE.match(path)
+        snap_match = SNAPSHOT_MESSAGES_ROUTE.match(path)
+        if path not in ROUTES and not (job_match or imp_match or snap_match):
             return HTTPStatus.NOT_FOUND, {"error": "unknown route"}
         with self._data() as data:
             base = {"account_id": data.account_id, "read_only": True}
@@ -669,6 +787,10 @@ class SidecarHandler(BaseHTTPRequestHandler):
                 job_id, context = job_match.groups()
                 result = data.job_context(job_id) if context else data.job_detail(job_id)
                 return HTTPStatus.OK, {**base, **result}
+            if imp_match:
+                return HTTPStatus.OK, {**base, **data.import_messages(imp_match.group(1))}
+            if snap_match:
+                return HTTPStatus.OK, {**base, **data.snapshot_messages(snap_match.group(1))}
             key, route = ROUTES[path]
             return HTTPStatus.OK, {**base, key: route(data)}
 

@@ -235,17 +235,25 @@ def test_lists_never_carry_source_or_draft_text(server):
     for path in DATA_ROUTES:
         _, body, _, raw = call(srv, path)
         text = raw.decode("utf-8")
-        for needle in (*SOURCE_TEXT, "Edited production reply."):
-            assert needle not in text, (path, needle)
+        assert "Edited production reply." not in text, path
+        assert FUTURE_BODY not in text, path
+        if path != "/v1/jobs":
+            for needle in SOURCE_TEXT:
+                assert needle not in text, (path, needle)
     _, jobs, _, _ = call(srv, "/v1/jobs")
     by_id = {j["job_id"]: j for j in jobs["jobs"]}
     real = by_id[production["real_job"]]
     assert (real["mode"], real["input_class"]) == ("production", "real")
     assert real["approval_state"] == "STALE_REVISION" and real["revisions"] == 2
     assert real["snapshot_integrity"] == "verified" and real["approval_valid"] is False
-    assert "body" not in json.dumps(real) and "evidence" not in real
+    assert "evidence" not in real
+    assert real["target_preview"]["subject"]
+    assert real["target_preview"]["from"]
+    assert "Any update?" in real["target_preview"]["body_preview"]
+    assert FUTURE_BODY not in real["target_preview"]["body_preview"]
     synth = by_id[production["synthetic_job"]]
     assert synth["mode"] == "synthetic" and synth["approval_state"] == "AWAITING_REVIEW"
+    assert synth["target_preview"]["subject"] and synth["target_preview"]["body_preview"]
 
 
 def test_job_detail_has_revision_chain_reviews_and_draft_text(server):
@@ -424,3 +432,67 @@ def test_audit_lists_only_this_accounts_events(server, home):
     status, body, _, _ = call(server[0], "/v1/audit")
     assert status == 200
     assert all(event["actor"] != "someone-else" for event in body["audit"])
+
+
+def test_import_messages_view_checks_integrity(server, home):
+    srv, production, _ = server
+    ds = production["real_dataset"]
+    status, body, headers, _ = call(srv, f"/v1/imports/{ds}/messages")
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert body["available"] is True and body["mode"] == "production"
+    assert body["thread_count"] >= 1 and body["message_count"] >= 2
+    first_msg = body["threads"][0]["messages"][0]
+    assert {"message_id", "from", "to", "sent_at", "subject", "body"} <= set(first_msg)
+    assert any("Any update?" in m["body"] for t in body["threads"] for m in t["messages"])
+    assert call(srv, "/v1/imports/imp-000000000000/messages")[0] == 404
+    assert call(srv, "/v1/imports/../bad/messages")[0] == 404
+
+    records = next(home.rglob(f"private/{DEMO}/{ds}/records.jsonl"))
+    records.write_bytes(records.read_bytes() + b"\n")
+    status, changed, _, raw = call(srv, f"/v1/imports/{ds}/messages")
+    assert status == 200 and changed["available"] is False
+    assert changed["code"] == "DIGEST_MISMATCH"
+    assert "Any update?" not in raw.decode("utf-8")
+
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_snapshot_messages_allows_dev_and_blocks_sealed(home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+    finally:
+        lws.close()
+    sealed_bodies = []
+    for name in ("messages.jsonl", "references.jsonl"):
+        for path in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/{name}"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                item = json.loads(line)
+                m = item.get("message", item)
+                if isinstance(m, dict) and m.get("body_text"):
+                    sealed_bodies.append(m["body_text"])
+    assert sealed_bodies
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        status, dev_msgs, _, _ = call(srv, f"/v1/learning/snapshots/{data.dev_snapshot}/messages")
+        assert status == 200 and dev_msgs["available"] is True
+        assert dev_msgs["mode"] == "synthetic" and dev_msgs["thread_count"] >= 1
+        assert dev_msgs["threads"][0]["messages"][0]["body"]
+
+        status, sealed_snap, _, raw1 = call(
+            srv, f"/v1/learning/snapshots/{data.sealed_snapshot}/messages")
+        assert status == 200 and sealed_snap["available"] is False
+        assert sealed_snap["code"] == "SEALED_TEST_RESTRICTED"
+        status, sealed_imp, _, raw2 = call(srv, f"/v1/imports/{data.sealed}/messages")
+        assert status == 200 and sealed_imp["available"] is False
+        assert sealed_imp["code"] == "SEALED_TEST_RESTRICTED"
+        for text in (raw1.decode("utf-8"), raw2.decode("utf-8")):
+            for needle in sealed_bodies:
+                assert needle not in text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
