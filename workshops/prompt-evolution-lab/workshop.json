@@ -30,6 +30,10 @@
       "title": "Mandatory synthetic generation, privacy gates, and licenses"
     },
     {
+      "path": "HELPDESK_TICKETS.md",
+      "title": "Helpdesk tickets dataset: LM-written synthetic cases from an enum spec"
+    },
+    {
       "path": "HERMES_INTEGRATION.md",
       "title": "Hermes-first phased integration on PersonaDesk"
     },

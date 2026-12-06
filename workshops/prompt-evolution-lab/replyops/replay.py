@@ -175,7 +175,7 @@ def _run(ws: Workspace, *, principal: str, account_id: str, dataset_id: str, sna
          manifest: dict[str, Any], cases: list[dict[str, Any]], selected_splits: list[str],
          lm_factory: Any, deny: Any, exposure_id: str | None) -> dict[str, Any]:
     from . import dspy_program
-    from .synthesis import PROHIBITED
+    from .metric import prohibited_claims
 
     thread_case = {c["thread_id"]: c["case_id"] for c in cases}
     references: dict[str, EmailMessage] | None = None
@@ -202,7 +202,7 @@ def _run(ws: Workspace, *, principal: str, account_id: str, dataset_id: str, sna
                  if m.message_id != case["target_message_id"]
                  and datetime.fromisoformat(m.sent_at) >= cutoff]
         leak_codes = hidden_leaks(prompts, [reference, *later])
-        prohibited = sum(1 for _, pattern in PROHIBITED[case["scenario"]["intent"]]
+        prohibited = sum(1 for _, pattern in prohibited_claims(case["scenario"])
                          if re.search(pattern, program.body, re.IGNORECASE))
         results.append({
             "case_id": case["case_id"], "family": case["family"], "split": case["split"],

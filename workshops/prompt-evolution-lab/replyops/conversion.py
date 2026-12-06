@@ -29,6 +29,11 @@ private conversion boundary:
    again before an immutable snapshot (messages, case metadata, hidden reference replies) is
    written. A reduced (incomplete) dataset needs an explicit ``accept_incomplete``.
 
+The helpdesk domain (:mod:`replyops.helpdesk`, ``split --domain helpdesk``) replaces steps
+2's abstraction and generator only: an enum-only spec from the ticket labels, and a fictional
+case written by an injected generator LM from that spec alone; malformed LM output fails the
+attempt (``LM_OUTPUT_INVALID``). Every gate, the budget and the approval are the same.
+
 No gate can be skipped: there is no flag for it. Reports and receipts carry handles, codes and
 counts only, never source or generated text. Quarantined real corrections are converted the
 same way (:func:`convert_correction`) into pending synthetic feedback.
@@ -50,7 +55,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import leakage, pii, splits, synthesis
+from . import helpdesk, leakage, pii, splits, synthesis
 from .errors import ReplyOpsError
 from .paths import private_mkdir
 from .records import (
@@ -78,6 +83,25 @@ REPORT_SCHEMA = "replyops.conversion_report/1"
 NOTE = ("Gates are heuristic (regular expressions, Presidio, n-gram overlap); a pass is not "
         "proof of anonymity. Results on converted data are synthetic-only evidence.")
 Generator = Callable[..., synthesis.GeneratedCase]
+# Conversion domains. The split freezes one domain's recipe digest; convert and approval
+# derive the domain from that digest (an unknown digest is RECIPE_CHANGED).
+DOMAINS = ("email", "helpdesk")
+
+
+def recipe_digest_for(domain: str) -> str:
+    if domain == "email":
+        return synthesis.recipe_digest()
+    if domain == "helpdesk":
+        return helpdesk.recipe_digest()
+    raise ReplyOpsError("INVALID_DOMAIN", f"domain must be one of {list(DOMAINS)}.")
+
+
+def domain_for_digest(digest: str) -> str | None:
+    return next((d for d in DOMAINS if recipe_digest_for(d) == digest), None)
+
+
+def _vocabulary(domain: str) -> frozenset[str]:
+    return helpdesk.vocabulary() if domain == "helpdesk" else synthesis.template_vocabulary()
 
 
 def attempt_budget(planned_cases: int) -> int:
@@ -351,12 +375,18 @@ def lineage_contamination(ws: Workspace, account_id: str, source_import_id: str,
 
 
 def assign_split(ws: Workspace, *, principal: str, account_id: str, import_id: str,
-                 fractions: tuple[float, float, float] | None = None) -> dict[str, Any]:
+                 fractions: tuple[float, float, float] | None = None,
+                 domain: str = "email") -> dict[str, Any]:
     """Assign the split of one import. Threads already assigned in another import of the same
     account (matched through the lineage index) inherit that split, or are quarantined when
     the inherited splits disagree or conflict with time order (:func:`splits.assign_splits`).
+    ``domain`` selects the recipe frozen with the manifest (``email``: template + Faker;
+    ``helpdesk``: :mod:`replyops.helpdesk`); both conversions of the import must use it.
     """
     ws.authorize(principal, account_id, "split", import_id)
+    if domain not in DOMAINS:
+        raise _deny(ws, principal, account_id, "split", import_id, "INVALID_DOMAIN",
+                    f"domain must be one of {list(DOMAINS)}.")
     item = _real_source(ws, principal, account_id, "split", import_id)
     if split_row(ws, import_id) is not None:
         raise _deny(ws, principal, account_id, "split", import_id, "SPLIT_ALREADY_ASSIGNED",
@@ -375,7 +405,7 @@ def assign_split(ws: Workspace, *, principal: str, account_id: str, import_id: s
     ws.conn.execute("BEGIN IMMEDIATE")
     try:
         manifest, lineage = splits.assign_splits(
-            records, fractions or splits.DEFAULT_FRACTIONS, synthesis.recipe_digest(),
+            records, fractions or splits.DEFAULT_FRACTIONS, recipe_digest_for(domain),
             import_id, key, prior=_prior_splits(ws, account_id, import_id, thread_keys))
         lineage_bytes = canonical_json(lineage).encode("utf-8")
         atomic_write(path, lineage_bytes, base=ws.home)
@@ -438,7 +468,9 @@ def gate_case(generated: synthesis.GeneratedCase,
     """Every per-case gate; ``{gate: {code: count}}`` (empty dicts when the case passes)."""
     texts = generated.texts()
     result: dict[str, dict[str, int]] = {g: {} for g in GATES}
-    result["structure"] = synthesis.validate_case(generated)
+    validate = (helpdesk.validate_case if helpdesk.is_helpdesk(generated.case)
+                else synthesis.validate_case)
+    result["structure"] = validate(generated)
     identifiers: dict[str, int] = {}
     for finding in record_findings([*generated.messages, generated.reference]):
         identifiers[finding["code"]] = identifiers.get(finding["code"], 0) + 1
@@ -482,10 +514,11 @@ def _failed(result: dict[str, dict[str, int]]) -> list[str]:
     return sorted({code for codes in result.values() for code in codes})
 
 
-def _source_index(grouped: dict[str, list[EmailMessage]]) -> leakage.SourceIndex:
+def _source_index(grouped: dict[str, list[EmailMessage]],
+                  domain: str = "email") -> leakage.SourceIndex:
     sources = [r for records in grouped.values() for r in records]
     texts = [t for r in sources for t in (r.subject, r.body_text)]
-    return leakage.build_source_index(sources, synthesis.template_vocabulary(),
+    return leakage.build_source_index(sources, _vocabulary(domain),
                                       pii.source_entities(texts))
 
 
@@ -530,11 +563,18 @@ def _jsonl(items: list[dict[str, Any]]) -> bytes:
 
 def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, scope: str,
             attempt_cap: int | None = None,
-            generator: Generator | None = None) -> dict[str, Any]:
+            generator: Generator | None = None, labels: Any = None,
+            generator_lm: Any = None) -> dict[str, Any]:
     """Convert one scope of a split real import into a candidate synthetic dataset.
 
     ``generator`` is an in-process seam (tests plant leaks through it); every gate still runs
     on whatever it returns.
+
+    The domain comes from the recipe frozen with the split manifest. A ``helpdesk`` split
+    needs ``labels`` (a parsed :data:`replyops.helpdesk.LABELS_SCHEMA` document, enums only)
+    and uses :class:`replyops.helpdesk.HelpdeskGenerator` with ``generator_lm`` (an LM object,
+    or a name for :func:`replyops.helpdesk.resolve_generator_lm`; default: the offline fake).
+    Neither option applies to an ``email`` split.
     """
     ws.authorize(principal, account_id, "convert", import_id)
     if scope not in SCOPES:
@@ -553,9 +593,27 @@ def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, s
             raise _deny(ws, principal, account_id, "convert", import_id, exc.code,
                         str(exc)) from None
     row, manifest = _manifest(ws, principal, account_id, "convert", import_id)
-    if synthesis.recipe_digest() != row["recipe_digest"]:
+    domain = domain_for_digest(row["recipe_digest"])
+    if domain is None:
         raise _deny(ws, principal, account_id, "convert", import_id, "RECIPE_CHANGED",
                     "The generator recipe differs from the one frozen with the split manifest.")
+    label_map: dict[str, dict[str, Any]] | None = None
+    if domain == "email" and (labels is not None or generator_lm is not None):
+        raise _deny(ws, principal, account_id, "convert", import_id, "OPTION_NOT_APPLICABLE",
+                    "Labels and a generator LM apply to helpdesk splits only.")
+    if domain == "helpdesk":
+        if labels is None:
+            raise _deny(ws, principal, account_id, "convert", import_id, "LABELS_REQUIRED",
+                        "A helpdesk conversion needs the enum-only labels file (--labels).")
+        try:
+            label_map = helpdesk.load_labels(labels)
+            if generator is None:
+                lm = (helpdesk.resolve_generator_lm(generator_lm)
+                      if generator_lm is None or isinstance(generator_lm, str) else generator_lm)
+                generator = helpdesk.HelpdeskGenerator(lm)
+        except ReplyOpsError as exc:
+            raise _deny(ws, principal, account_id, "convert", import_id, exc.code,
+                        str(exc)) from None
     existing = ws.conn.execute(
         "SELECT conversion_id, scope, converter, status FROM conversions"
         " WHERE source_import_id = ?", (import_id,)).fetchall()
@@ -606,7 +664,7 @@ def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, s
              families=families, family_split=family_split, budget=budget,
              planned=len(families), output_id=output_id, account_id=account_id,
              principal=principal, generator=generator or synthesis.generate_case,
-             written=written)
+             written=written, domain=domain, labels=label_map)
     except BaseException as exc:
         ws.conn.rollback()
         for path in written:
@@ -633,9 +691,10 @@ def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, s
 def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[str, Any],
          scope: str, families: list[str], family_split: dict[str, str], budget: int,
          planned: int, output_id: str, account_id: str, principal: str,
-         generator: Generator, written: list[Any]) -> dict[str, Any]:
+         generator: Generator, written: list[Any], domain: str = "email",
+         labels: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     grouped = read_source_records(ws, item, row, families)
-    index = _source_index(grouped)
+    index = _source_index(grouped, domain)
     stamp = now()
     seed_key = case_seed_key(ws, account_id, ws.conn.execute(
         "SELECT COUNT(*) FROM conversions WHERE source_import_id = ? AND scope = ?"
@@ -646,17 +705,26 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
     accepted: list[synthesis.GeneratedCase] = []
     used = 0
 
-    def ledger(family: str, attempt: int, outcome: str, codes: list[str]) -> None:
+    def ledger(family: str, attempt: int, outcome: str, codes: list[str],
+               lm_calls: int = 0) -> None:
         ws.conn.execute(
             "INSERT INTO budget_ledger (conversion_id, family, attempt, lm_calls, outcome,"
-            " codes, at) VALUES (?, ?, ?, 0, ?, ?, ?)",
-            (conversion_id, family, attempt, outcome, json.dumps(codes), now()))
+            " codes, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (conversion_id, family, attempt, lm_calls, outcome, json.dumps(codes), now()))
         ws.conn.commit()
 
+    def calls() -> int:
+        return int(getattr(generator, "lm_calls", 0))
+
     for family in families:
-        spec, exclusion = synthesis.abstract_family(grouped[family])
+        if domain == "helpdesk":
+            spec, exclusion = helpdesk.abstract_family(grouped[family], labels or {})
+            validate_spec = helpdesk.validate_spec
+        else:
+            spec, exclusion = synthesis.abstract_family(grouped[family])
+            validate_spec = synthesis.validate_spec
         if spec is not None:
-            spec_codes = synthesis.validate_spec(spec)
+            spec_codes = validate_spec(spec)
             exclusion = spec_codes[0] if spec_codes else None
         if exclusion is not None:
             ledger(family, 0, "excluded", [exclusion])
@@ -673,11 +741,22 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
                 break
             used += 1
             attempts = attempt
-            generated = generator(spec, family=family, split=family_split[family],
-                                  attempt=attempt, dataset_id=output_id, account_id=account_id,
-                                  imported_at=stamp, seed_key=seed_key)
-            result = gate_case(generated, index)
-            result["splits"] = _split_codes(generated, family_split[family], scope, worlds)
+            before = calls()
+            generated: synthesis.GeneratedCase | None = None
+            try:
+                generated = generator(spec, family=family, split=family_split[family],
+                                      attempt=attempt, dataset_id=output_id,
+                                      account_id=account_id, imported_at=stamp,
+                                      seed_key=seed_key)
+            except helpdesk.GenerationFailed as exc:
+                # Malformed LM output (or a failed call) fails this attempt only; it still
+                # counts against the budget and is recorded as a structure failure.
+                result = {g: {} for g in GATES}
+                result["structure"] = {exc.code: 1}
+            if generated is not None:
+                result = gate_case(generated, index)
+                result["splits"] = _split_codes(generated, family_split[family], scope,
+                                                worlds)
             for gate, found in result.items():
                 gate_totals[gate]["checked"] += 1
                 if found:
@@ -688,8 +767,9 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
             codes = _failed(result)
             # Per-attempt codes of a rejected attempt are a membership signal (which source
             # string a generated value hit); only the aggregate gate counts are kept.
-            ledger(family, attempt, "accepted" if not codes else "rejected", [])
-            if not codes:
+            ledger(family, attempt, "accepted" if not codes else "rejected", [],
+                   calls() - before)
+            if not codes and generated is not None:
                 generated.case["world"] = {k: list(v) for k, v in generated.entities.items()}
                 accepted.append(generated)
                 worlds[family] = _world(generated)
@@ -719,6 +799,17 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
         "family_outcomes": outcomes, "complete": counts["accepted"] == len(families),
         "note": NOTE,
     }
+    if domain == "helpdesk":
+        # Recipe id + version, generator LM id, network flag, LM calls, temperature, cache;
+        # per-case seeds and nonces are in each case's ``generator`` block.
+        info = generator.info() if hasattr(generator, "info") else {
+            "lm": "custom", "network": "unknown", "lm_calls": calls()}
+        report["domain"] = "helpdesk"
+        report["recipe"] = helpdesk.recipe()
+        report["generator"] = {**info, "lm_calls": calls(),
+                               "sent_to_lm": "enum spec + per-case nonce only"}
+        report["labels_digest"] = helpdesk.labels_digest(labels or {})
+        report["budget"]["generator_lm_calls"] = calls()
     if not accepted:
         raise ReplyOpsError("CONVERSION_EMPTY", "No case passed every gate; nothing to approve.",
                             {"report": report})
@@ -786,6 +877,9 @@ def conversion_view(ws: Workspace, row: dict[str, Any], *, detail: bool = False)
         view["families"] = report["families"]
         view["budget"] = report["budget"]
         view["gates"] = {g: {k: v for k, v in s.items()} for g, s in report["gates"].items()}
+        if "generator" in report:  # helpdesk: LM id, network flag, calls, temperature
+            view["domain"] = report["domain"]
+            view["generator"] = report["generator"]
         if "dataset" in report:
             view["records_digest"] = report["dataset"]["records_digest"]
             view["case_count"] = report["dataset"]["case_count"]
@@ -912,7 +1006,8 @@ def approve_conversion(ws: Workspace, *, principal: str, account_id: str, conver
         raise deny(exc.code, str(exc)) from None
     if split["manifest_digest"] != row["manifest_digest"]:
         raise deny("MANIFEST_CHANGED", "The split manifest changed after conversion.")
-    if synthesis.recipe_digest() != row["recipe_digest"]:
+    domain = domain_for_digest(row["recipe_digest"])
+    if domain is None:
         raise deny("RECIPE_CHANGED", "The generator recipe changed after conversion.")
     try:
         pii.require()
@@ -932,7 +1027,7 @@ def approve_conversion(ws: Workspace, *, principal: str, account_id: str, conver
     # not only the accepted ones: a case may not copy a sibling family's source either.
     grouped = read_source_records(ws, source, split, sorted(
         f["family"] for f in manifest["families"] if f["split"] in SCOPES[row["scope"]]))
-    index = _source_index(grouped)
+    index = _source_index(grouped, domain)
     worlds = _other_worlds(ws, source["import_id"], conversion_id)
     failures: dict[str, int] = {}
     seen: set[str] = set()

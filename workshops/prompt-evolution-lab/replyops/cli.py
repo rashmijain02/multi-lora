@@ -139,14 +139,23 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                           "test (a quarantined real import; before any conversion; immutable)")
     spl.add_argument("dataset")
     spl.add_argument("--fractions", help="train,validation,test (default 0.6,0.2,0.2)")
+    spl.add_argument("--domain", choices=list(conversion.DOMAINS), default="email",
+                     help="Conversion recipe frozen with the split: email (template + Faker, "
+                          "default) or helpdesk (enum spec -> generator LM)")
 
     conv = subs.add_parser("convert", help="Convert one scope of a split real import into a "
-                           "candidate synthetic dataset (template + Faker, all gates)")
+                           "candidate synthetic dataset (the split's recipe: template + Faker, or "
+                           "helpdesk enum spec -> generator LM; all gates)")
     conv.add_argument("dataset")
     conv.add_argument("--scope", choices=sorted(conversion.SCOPES), required=True,
                       help="development (train+validation) or sealed_test (separate operator)")
     conv.add_argument("--attempt-cap", type=int,
                       help="Lower total attempt cap (at most ceil(N/0.8))")
+    conv.add_argument("--labels", help="Helpdesk splits only: enum-only labels file (JSON, "
+                      "replyops.helpdesk_labels/1, e.g. from scripts/prepare_hf_tickets.py)")
+    conv.add_argument("--generator-lm", help="Helpdesk splits only: the LM that writes cases "
+                      "from the enum spec: 'fake' (offline, default) or a configured LM name "
+                      "(dspy_program.production_lm, e.g. litellm/<model>)")
 
     for name in ("conversion-status", "gates"):
         cst = subs.add_parser(name, help="Gate report, budget ledger, family outcomes "
@@ -225,6 +234,15 @@ def _json_file(path: str | None) -> dict[str, Any] | None:
     except json.JSONDecodeError as exc:
         raise ValueError(f"Provenance is not valid JSON (line {exc.lineno}).") from None
     return value
+
+
+def _labels_file(path: str | None) -> Any:
+    if path is None:
+        return None
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Labels file is not valid JSON (line {exc.lineno}).") from None
 
 
 def _ledger_errors() -> tuple[type[Exception], ...]:
@@ -310,11 +328,12 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
         elif command == "split":
             result = conversion.assign_split(
                 ws, principal=cc.principal, account_id=account_id, import_id=args.dataset,
-                fractions=splits.parse_fractions(args.fractions))
+                fractions=splits.parse_fractions(args.fractions), domain=args.domain)
         elif command == "convert":
             result = conversion.convert(
                 ws, principal=cc.principal, account_id=account_id, import_id=args.dataset,
-                scope=args.scope, attempt_cap=args.attempt_cap)
+                scope=args.scope, attempt_cap=args.attempt_cap,
+                labels=_labels_file(args.labels), generator_lm=args.generator_lm)
         elif command in ("conversion-status", "gates"):
             result = conversion.conversion_status(
                 ws, principal=cc.principal, account_id=account_id,

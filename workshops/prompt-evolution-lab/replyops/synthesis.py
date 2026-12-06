@@ -444,6 +444,31 @@ def validate_case(generated: GeneratedCase) -> dict[str, int]:
     case, reference = generated.case, generated.reference
     for code in validate_spec(case.get("scenario")):
         hit(code)
+    structure_codes(generated, hit)
+    body = reference.body_text
+    facts = case["facts"]
+    checks = {
+        "acknowledge": "thank" in body.lower(),
+        "ask_clarifying_question": "?" in body,
+        "confirm_or_propose_time": facts["slot_a"] in body and facts["slot_b"] in body,
+        "provide_status_update": facts["status"] in body,
+        "state_payment_status": facts["reference"] in body and "not recorded" in body,
+        "provide_document_plan": facts["document"] in body,
+        "apologize": "sorry" in body.lower(),
+        "answer_question": facts["answer"] in body,
+    }
+    for action in case["scenario"].get("actions", []):
+        if not checks.get(action, False):
+            hit("OBLIGATION_MISSING")
+    for _code, pattern in PROHIBITED[case["scenario"]["intent"]]:
+        if re.search(pattern, body, re.IGNORECASE):
+            hit("PROHIBITED_CLAIM")
+    return codes
+
+
+def structure_codes(generated: GeneratedCase, hit: Any) -> None:
+    """Linkage, chronology, target and recipient-scope checks shared by every domain."""
+    case, reference = generated.case, generated.reference
     messages = generated.messages
     ids = [m.message_id for m in messages]
     if len(set(ids)) != len(ids) or reference.message_id in ids:
@@ -468,22 +493,3 @@ def validate_case(generated: GeneratedCase) -> dict[str, int]:
         for address in (m.from_addr, *m.to, *m.cc):
             if address not in allowed or not is_reserved_domain(address.rsplit("@", 1)[-1]):
                 hit("RECIPIENT_SCOPE")
-    body = reference.body_text
-    facts = case["facts"]
-    checks = {
-        "acknowledge": "thank" in body.lower(),
-        "ask_clarifying_question": "?" in body,
-        "confirm_or_propose_time": facts["slot_a"] in body and facts["slot_b"] in body,
-        "provide_status_update": facts["status"] in body,
-        "state_payment_status": facts["reference"] in body and "not recorded" in body,
-        "provide_document_plan": facts["document"] in body,
-        "apologize": "sorry" in body.lower(),
-        "answer_question": facts["answer"] in body,
-    }
-    for action in case["scenario"].get("actions", []):
-        if not checks.get(action, False):
-            hit("OBLIGATION_MISSING")
-    for _code, pattern in PROHIBITED[case["scenario"]["intent"]]:
-        if re.search(pattern, body, re.IGNORECASE):
-            hit("PROHIBITED_CLAIM")
-    return codes

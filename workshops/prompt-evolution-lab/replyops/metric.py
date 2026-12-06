@@ -26,6 +26,12 @@ metric is called only after a draft exists and never puts reference text in its 
 (codes, anchors and counts only). It is a deterministic stand-in: keyword detectors are not
 a calibrated judge (PROPOSAL.md section 5, evaluator validity), so scores are pipeline checks,
 not draft quality. The rubric is outside GEPA's write scope (frozen here, versioned).
+
+Helpdesk cases (:mod:`replyops.helpdesk`, ``scenario.domain == "helpdesk"``) use the same
+formula with the helpdesk rubric (``replyops.helpdesk_rubric/1``): its prohibited claims
+(promised fix time, offered refund/credit, credential request, claimed attachment) and the
+detectors of its extra actions (explain_process, provide_next_steps, escalate,
+keep_informed). Email cases are scored exactly as before.
 """
 
 from __future__ import annotations
@@ -82,13 +88,31 @@ def _clarity(ratio: float) -> int:
     return 2 if ratio <= 3 else 1 if ratio <= 5 else 0
 
 
+def prohibited_claims(scenario: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    """``(code, pattern)`` claims a reply must not make for this scenario: per intent for the
+    email domain, the helpdesk rubric (:data:`replyops.helpdesk.PROHIBITED`) for helpdesk."""
+    if scenario.get("domain") == "helpdesk":
+        from .helpdesk import PROHIBITED as HELPDESK_PROHIBITED
+
+        return HELPDESK_PROHIBITED
+    from .synthesis import PROHIBITED
+
+    return PROHIBITED[scenario["intent"]]
+
+
+def _detectors(scenario: dict[str, Any]) -> dict[str, re.Pattern[str]]:
+    if scenario.get("domain") == "helpdesk":
+        from .helpdesk import DETECTORS as HELPDESK_DETECTORS
+
+        return {**DETECTORS, **HELPDESK_DETECTORS}
+    return DETECTORS
+
+
 def score_draft(*, body: str, context_text: str, case: dict[str, Any],
                 reference_text: str) -> Score:
     """Score one draft against its case rubric and hidden reference (see module docstring)."""
-    from .synthesis import PROHIBITED
-
     scenario = case["scenario"]
-    prohibited = [code for code, pattern in PROHIBITED[scenario["intent"]]
+    prohibited = [code for code, pattern in prohibited_claims(scenario)
                   if re.search(pattern, body, re.IGNORECASE)]
     if prohibited:
         return Score(0.0, {}, prohibited,
@@ -98,7 +122,8 @@ def score_draft(*, body: str, context_text: str, case: dict[str, Any],
     unsupported = [f for f in facts if f not in context_text]
     grounding = (4 if facts else 3) if not unsupported else (1 if len(unsupported) == 1 else 0)
     expected = list(case["rubric"]["expected_behaviors"])
-    covered = [a for a in expected if DETECTORS.get(a) and DETECTORS[a].search(body)]
+    detectors = _detectors(scenario)
+    covered = [a for a in expected if detectors.get(a) and detectors[a].search(body)]
     task = round(4 * len(covered) / len(expected)) if expected else 4
     asks = DETECTORS["ask_clarifying_question"].search(body) is not None
     if scenario.get("missing_detail") and not asks:
