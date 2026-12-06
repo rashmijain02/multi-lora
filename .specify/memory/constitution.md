@@ -1,5 +1,13 @@
 <!--
-Sync Impact Report
+Sync Impact Report (amendment)
+- Version: 1.0.0 -> 1.1.0 (MINOR: expanded guidance; nothing removed). Approved by the owner on
+  2026-12-06 for feature 002 slices B-D.
+- Changed: Delivery Constraints admit an internal Forgejo server (offline, loopback-only) to the
+  baseline. Principle VI: the single ingress service publishes ports, each bound to 127.0.0.1;
+  an in-IDE terminal is permitted only in the learner-workspace container.
+- Templates: no change required.
+
+Sync Impact Report (adoption)
 - Version: template (unversioned) -> 1.0.0 (initial adoption; MAJOR baseline)
 - Status: RATIFIED by the owner on 2026-12-05 (approved as written). Drafted by the
   implementation lead from existing repository rules.
@@ -64,7 +72,9 @@ operation, payload and revision, plus a durable receipt.
 
 ### VI. Least authority and loopback by default
 
-Services bind to loopback; only the single documented ingress is published. The browser
+Services bind to loopback; only the single documented ingress service publishes ports, each
+bound to `127.0.0.1`. An in-IDE terminal is permitted only inside the learner-workspace
+container, which has no egress, no secrets and no platform volumes. The browser
 cannot choose a command, executable, path, persona, profile or upstream; fixed actions map
 from curated IDs. Learner code, authoring agents, persona execution and the evaluator each
 get only their own volume and credentials. Secrets never reach the browser, project files,
@@ -88,7 +98,9 @@ workshop components rather than building competing prototypes. Preserve untracke
 ## Delivery Constraints
 
 - One trusted local learner. No classroom tenancy, hosted identity, enterprise control plane,
-  Coder, Forgejo or required LiteLLM in the baseline.
+  Coder or required LiteLLM in the baseline. An internal Forgejo server, offline and reachable
+  only on loopback, is part of the baseline (owner amendment 2026-12-06). Live models remain
+  opt-in through a single brokered route.
 - Distribution is Docker Compose with Linux containers. Supported host families are Windows
   Docker Desktop and Linux Docker Engine; each acceptance gate records the actual host.
 - Workshop documentation lives in `docs/<workshop-id>/`; runtime persona and policy inputs live
@@ -114,4 +126,4 @@ principle; PATCH: wording) and an updated Sync Impact Report. Every plan's Const
 evaluates each principle explicitly; an exception must be justified in that plan's
 Complexity Tracking and approved by the owner.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-05 | **Last Amended**: 2026-12-05
+**Version**: 1.1.0 | **Ratified**: 2026-12-05 | **Last Amended**: 2026-12-06

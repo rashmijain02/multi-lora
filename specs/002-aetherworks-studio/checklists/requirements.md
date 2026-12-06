@@ -11,7 +11,7 @@
 ## Requirement completeness
 
 - [x] No unresolved clarification placeholders. Unselected live vendor/endpoint is explicitly deferred to the live-sandbox gate.
-- [x] FR-201 through FR-212 include observable acceptance evidence.
+- [x] FR-201 through FR-213 include observable acceptance evidence.
 - [x] SC-201 through SC-206 measure elapsed time, task completion, integrity, safety, approval effects or accessibility rather than component presence alone.
 - [x] Acceptance covers success, denial, interruption, stale revision, reset, duplicate request and unknown external outcome.
 - [x] Offline preparation, live dependencies, out-of-scope capabilities and feature 001 dependency are explicit.

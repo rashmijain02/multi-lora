@@ -1,6 +1,7 @@
 # Feature specification: AetherWorks Studio
 
 **Feature:** 002 | **Date:** 2026-12-05 | **Status:** specified for planning; not shipped.
+**Amendments:** 2026-12-06, owner decision: (1) an internal Git system, **Forgejo**, is part of the Studio stack (FR-213); starters are immutable repositories, each learner copy is its own repository and each saved revision is a real commit SHA. (2) Live models for slice C go only through the owner's LiteLLM proxy on the host, with an owner-supplied scoped key. (3) Slice D delivers to a local mock destination inside the stack; the live external-platform gate stays explicitly unverified.
 **Baseline:** [interactive layout](../../docs/Playground/ux-product-layout-spec.html) · [design companion](../../docs/Playground/UX-PRODUCT-LAYOUT-SPEC.md).
 
 One learner takes a requirement from a demo brief to a changed project, a verified rehearsal and an explicitly authorized handoff, on their own computer. The learner should always be able to answer: *What am I editing? What actually ran? What would leave my machine?*
@@ -63,10 +64,13 @@ Missing assets on a cold disconnected host: show preparation steps, not a spinne
 | FR-210 | Separate stop, resume, scoped rehearsal reset and confirmed deletion. | Two saved projects and prior results survive reset of one fixture; cancelled deletion removes nothing. |
 | FR-211 | Keep every primary journey keyboard-operable and usable in both themes and narrow layouts. | Walk navigation, split, filter, approval and recovery without pointer; focus returns to trigger. |
 | FR-212 | Show local readiness, optional-service and quota states truthfully. | Disconnect model, IDE, telemetry and connector separately; affected action explains recovery, unaffected functions remain available. |
+| FR-213 | Keep starters and learner copies in an internal Git system (Forgejo) inside the stack: starters are immutable repositories the learner can only read; each learner copy is its own repository recording its source starter and starter commit; each saved revision is a real commit whose SHA is the revision identifier. Only the Studio's explicit save or keep action writes a copy's main branch. Works with the network disconnected. | Create two copies of one starter, save in each, restart: each copy's history in Forgejo shows its own commits; the starter repository is unchanged and refuses learner pushes; the Studio's revision id equals the copy's head commit SHA; a direct push to a copy's `main` by the learner account is refused. |
 
 ### Key Entities
 
 Workshop → exercise → starter → learner copy → saved revision. A **brief** belongs to the copy; a saved revision captures its criteria. A **run** binds revision, fixture, persona, mode and native job. A **check** references a frozen run/draft or preview and its grader. An **approval** binds subject, destination, operation and payload; a **receipt** describes a handoff attempt, not a grade or a mail action. Never equate a mutable project name with a revision identifier.
+
+**Internal Git (FR-213):** a **starter repository** is immutable for the learner; a **learner copy** is a separate repository (not a fork) created from a recorded starter commit; a **saved revision** is a commit on the copy's protected `main` and its commit SHA is the revision id. The brief and criteria live in the Studio's ledger and are snapshotted per revision; Git history alone is not the source of a brief.
 
 ## Success Criteria
 
@@ -79,4 +83,4 @@ Workshop → exercise → starter → learner copy → saved revision. A **brief
 
 ## Assumptions
 
-One trusted local operator; preparation may download pinned, redistributable assets. No shared classroom, arbitrary shell-from-catalog, public Git deployment, hosted identity, GPU training or enterprise spend service prerequisite. Technical choices and exact layout belong in the design companion. The external target/vendor, approved model and credentials are release-specific decisions before live testing, not prerequisites for offline acceptance. Metadata-only record delivery is the first connector contract, not authorization to contact any platform.
+One trusted local operator; preparation may download pinned, redistributable assets. No shared classroom, arbitrary shell-from-catalog, public or externally reachable Git deployment, hosted identity, GPU training or enterprise spend service prerequisite. An internal, loopback-only Forgejo inside the stack is in scope (FR-213, owner amendment 2026-12-06); it requires no external account. Technical choices and exact layout belong in the design companion. The external target/vendor, approved model and credentials are release-specific decisions before live testing, not prerequisites for offline acceptance. Metadata-only record delivery is the first connector contract, not authorization to contact any platform.
