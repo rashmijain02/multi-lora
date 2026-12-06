@@ -131,6 +131,14 @@ def build_sidecar_env(base: dict[str, str], *, state_dir: Path) -> dict[str, str
     return env
 
 
+def replyops_sidecar_env(sidecar_env: dict[str, str]) -> dict[str, str]:
+    """Workshop 2's PERSONADESK_STATE_DB must not silently become the ReplyOps ledger; the
+    ledger comes only from --replyops-state-db or the sidecar's <home>/state default."""
+    env = dict(sidecar_env)
+    env.pop("PERSONADESK_STATE_DB", None)
+    return env
+
+
 def replyops_sidecar_cmd(profile: str, *, home: str | None = None,
                          state_db: str | None = None, lab: Path = RO_LAB) -> list[str]:
     """The read-only ReplyOps sidecar, run with the workshop's own environment (it needs the
@@ -264,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
             procs.append(spawn(
                 replyops_sidecar_cmd(args.replyops_profile, home=args.replyops_home,
                                      state_db=args.replyops_state_db),
-                cwd=RO_LAB, env=sidecar_env))
+                cwd=RO_LAB, env=replyops_sidecar_env(sidecar_env)))
         procs.append(spawn(
             [str(webui_python), "server.py"], cwd=WEBUI_DIR,
             env=build_webui_env(base, state_dir=state_dir, password=password, port=args.port)))

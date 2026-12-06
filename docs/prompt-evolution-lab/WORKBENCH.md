@@ -34,7 +34,7 @@ revise, correct, promote or send controls: those stay on the `replyops` CLI.
 | token-v1 header required on every data route (503 before consent, 401 when wrong, rotation picked up) | `test_token_is_required`, `test_absent_token_file_is_503_and_rotation_is_picked_up` |
 | `GET` only; `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `HEAD`, `TRACE` get 405 | `test_write_methods_are_refused` |
 | `Cache-Control: no-store`, `nosniff` and a `default-src 'none'` CSP on every response | `test_every_response_is_no_store` |
-| Registry and ledger opened read-only (`mode=ro`, `query_only`); no file in the home is created or changed; no audit write, re-pin or handle-key read | `test_registry_and_ledger_are_opened_read_only`, `test_read_only_workspace_refuses_writes`, `test_missing_registry_is_503_and_nothing_is_created` |
+| Registry and ledger opened read-only (`mode=ro`, `query_only`); no data is written (SQLite may recreate a WAL ledger's `-wal`/`-shm` coordination files); no audit write, re-pin or handle-key read | `test_registry_and_ledger_are_opened_read_only`, `test_read_only_workspace_refuses_writes`, `test_missing_registry_is_503_and_nothing_is_created` |
 | Only a pinned operator of the account (the OS user running the sidecar) gets data | `test_operator_outside_the_pinned_allowlist_is_403` |
 | Lists never carry source or draft text; the detail view carries draft text but no source bodies | `test_lists_never_carry_source_or_draft_text`, `test_job_detail_has_revision_chain_reviews_and_draft_text` |
 | Source text only in the context view, cut off at the target; refused once the source changed | `test_context_view_is_point_in_time`, `test_context_of_a_changed_source_is_refused` |

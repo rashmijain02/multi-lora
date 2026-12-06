@@ -36,3 +36,8 @@ def test_sidecar_ports_match_the_combined_manifest():
     assert origins == {"workshop-hub": f"http://127.0.0.1:{sw.HUB_PORT}",
                        "personadesk": f"http://127.0.0.1:{sw.PD_PORT}",
                        "replyops": f"http://127.0.0.1:{sw.RO_PORT}"}
+
+
+def test_replyops_sidecar_does_not_inherit_the_personadesk_ledger():
+    env = sw.replyops_sidecar_env({"PERSONADESK_STATE_DB": "w2.db", "KEEP": "1"})
+    assert "PERSONADESK_STATE_DB" not in env and env["KEEP"] == "1"

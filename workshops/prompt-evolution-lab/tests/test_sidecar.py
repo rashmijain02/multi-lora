@@ -392,3 +392,35 @@ def test_default_home_does_not_create_anything(tmp_path):
     target = tmp_path / "not-yet"
     assert sidecar.default_home({"REPLYOPS_HOME": str(target)}) == target
     assert not target.exists()
+
+
+def test_an_unexpected_error_is_a_content_free_500(server, monkeypatch):
+    def boom(self):
+        raise ValueError("private detail that must not leak")
+    monkeypatch.setitem(sidecar.ROUTES, "/v1/imports", ("imports", boom))
+    status, body, _, raw = call(server[0], "/v1/imports")
+    assert status == 500 and body == {"error": "internal error"}
+    assert b"private detail" not in raw
+
+
+def test_unreadable_token_file_is_503(server):
+    srv, _, token_file = server
+    token_file.unlink()
+    token_file.mkdir()
+    status, _, _, _ = call(srv, "/v1/overview")
+    assert status == 503
+
+
+def test_audit_lists_only_this_accounts_events(server, home):
+    db = sqlite3.connect(home / "registry.db")
+    columns = [r[1] for r in db.execute("PRAGMA table_info(audit)")]
+    row = {c: None for c in columns if c != "event_id"}
+    row.update(at="2026-01-01T00:00:00Z", actor="someone-else", action="config_pin",
+               subject="other", outcome="pinned", simulated=0)
+    db.execute(f"INSERT INTO audit ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+               list(row.values()))
+    db.commit()
+    db.close()
+    status, body, _, _ = call(server[0], "/v1/audit")
+    assert status == 200
+    assert all(event["actor"] != "someone-else" for event in body["audit"])

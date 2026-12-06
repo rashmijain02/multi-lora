@@ -127,8 +127,15 @@ def default_home(env: dict[str, str] | None = None) -> Path:
     return Path(value).expanduser() if value else LAB_ROOT / "artifacts" / "replyops"
 
 
+class OperatorDenied(Exception):
+    """The OS user running the sidecar is not a pinned operator of the account."""
+
+
 def connect_read_only(db: Path) -> sqlite3.Connection:
-    """Open an existing SQLite file read-only; never creates it."""
+    """Open an existing SQLite file read-only; never creates it and writes no data.
+
+    For a WAL-mode database (the PersonaDesk ledger) SQLite may still create its ``-wal`` and
+    ``-shm`` coordination files beside it; they carry no content written by the sidecar."""
     if not db.is_file():
         raise Unavailable("database not found")
     conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5,
@@ -532,7 +539,7 @@ class ReplyOpsData:
     def audit(self) -> list[dict[str, Any]]:
         rows = self.ws.conn.execute(
             "SELECT event_id, at, actor, action, subject, outcome, code, simulated FROM audit"
-            " WHERE account_id = ? OR account_id IS NULL ORDER BY event_id DESC LIMIT ?",
+            " WHERE account_id = ? ORDER BY event_id DESC LIMIT ?",
             (self.account_id, AUDIT_LIMIT)).fetchall()
         return [{**dict(r), "simulated": bool(r["simulated"])} for r in rows]
 
@@ -609,7 +616,7 @@ class SidecarHandler(BaseHTTPRequestHandler):
     def _authorised(self) -> bool:
         try:
             expected = self.config.token_file.read_text(encoding="utf-8").strip()
-        except FileNotFoundError:
+        except OSError:  # absent, unreadable, or not a file
             self._send(HTTPStatus.SERVICE_UNAVAILABLE,
                        {"error": "sidecar token not provisioned; grant proxy consent for "
                                  "'replyops' in WebUI Settings -> Extensions"})
@@ -637,7 +644,7 @@ class SidecarHandler(BaseHTTPRequestHandler):
             status, payload = HTTPStatus.NOT_FOUND, {"error": str(exc)}
         except Unavailable as exc:
             status, payload = HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
-        except PermissionError:
+        except OperatorDenied:
             status, payload = HTTPStatus.FORBIDDEN, {
                 "error": "the OS user running the sidecar is not a pinned operator of this "
                          "account"}
@@ -646,6 +653,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             status, payload = HTTPStatus.SERVICE_UNAVAILABLE, {"error": "registry busy or "
                                                                         "unreadable; retry"}
+        except Exception:  # noqa: BLE001 - never drop the connection or print a traceback
+            status, payload = HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"}
         self._send(status, payload)
 
     def _dispatch(self, path: str) -> tuple[int, dict[str, Any]]:
@@ -694,7 +703,7 @@ class _DataScope:
         try:
             authorize_operator(ws.operators, config.principal, account.account_id)
         except ReplyOpsError:
-            raise PermissionError from None
+            raise OperatorDenied from None
         store = None
         try:
             ledger = connect_read_only(config.ledger)
