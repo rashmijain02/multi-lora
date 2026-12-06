@@ -1,0 +1,10 @@
+# Test-only override (quickstart step 14): restart the runner with a fake-worker failure mode.
+# Used only by run_acceptance.py, never in a learner start:
+#   STUDIO_TEST_FAKE_HERMES_MODE=error|sleep docker compose -f ux-workspace/studio/compose.yaml \
+#     -f ux-workspace/studio/acceptance/compose.runner-mode.yaml up -d --no-deps --force-recreate runner
+# The runner (T-A12) passes this value to the worker as FAKE_HERMES_MODE. compose.yaml never
+# sets it, so a learner start has no failure mode.
+services:
+  runner:
+    environment:
+      STUDIO_TEST_FAKE_HERMES_MODE: ${STUDIO_TEST_FAKE_HERMES_MODE:?set to error or sleep}

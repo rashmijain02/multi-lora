@@ -133,9 +133,13 @@ class PersonaData:
             params.append(job_id)
         return conn.execute(sql + " ORDER BY d.created_at DESC, j.job_id", params).fetchall()
 
-    def drafts(self) -> list[dict[str, Any]]:
+    def drafts(self, job_id: str | None = None) -> list[dict[str, Any]]:
+        if job_id is not None and not JOB_ID_RE.match(job_id):
+            raise NotFound("Unknown job.")
         with closing(self._connect()) as conn:
-            rows = self._awaiting(conn, None)
+            rows = self._awaiting(conn, job_id)
+        if job_id is not None and not rows:
+            raise NotFound("Unknown job.")
         out = []
         for r in rows:
             item = dict(r)
@@ -216,7 +220,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
             elif url.path == "/v1/queue":
                 payload = {"persona": self.config.persona, "jobs": data.queue()}
             elif url.path == "/v1/drafts":
-                payload = {"persona": self.config.persona, "drafts": data.drafts()}
+                job_id = (parse_qs(url.query).get("job_id") or [None])[0]
+                payload = {"persona": self.config.persona, "drafts": data.drafts(job_id)}
             elif url.path == "/v1/evidence":
                 job_id = (parse_qs(url.query).get("job_id") or [None])[0]
                 payload = {"persona": self.config.persona, "evidence": data.evidence(job_id)}

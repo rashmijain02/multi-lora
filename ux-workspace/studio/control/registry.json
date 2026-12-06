@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "_comment": "Curated Studio exercises. Only these IDs can start a run; the browser never names a command, path, persona, profile or fixture. starter_revision is null here on purpose: it is read from the release inventory written by ux-workspace/studio/scripts/prepare.py.",
+  "exercises": [
+    {
+      "exercise_id": "priya-review",
+      "workshop_id": "personal-agent-multilora",
+      "title": "Support Triage: Priya's escalation reply",
+      "summary": "Run fixture priya-001 through the real PersonaDesk driver with the deterministic fake controller and template writer, then review the stored draft and its policy evidence read-only.",
+      "kind": "live-demo",
+      "persona_id": "priya-raman-support",
+      "fixture_id": "priya-001",
+      "profile": "pd-priya",
+      "task": "draft_reply",
+      "runnable": true,
+      "starter_revision": null,
+      "capabilities": ["rehearsal-run", "read-only-review"],
+      "starter_inputs": [
+        "fixtures/priya-raman-support/priya-001.json",
+        "policies",
+        "profiles/pd-priya",
+        "config/persona_permissions.json",
+        "scripts/fake_hermes.py"
+      ]
+    }
+  ]
+}

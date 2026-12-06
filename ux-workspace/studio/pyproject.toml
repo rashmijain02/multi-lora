@@ -1,0 +1,18 @@
+# Tooling only: the Studio control services are stdlib-only at runtime. The runner imports the
+# Workshop 2 package (hermes_plugin), so tests run in Workshop 2's environment, from the
+# repository root:
+#   workshops/personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests -q
+#   workshops/personal-agent-multilora/.venv/Scripts/python.exe -m ruff check ux-workspace/studio
+[project]
+name = "aetherworks-studio-control"
+version = "0.1.0"
+description = "AetherWorks Studio control plane: run ledger, runner service and control sidecar"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

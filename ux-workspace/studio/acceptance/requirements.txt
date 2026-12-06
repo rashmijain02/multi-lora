@@ -1,0 +1,4 @@
+# Acceptance harness only (installed from the offline wheelhouse; see images/acceptance.Dockerfile).
+# playwright must equal the base image tag (v1.57.0) so the bundled browsers match.
+playwright==1.57.0
+pytest==9.1.1

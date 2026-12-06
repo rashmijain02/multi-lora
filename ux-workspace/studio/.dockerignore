@@ -1,0 +1,10 @@
+# Build context ux-workspace/studio (ingress and acceptance images). Allowlist: only what those
+# two Dockerfiles copy. The review and runner images use staged contexts under .state/build
+# with their own images/<name>.Dockerfile.dockerignore.
+*
+!images/ingress.py
+!acceptance/
+acceptance/**/__pycache__
+acceptance/**/*.pyc
+acceptance/.ruff_cache
+acceptance/.pytest_cache

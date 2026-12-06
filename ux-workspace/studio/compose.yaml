@@ -1,0 +1,197 @@
+# AetherWorks Studio, slice A (specs/002-aetherworks-studio; research R6, R7, R8).
+#
+# Run from the repository root (paths below are relative to this file):
+#   python ux-workspace/studio/scripts/prepare.py        # online, once: wheels, images, inventory
+#   python ux-workspace/studio/scripts/preflight.py      # offline check; never pulls or builds
+#   docker compose -f ux-workspace/studio/compose.yaml up -d --pull never --no-build
+#   python ux-workspace/studio/scripts/show_login.py     # local WebUI password for the learner
+#   python ux-workspace/studio/acceptance/run_acceptance.py                       # user-path acceptance
+#
+# Images are built only by prepare.py (it stages the review/runner contexts under
+# .state/build from an explicit allowlist and fills .state/wheelhouse). A learner start never
+# builds or pulls. The release inventory (.state/release/inventory.json, git-ignored) is
+# bind-mounted read-only into review and runner; a missing inventory makes `up` fail instead of
+# guessing a starter revision.
+#
+# Topology
+#   ingress  the ONLY service on a non-internal network; publishes 127.0.0.1:8787 and forwards
+#            TCP to review:8787. Nothing else has a host port.
+#   review   WebUI + Hub/Workbench/control sidecars (images/review_supervisor.py, one UID each).
+#            studio-internal only (no egress route). PersonaDesk state and the control secret
+#            are mounted read-only; no ledger.
+#   runner   Workshop 2 package + runner service. studio-internal only. Sole writer of
+#            PersonaDesk state and the run ledger; generates the control service token.
+#   Start order: runner (healthy) -> review (healthy) -> ingress.
+#   acceptance (profile "acceptance")   Playwright + pytest, shares ingress's network namespace
+#            so the browser uses http://127.0.0.1:8787 exactly as a learner does. Test-only
+#            read-only mounts of the state volumes.
+#   dind, linux-engine-acceptance (profile "linux-engine")   nested Linux Docker Engine (R7).
+
+name: aetherworks-studio
+
+networks:
+  studio-publish: {}          # ingress only; needed to publish a host port
+  studio-internal:
+    internal: true            # review and runner: no route outside this network
+  linux-engine:
+    internal: true            # dind control channel; never published
+
+volumes:
+  personadesk-state: {}       # native PersonaDesk SQLite (WAL) + artifacts/locks; writer: runner
+  playground-state: {}        # run ledger SQLite; writer: runner; never mounted in review
+  control-secret: {}          # control service token; written by runner, read by studio-ctl
+  webui-state: {}             # WebUI password, login/consent/token-v1 files; writer: review
+  dind-data: {}               # inner engine storage for the linux-engine profile
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+
+x-inventory: &inventory
+  type: bind
+  source: ./.state/release/inventory.json
+  target: /opt/studio/release/inventory.json
+  read_only: true
+  bind: {create_host_path: false}
+
+services:
+  runner:
+    <<: *hardening
+    build:
+      context: ./.state/build/runner
+      dockerfile: ../../../images/runner.Dockerfile
+      additional_contexts:
+        wheelhouse: ./.state/wheelhouse/runner
+    image: aetherworks-studio/runner:slice-a
+    init: true
+    networks: [studio-internal]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - personadesk-state:/var/lib/studio/personadesk-state
+      - playground-state:/var/lib/studio/playground-state
+      - control-secret:/run/studio/control-secret
+      - *inventory
+    healthcheck:
+      # Healthy = runner answers AND the PersonaDesk WAL index exists, so read-only readers in
+      # review can open the database (see images/runner_entrypoint.py).
+      test: ["CMD", "python", "-I", "/opt/studio/ux-workspace/studio/images/healthcheck.py", "8780",
+             "/var/lib/studio/personadesk-state/pd-priya.db-shm"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 1s
+
+  review:
+    <<: *hardening
+    build:
+      context: ./.state/build/review
+      dockerfile: ../../../images/review.Dockerfile
+      additional_contexts:
+        wheelhouse: ./.state/wheelhouse/webui
+        vendor: ./.state/vendor/npm
+    image: aetherworks-studio/review:slice-a
+    init: true
+    depends_on:
+      runner: {condition: service_healthy}
+    networks: [studio-internal]
+    # The supervisor starts as root only to prepare webui-state and drop each service to its
+    # own UID; every service process runs unprivileged.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - personadesk-state:/var/lib/studio/personadesk-state:ro
+      - control-secret:/run/studio/control-secret:ro
+      - webui-state:/var/lib/studio/webui-state
+      - *inventory
+    healthcheck:
+      test: ["CMD", "python", "-I", "/opt/studio/ux-workspace/studio/images/healthcheck.py",
+             "8787", "8766", "8765", "8767"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 120s
+      start_interval: 1s
+
+  ingress:
+    <<: *hardening
+    build: {context: ., dockerfile: images/ingress.Dockerfile}
+    image: aetherworks-studio/ingress:slice-a
+    depends_on:
+      review: {condition: service_healthy}
+    environment:
+      STUDIO_INGRESS_TARGET: review:8787
+    networks: [studio-publish, studio-internal]
+    ports:
+      - "127.0.0.1:8787:8787"
+    cap_drop: [ALL]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c",
+             "import socket; socket.create_connection(('127.0.0.1', 8787), 2).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+      start_interval: 1s
+
+  acceptance:
+    profiles: [acceptance]
+    build:
+      context: .
+      dockerfile: images/acceptance.Dockerfile
+      additional_contexts:
+        wheelhouse: ./.state/wheelhouse/acceptance
+    image: aetherworks-studio/acceptance:slice-a
+    network_mode: "service:ingress"
+    ipc: host                 # Chromium shared memory (Playwright guidance)
+    environment:
+      STUDIO_BASE_URL: http://127.0.0.1:8787
+      STUDIO_UP_STARTED_AT: ${STUDIO_UP_STARTED_AT:-}
+      STUDIO_ACCEPTANCE_PHASE: ${STUDIO_ACCEPTANCE_PHASE:-main}
+      STUDIO_PERSONADESK_DB: /mnt/personadesk-state/pd-priya.db
+      STUDIO_LEDGER_DB: /mnt/playground-state/ledger.sqlite3
+      STUDIO_WEBUI_PASSWORD_FILE: /mnt/webui-state/webui-password.txt
+      STUDIO_RESULTS_DIR: /results
+    volumes:
+      - personadesk-state:/mnt/personadesk-state:ro
+      - playground-state:/mnt/playground-state:ro
+      - webui-state:/mnt/webui-state:ro
+      - ${STUDIO_RESULTS_HOST_DIR:-./.state/acceptance}:/results
+
+  # Linux Docker Engine family, nested in Docker Desktop's VM (research R7). Privileged is
+  # required by dind and was approved by the owner. TLS is off because the daemon socket is
+  # reachable only on the internal "linux-engine" network; no port is published. The tag is
+  # pinned; prepare.py records its digest in the release inventory.
+  dind:
+    profiles: [linux-engine]
+    image: docker:29.10.1-dind
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    command: ["dockerd", "--host=unix:///var/run/docker.sock", "--host=tcp://0.0.0.0:2375"]
+    networks: [linux-engine]
+    volumes:
+      - dind-data:/var/lib/docker
+      - .:/studio:ro
+      - ${STUDIO_DIND_RESULTS_DIR:-./.state/acceptance-linux-engine}:/results-out
+
+  # TODO(T-A41): run the whole acceptance inside the dind engine from a container. Until then
+  # the host wrapper drives dind directly:
+  #   python ux-workspace/studio/acceptance/run_acceptance.py --engine linux-engine
+  linux-engine-acceptance:
+    profiles: [linux-engine]
+    image: docker:29.10.1-dind
+    depends_on:
+      dind: {condition: service_started}
+    networks: [linux-engine]
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        echo 'linux-engine-acceptance is a TODO stub (T-A05). Use:
+        python ux-workspace/studio/acceptance/run_acceptance.py --engine linux-engine' >&2;
+        exit 2
