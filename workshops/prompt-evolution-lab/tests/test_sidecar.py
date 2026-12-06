@@ -632,3 +632,138 @@ def test_conversion_detail_shows_spec_fictional_gates_and_source_and_blocks_seal
         srv.shutdown()
         srv.server_close()
 
+
+# ---- W4: rendering safety and comprehensive sealed-test isolation --------------------------
+def test_panel_js_uses_text_content_only_no_inner_html_or_content_links():
+    import re
+    import shutil
+    import subprocess
+
+    repo = Path(__file__).resolve().parents[3]
+    js_path = repo / "external" / "hermes-webui" / "extensions" / "replyops" / "replyops.js"
+    src = js_path.read_text(encoding="utf-8")
+    # Strip block and line comments before checking for unsafe DOM sinks.
+    no_comments = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    no_comments = re.sub(r"//[^\n]*", "", no_comments)
+    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write",
+                      "eval(", "new Function", "setAttribute('href'", 'setAttribute("href"',
+                      "href:", "javascript:"):
+        assert forbidden not in no_comments, f"Unsafe DOM sink in replyops.js: {forbidden}"
+    assert "node.textContent" in no_comments
+
+    # Verify in Node that rendering an HTML/XSS payload via textContent escapes it as text.
+    node = shutil.which("node")
+    if node:
+        script = (
+            "const payload = '<img src=x onerror=alert(1)><script>alert(1)</script>';\n"
+            "const escapeHtml = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')"
+            ".replace(/>/g,'&gt;').replace(/\"/g,'&quot;');\n"
+            "class FakeNode { constructor(t){ this.tag=t; this._text=''; this.children=[]; }"
+            " set textContent(v){ this._text=String(v); }"
+            " get textContent(){ return this._text; }"
+            " setAttribute(){}"
+            " appendChild(c){ this.children.push(c); }"
+            " toHTML(){ return '<'+this.tag+'>'+escapeHtml(this._text)"
+            "+this.children.map(c=>c.toHTML()).join('')+'</'+this.tag+'>'; } }\n"
+            "const pre = new FakeNode('pre');\n"
+            "pre.textContent = payload;\n"
+            "const out = pre.toHTML();\n"
+            "if (out.includes('<script>') || out.includes('<img ')) process.exit(1);\n"
+            "if (!out.includes('&lt;script&gt;') || !out.includes('&lt;img ')) process.exit(2);\n"
+        )
+        res = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+
+
+def test_html_payload_in_email_has_safe_headers_and_stays_data(ws, store, home, tmp_path):
+    xss = "<img src=x onerror=alert(1)><script>alert(1)</script>"
+    rows = rows_with_future_reply()
+    for row in rows:
+        if row["Message-ID"] == TARGET:
+            row["Subject"] = f"Help {xss}"
+            row["Body"] = f"Body with {xss} inside."
+    _, receipt = import_csv(ws, rows)
+    drafted = drafting.draft_reply(ws, store, principal="alice", account_id=DEMO,
+                                   dataset_id=receipt["dataset_id"], thread_id=THREAD_ROOT,
+                                   message_id=TARGET)
+    store.conn.close()
+    srv, _ = start(home.resolve(), tmp_path, state_db=tmp_path / "state.db")
+    try:
+        for path in (
+            f"/v1/imports/{receipt['dataset_id']}/messages",
+            "/v1/jobs",
+            f"/v1/jobs/{drafted['job_id']}/context",
+        ):
+            status, body, headers, _ = call(srv, path)
+            assert status == 200, path
+            assert headers["Content-Type"].startswith("application/json")
+            assert headers["Cache-Control"] == "no-store"
+            assert headers["X-Content-Type-Options"] == "nosniff"
+            assert headers["Content-Security-Policy"].startswith("default-src 'none'")
+            assert call(srv, path, token=None)[0] == 401
+            assert call(srv, path, method="POST")[0] == 405
+            assert xss in json.dumps(body)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_sealed_test_content_never_appears_in_any_route(home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    from replyops import evaluation, optimizer, replay
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+        dev_rpl = replay.replay(lws, principal="alice", account_id=DEMO, dataset_id=data.dev)
+        sealed_rpl = replay.replay(lws, principal="bob", account_id=DEMO, dataset_id=data.sealed,
+                                   sealed_evaluation=True)
+        job = optimizer.optimize(lws, principal="alice", account_id=DEMO)
+        evaluation.evaluate(lws, principal="bob", account_id=DEMO,
+                            job_id=job["job_id"], dataset_id=data.sealed)
+        convs = {
+            r["scope"]: r["conversion_id"]
+            for r in lws.conn.execute("SELECT conversion_id, scope FROM conversions").fetchall()
+        }
+        key = lws.handle_key().hex()
+    finally:
+        lws.close()
+    sealed_needles = []
+    for name in ("messages.jsonl", "references.jsonl"):
+        for path in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/{name}"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                m = item.get("message", item)
+                if isinstance(m, dict) and m.get("body_text"):
+                    sealed_needles.append(m["body_text"])
+    assert sealed_needles
+    all_routes = (
+        *DATA_ROUTES,
+        f"/v1/imports/{data.sealed}/messages",
+        f"/v1/learning/snapshots/{data.sealed_snapshot}/messages",
+        f"/v1/learning/conversions/{convs['sealed_test']}",
+        f"/v1/learning/replays/{sealed_rpl['replay_id']}",
+        f"/v1/learning/replays/{dev_rpl['replay_id']}",
+        f"/v1/learning/conversions/{convs['development']}",
+        f"/v1/learning/snapshots/{data.dev_snapshot}/messages",
+    )
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        for path in all_routes:
+            status, _, headers, raw = call(srv, path)
+            assert status == 200, path
+            assert headers["Cache-Control"] == "no-store"
+            text = raw.decode("utf-8")
+            assert key not in text, path
+            for needle in sealed_needles:
+                assert needle not in text, (path, needle)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
