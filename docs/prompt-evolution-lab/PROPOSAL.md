@@ -4,9 +4,10 @@
 
 ReplyOps is a proposed reusable framework that anyone can run against their own authorized
 email history, starting with CSV, JSON, or JSONL exports and extending through source adapters.
-It builds and revises reply drafts on synthetic counterparts of authorized history, replays
-those conversations without future-information leakage, and proposes improvements from
-consented corrections; real/default input must be converted before any downstream use.
+It builds and revises reply drafts (from real imported mail in production mode, or from
+approved synthetic data), replays approved synthetic conversations without future-information
+leakage, and proposes improvements from consented corrections; real/default input must be
+converted before any learning use.
 Hermes orchestrates the workflow through PersonaDesk from the first phase; DSPy structures
 drafting and GEPA improves selected instructions behind bounded tools, with independent
 evaluation and human approval controlling promotion.
@@ -15,10 +16,15 @@ isolation, governed data access, release evidence, and operational reliability.
 This is a rigorous platform/workshop proposal, not an implemented product or a claim that
 private email data, model integrations, or automatic sending have been tested.
 
-Scope of the core design: drafts are produced only for approved synthetic counterparts of
-imported mail. Drafting replies to real incoming mail, projecting drafts into a real mailbox,
-and shadow/canary runs on live traffic require a separate future real-mail drafting design
-and are out of scope for phases 0-5.
+Scope of the core design. Two modes (owner decision 2026-12-05): **production drafting** may
+use the account's real imported mail directly with any configured model (local or hosted; this
+repository wires only the offline fake LM) and needs no extra consent step; drafts stay unsent
+and human-reviewed. **Learning** (training, optimization, evaluation, replay datasets,
+feedback) always goes through the default-real -> conversion -> approved-synthetic guardrails
+unless input is explicitly declared synthetic and approved, and nothing drafted from real mail
+(nor its revisions or corrections) is learning material. Projecting drafts into a real mailbox
+(a connector), shadow/canary runs on live traffic and any sending require a separate future
+design and are out of scope for phases 0-5.
 
 ## 2. Assumptions & open questions
 
@@ -474,12 +480,15 @@ Do not silently drop cases, fabricate empty success drafts, or rerun only losing
 
 These are proposed ceilings, not verified provider capabilities. Do not assume one route's
 parameters work with another or convert UI model names into guessed API IDs. A local
-endpoint is an option, not proof of privacy or adequate hardware. Hosted endpoints receive
-only approved synthetic content, and only after explicit approval of the provider, data scope,
-and destination. Raw or unapproved source-derived content never leaves the local conversion boundary.
+endpoint is an option, not proof of privacy or adequate hardware. The production drafting model (local or hosted) may receive the account's real imported
+mail; the account owner chooses and configures it, and each draft records the model ID and
+whether it used the network. On learning paths, hosted endpoints receive only approved
+synthetic content, and only after explicit approval of the provider, data scope, and
+destination; raw or unapproved source-derived content never leaves the local conversion
+boundary on those paths.
 Raw source abstraction, source-versus-synthetic leak comparisons, and source-fidelity review
-remain inside the local conversion boundary. All downstream model calls receive approved
-synthetic material only, even when their endpoints are local. Do not silently restore
+remain inside the local conversion boundary. All learning-path model calls (synthesis verification, replay, optimization, reflection,
+evaluation) receive approved synthetic material only, even when their endpoints are local. Do not silently restore
 real identities or facts into generated output; that would require a separate future design.
 
 Bound complete interactive drafting by a proposed 30-second deadline (p95 target 15 seconds);

@@ -46,7 +46,7 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -1136,12 +1136,10 @@ def learning_eligible_snapshot(ws: Workspace, account_id: str, snapshot_id: str 
     return json.loads((directory / "manifest.json").read_bytes()).get("learning_eligible") is True
 
 
-def learning_cases(ws: Workspace, account_id: str) -> list[dict[str, Any]]:
-    """The single read path for converted learning cases (what Phase 4 may optimize on):
-    train/validation cases of approved, non-withdrawn development conversions with an intact,
-    learning-eligible snapshot, after the cross-import lineage contamination check. Sealed
-    test cases never appear here."""
-    out: list[dict[str, Any]] = []
+def _learning_sources(ws: Workspace, account_id: str) -> Iterable[tuple[Any, list[dict]]]:
+    """``(snapshot, learning cases)`` per approved, non-withdrawn development conversion with an
+    intact, learning-eligible snapshot, after the cross-import lineage contamination check.
+    Sealed-test conversions are never selected (``scope = 'development'``)."""
     for conv in ws.conn.execute(
             "SELECT * FROM conversions WHERE account_id = ? AND scope = 'development'"
             " AND status = 'approved' ORDER BY conversion_id", (account_id,)).fetchall():
@@ -1158,7 +1156,42 @@ def learning_cases(ws: Workspace, account_id: str) -> list[dict[str, Any]]:
         if problem is not None:
             raise ReplyOpsError(problem, "A learning case's source thread is assigned to "
                                 "another split elsewhere; nothing is returned.")
+        yield snapshot, cases
+
+
+def learning_cases(ws: Workspace, account_id: str) -> list[dict[str, Any]]:
+    """The single read path for converted learning cases (what Phase 4 may optimize on):
+    train/validation cases of approved, non-withdrawn development conversions with an intact,
+    learning-eligible snapshot, after the cross-import lineage contamination check. Sealed
+    test cases never appear here."""
+    out: list[dict[str, Any]] = []
+    for _snapshot, cases in _learning_sources(ws, account_id):
         out += cases
+    return out
+
+
+@dataclass(frozen=True)
+class LearningExample:
+    """One learning case with what the Phase 4 optimizer needs to run and score it: the
+    approved development snapshot (for the point-in-time context) and the case's hidden
+    synthetic reference reply (read only by the metric, never put in a prompt)."""
+
+    case: dict[str, Any]
+    snapshot: Any
+    reference: EmailMessage
+
+
+def learning_examples(ws: Workspace, account_id: str) -> list[LearningExample]:
+    """:func:`learning_cases` with their snapshots and hidden references: the same selection
+    (same function underneath), so the optimizer has no other route to converted data."""
+    out: list[LearningExample] = []
+    for snapshot, cases in _learning_sources(ws, account_id):
+        references = {r["reference_id"]: EmailMessage.from_dict(r["message"]) for r in (
+            json.loads(x) for x in load_snapshot_extra(
+                ws, snapshot, "references.jsonl", "references_digest"
+            ).decode("utf-8").splitlines() if x)}
+        out += [LearningExample(case=c, snapshot=snapshot, reference=references[c["reference_id"]])
+                for c in cases]
     return out
 
 

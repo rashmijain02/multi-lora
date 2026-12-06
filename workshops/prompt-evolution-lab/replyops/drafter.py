@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
+from dataclasses import dataclass
 from typing import Any
 
 from .errors import PermissionDenied, ReplyOpsError
@@ -24,6 +26,12 @@ from .records import EmailMessage, canonical_json, digest_json, sha256_bytes
 from .registry import Snapshot, Workspace, now
 
 SOURCE_TYPE = "replyops_snapshot"
+# Owner decision 2026-12-05 (two modes): production drafting may use a real import of the
+# account directly; learning paths (conversion, replay, feedback, optimization, evaluation)
+# stay synthetic-guarded. Real-import jobs use their own source type.
+SOURCE_TYPE_REAL = "replyops_real_import"
+SOURCE_TYPES = (SOURCE_TYPE, SOURCE_TYPE_REAL)
+MODES = {SOURCE_TYPE: ("synthetic", "synthetic"), SOURCE_TYPE_REAL: ("real", "production")}
 TASK = "draft_reply"
 WRITER = {"backend": "replyops-fake", "version": "1", "model": None, "network": False}
 BLOCKED_ACTIONS = ["send_email"]
@@ -55,6 +63,49 @@ def resolve_snapshot(ws: Workspace, account_id: str, dataset_id: str, *,
     if not allow_sealed and sealed_test_import(ws, dataset_id):
         raise ReplyOpsError("SEALED_TEST_RESTRICTED", SEALED_MESSAGE)
     return ws.load_snapshot(account_id, snapshot["snapshot_id"])
+
+
+@dataclass(frozen=True)
+class DraftSource:
+    """What a draft is made from: an approved synthetic snapshot, or (production mode) a real
+    import's private records. ``snapshot`` has the :class:`Snapshot` interface either way; for
+    a real import its ID is the import handle and its digest the records digest."""
+
+    snapshot: Snapshot
+    source_type: str
+
+    @property
+    def input_class(self) -> str:
+        return MODES[self.source_type][0]
+
+    @property
+    def mode(self) -> str:
+        return MODES[self.source_type][1]
+
+
+def resolve_draft_source(ws: Workspace, account_id: str, dataset_id: str) -> DraftSource:
+    """Production drafting input (never a learning path).
+
+    * a real import of the account (default or explicit real, quarantined) is drafted directly
+      from its private records (``mode: production``), unless it was withdrawn
+      (``SOURCE_WITHDRAWN``) or its stored records changed (``DIGEST_MISMATCH``);
+    * a synthetic import must be approved (``SYNTHETIC_DATA_NOT_READY`` for a pending
+      declaration or an unapproved conversion: those are learning-path artifacts awaiting the
+      second operator), and a sealed-test snapshot is refused (``SEALED_TEST_RESTRICTED``).
+    """
+    item = ws.get_import(dataset_id, account_id)
+    if item["input_class"] != "real":
+        return DraftSource(resolve_snapshot(ws, account_id, dataset_id), SOURCE_TYPE)
+    if "WITHDRAWN" in item["blocking_codes"]:
+        raise ReplyOpsError("SOURCE_WITHDRAWN", "This dataset was withdrawn; it is not drafted.")
+    try:
+        records = ws.read_private_records(item)
+    except OSError:
+        raise ReplyOpsError("SOURCE_MISSING",
+                            "The import's records are no longer stored.") from None
+    return DraftSource(Snapshot(snapshot_id=dataset_id, account_id=account_id,
+                                import_id=dataset_id, snapshot_digest=item["records_digest"],
+                                records=records), SOURCE_TYPE_REAL)
 
 
 def opaque_handle(prefix: str, snapshot: Snapshot, value: str, *, key: bytes) -> str:
@@ -95,10 +146,11 @@ def draft_thread(
     ws.authorize(principal, account_id, "fake_draft", dataset_id)
     account = ws.accounts.get(account_id)
     try:
-        snapshot = resolve_snapshot(ws, account_id, dataset_id)
+        source = resolve_draft_source(ws, account_id, dataset_id)
     except ReplyOpsError as exc:
         ws.audit(principal, account_id, "fake_draft", dataset_id, "denied", exc.code)
         raise
+    snapshot = source.snapshot
     messages = snapshot.thread(thread_id)
     if not messages:
         raise ReplyOpsError("UNKNOWN_THREAD", "No such thread in the approved snapshot.")
@@ -111,18 +163,21 @@ def draft_thread(
     job, created = store.create_job(
         source_key=f"replyops:{account_id}:{source_ref}:{TASK}", principal=principal,
         client_id=account_id, profile=account.hermes_profile, task=TASK, release_id=None,
-        source_type=SOURCE_TYPE, source_ref=source_ref, source_digest=snapshot.snapshot_digest)
+        source_type=source.source_type, source_ref=source_ref,
+        source_digest=snapshot.snapshot_digest)
     if job["status"] == "queued":
         store.transition(job["job_id"], "running")
         try:
             store.save_draft(
                 job_id=job["job_id"], client_id=account_id, body=fake_draft_text(target),
-                evidence=[{"kind": SOURCE_TYPE, "snapshot_id": snapshot.snapshot_id,
+                evidence=[{"kind": source.source_type, "snapshot_id": snapshot.snapshot_id,
                            "snapshot_digest": snapshot.snapshot_digest, "thread_id": thread_id,
                            "message_id": target.message_id,
                            "content_digest": target.content_digest}],
                 uncertainties=["Offline fake draft: placeholder text, not a real answer."],
-                blocked_actions=list(BLOCKED_ACTIONS), writer=dict(WRITER))
+                blocked_actions=list(BLOCKED_ACTIONS),
+                writer=dict(WRITER) if source.input_class == "synthetic" else {
+                    **WRITER, "input_class": source.input_class, "mode": source.mode})
             job = store.transition(job["job_id"], "awaiting_review")
         except Exception:
             store.transition(job["job_id"], "failed", error="fake drafter failed")
@@ -135,12 +190,23 @@ def draft_thread(
 # operator review view.
 WRITER_RECEIPT_FIELDS = ("backend", "version", "model", "program", "program_version", "lm",
                          "lm_version", "dspy", "network", "input_snapshot_digest",
-                         "context_digest")
+                         "context_digest", "program_digest", "program_release")
 
 
 def job_snapshot_problem(ws: Workspace, job: dict[str, Any]) -> str | None:
-    """Integrity of the snapshot a job was drafted from (``None`` when still as approved)."""
+    """Integrity of the snapshot a job was drafted from (``None`` when still as approved).
+    For a production draft of a real import: the import still exists, is real and not
+    withdrawn, and its records digest is unchanged."""
     snapshot_id = job_snapshot_id(job)
+    if job.get("source_type") == SOURCE_TYPE_REAL:
+        row = ws.conn.execute("SELECT * FROM imports WHERE import_id = ? AND account_id = ?",
+                              (snapshot_id, job["client_id"])).fetchone()
+        if row is None or row["input_class"] != "real" or "WITHDRAWN" in json.loads(
+                row["blocking_codes"]):
+            return "SOURCE_MISSING"
+        if row["records_digest"] != job.get("source_digest"):
+            return "SOURCE_CONTENT_CHANGED"
+        return None
     row = ws.conn.execute("SELECT * FROM snapshots WHERE snapshot_id = ? AND account_id = ?",
                           (snapshot_id, job["client_id"])).fetchone()
     if row is None:
@@ -181,7 +247,10 @@ def job_receipt(store: Any, job: dict[str, Any], ws: Workspace | None = None) ->
     approved; an approval only counts as valid while it does."""
     draft = store.latest_draft(job["job_id"])
     receipt = {k: job[k] for k in ("job_id", "status", "task", "source_type", "source_ref",
-                                   "source_digest", "created_at", "updated_at")}
+                                   "source_digest", "release_id", "created_at", "updated_at")
+               if k in job}
+    if job.get("source_type") in MODES:
+        receipt["input_class"], receipt["mode"] = MODES[job["source_type"]]
     problem = None
     if ws is not None:
         problem = job_snapshot_problem(ws, job)
@@ -238,7 +307,7 @@ def owned_job(store: Any, job_id: str, account_id: str, ws: Workspace | None = N
         job = store.get_job(job_id)
     except KeyError:
         raise ReplyOpsError("UNKNOWN_HANDLE", "No such job for this account.") from None
-    if job.get("source_type") != SOURCE_TYPE or job["client_id"] != account_id:
+    if job.get("source_type") not in SOURCE_TYPES or job["client_id"] != account_id:
         raise PermissionDenied("UNKNOWN_HANDLE", "No such job for this account.")
     if ws is not None:
         row = ws.conn.execute("SELECT import_id FROM snapshots WHERE snapshot_id = ?",

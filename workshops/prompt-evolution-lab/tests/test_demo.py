@@ -67,8 +67,11 @@ def test_demo_runs_end_to_end_in_a_fresh_demo_home(demo_root, tmp_path):
     for n in range(1, 7):
         assert f"Step {n}:" in text
     for code in ("REAL_INPUT_QUARANTINED", "DECLARATION_NOT_BY_IMPORTER",
-                 "REAL_CONVERSION_LOCKED", "SELF_APPROVAL", "STALE_REVISION"):
+                 "REAL_CONVERSION_LOCKED", "SELF_APPROVAL", "STALE_REVISION",
+                 "REAL_DRAFT_CORRECTION"):
         assert f"{code}: refused as expected" in text
+    # two modes: the real import is drafted in production mode, the learning path refuses it
+    assert "input_class=real mode=production" in text
     assert "UNEXPECTED" not in text
     assert "approval_valid=true" in text and "approval_valid=false" in text
     assert "leakage_free=true" in text and "sealed_test_exposure=false" in text

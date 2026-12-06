@@ -106,14 +106,23 @@ def test_target_must_be_an_incoming_message_of_the_thread(ws, store, approved):
     assert err.value.code == "UNKNOWN_MESSAGE"
 
 
-def test_real_and_unapproved_inputs_are_never_drafted(ws, store):
+def test_real_input_drafts_only_in_production_mode(ws, store):
+    # Owner decision 2026-12-05 (two modes): a real import is drafted in production mode
+    # (still authorized, unsent, hash-bound); the learning paths keep refusing it.
+    from replyops import replay
+
     _, real = import_csv(ws)
-    with pytest.raises(ReplyOpsError) as err:
-        draft(ws, store, real["dataset_id"])
-    assert err.value.code == "REAL_INPUT_QUARANTINED"
-    assert store.list_jobs() == []
     with pytest.raises(PermissionDenied):
         draft(ws, store, real["dataset_id"], principal="mallory")
+    assert store.list_jobs() == []
+    with pytest.raises(ReplyOpsError) as err:
+        replay.replay(ws, principal="alice", account_id=DEMO, dataset_id=real["dataset_id"])
+    assert err.value.code == "REAL_INPUT_QUARANTINED"
+    receipt = draft(ws, store, real["dataset_id"])
+    assert (receipt["input_class"], receipt["mode"]) == ("real", "production")
+    writer = store.latest_draft(receipt["job_id"])["writer"]
+    assert (writer["input_class"], writer["mode"], writer["network"]) == (
+        "real", "production", False)
 
 
 def _bad_planner(cited):

@@ -25,14 +25,13 @@ from typing import Any
 from .context import build_context
 from .drafter import (
     BLOCKED_ACTIONS,
-    SOURCE_TYPE,
     TASK,
     approval_digest,
     job_receipt,
     job_snapshot_problem,
     opaque_handle,
     owned_job,
-    resolve_snapshot,
+    resolve_draft_source,
 )
 from .errors import ReplyOpsError
 from .records import normalize_text
@@ -87,26 +86,34 @@ def draft_reply(
     thread_id: str, message_id: str | None = None, lm: Any = None,
 ) -> dict[str, Any]:
     """Run the DSPy planner -> writer program (fake LM by default) and save revision 1."""
-    from . import dspy_program
+    from . import dspy_program, programs
 
     ws.authorize(principal, account_id, "draft", dataset_id)
     account = ws.accounts.get(account_id)
     try:
-        snapshot = resolve_snapshot(ws, account_id, dataset_id)
+        source = resolve_draft_source(ws, account_id, dataset_id)
+        snapshot = source.snapshot
         context = build_context(snapshot, thread_id, message_id)
+    except ReplyOpsError as exc:
+        ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
+        raise
+    try:
+        program = programs.active_program(ws, account_id)  # released program or baseline
     except ReplyOpsError as exc:
         ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
         raise
     lm = lm if lm is not None else dspy_program.FakeReplyLM()
     lm_id = getattr(lm, "lm_id", "custom")
+    release_key = f":{program.release_id}" if program.release_id else ""
     key = ws.handle_key()
     source_ref = (f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id, key=key)}"
                   f"@{opaque_handle('msg', snapshot, context.target.message_id, key=key)}")
     job, created = store.create_job(
         source_key=(f"replyops:{account_id}:{source_ref}:{TASK}:"
-                    f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}:{lm_id}"),
+                    f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}:{lm_id}"
+                    f"{release_key}"),
         principal=principal, client_id=account_id, profile=account.hermes_profile, task=TASK,
-        release_id=None, source_type=SOURCE_TYPE, source_ref=source_ref,
+        release_id=program.release_id, source_type=source.source_type, source_ref=source_ref,
         source_digest=snapshot.snapshot_digest)
     if job["status"] == "running":  # a crashed or stale earlier attempt
         job = _recover_running(store, job)
@@ -117,23 +124,27 @@ def draft_reply(
         _STARTED.add(job["job_id"])
         _ACTIVE.add(job["job_id"])
         try:
-            job = _run_and_save(ws, store, job, snapshot, context, lm, thread_id,
+            job = _run_and_save(ws, store, job, source, context, lm, thread_id,
                                 principal=principal, account_id=account_id,
-                                dataset_id=dataset_id)
+                                dataset_id=dataset_id, program=program)
         finally:
             _ACTIVE.discard(job["job_id"])
     ws.audit(principal, account_id, "draft", dataset_id, job["status"])
     return {"ok": True, "created": created, **job_receipt(store, job, ws),
-            "note": "Unsent draft from the fake LM; nothing was sent."}
+            "note": "Unsent draft for operator review; nothing was sent." + (
+                " Production mode: drafted from real mail; never learning material."
+                if source.input_class == "real" else "")}
 
 
-def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], snapshot: Any, context: Any,
+def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], source: Any, context: Any,
                   lm: Any, thread_id: str, *, principal: str, account_id: str,
-                  dataset_id: str) -> dict[str, Any]:
+                  dataset_id: str, program: Any) -> dict[str, Any]:
     from . import dspy_program
 
     try:
-        result = dspy_program.run_program(context, lm)
+        result = dspy_program.run_program(
+            context, lm, instructions=program.artifact["instructions"] if program.release_id
+            else None, program_meta=program.meta)
     except ReplyOpsError as exc:
         store.transition(job["job_id"], "failed", error=exc.code)
         ws.audit(principal, account_id, "draft", dataset_id, "failed", exc.code)
@@ -142,8 +153,10 @@ def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], snapshot: Any,
         store.transition(job["job_id"], "failed", error="PROGRAM_FAILED")
         ws.audit(principal, account_id, "draft", dataset_id, "failed", "PROGRAM_FAILED")
         raise
+    snapshot = source.snapshot
     ids = context.context_ids()
-    evidence = [{"kind": SOURCE_TYPE, "context_id": cid, "snapshot_id": snapshot.snapshot_id,
+    evidence = [{"kind": source.source_type, "context_id": cid,
+                 "snapshot_id": snapshot.snapshot_id,
                  "snapshot_digest": snapshot.snapshot_digest, "thread_id": thread_id,
                  "message_id": ids[cid].message_id, "content_digest": ids[cid].content_digest}
                 for cid in result.cited]
@@ -156,11 +169,13 @@ def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], snapshot: Any,
                          "context_message_ids": [m.message_id for m in context.messages],
                          "excluded_later_messages": context.excluded_count},
               "subject": result.subject, "plan": result.plan,
-              "reason_codes": result.reason_codes, "input_class": "synthetic"}
+              "reason_codes": result.reason_codes, "input_class": source.input_class,
+              "mode": source.mode}
     store.save_draft(
         job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
         uncertainties=[*result.plan["unresolved_questions"], *result.unresolved,
-                       "Offline fake LM output: placeholder text, not a quality claim."],
+                       *(["Offline fake LM output: placeholder text, not a quality claim."]
+                         if result.writer.get("lm") == dspy_program.FAKE_LM_ID else [])],
         blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
     return store.transition(job["job_id"], "awaiting_review")
 

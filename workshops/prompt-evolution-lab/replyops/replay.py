@@ -69,13 +69,47 @@ def token_f1(candidate: str, reference: str) -> float:
     return round(2 * precision * recall / (precision + recall), 4)
 
 
-def _leaks(prompts: list[str], hidden: list[EmailMessage]) -> list[str]:
+def hidden_leaks(prompts: list[str], hidden: list[EmailMessage]) -> list[str]:
     codes = []
     for message in hidden:
         body = message.body_text.strip()
         if any(message.message_id in p or (body and body in p) for p in prompts):
             codes.append("HIDDEN_TEXT_IN_PROMPT")
     return codes
+
+
+def case_contamination(ws: Workspace, account_id: str, manifest: dict[str, Any],
+                       cases: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """``(code, message)`` if the snapshot's cases no longer match their source split manifest,
+    share a family with another conversion of the source, or (lineage index) carry another
+    split or scope in another import of the account; ``None`` if clean. Shared by replay and
+    the Phase 4 independent evaluator."""
+    conversion = ws.conn.execute(
+        "SELECT * FROM conversions WHERE conversion_id = ? AND account_id = ?",
+        (manifest["conversion_id"], account_id)).fetchone()
+    split_row = None if conversion is None else ws.conn.execute(
+        "SELECT * FROM split_manifests WHERE import_id = ?",
+        (conversion["source_import_id"],)).fetchone()
+    if conversion is None or split_row is None or split_row["manifest_digest"] != manifest[
+            "split_manifest_digest"]:
+        return ("MANIFEST_CHANGED", "The source split manifest no longer matches.")
+    source_splits = family_splits(json.loads(split_row["manifest"]))
+    others = ws.conn.execute(
+        "SELECT report FROM conversions WHERE source_import_id = ? AND conversion_id != ?"
+        " AND report IS NOT NULL AND status IN ('candidate', 'approved')",
+        (conversion["source_import_id"], conversion["conversion_id"])).fetchall()
+    foreign = {c["family"] for o in others for c in json.loads(o["report"]).get("cases", [])}
+    for case in cases:
+        if source_splits.get(case["family"]) != case["split"]:
+            return ("SPLIT_CONTAMINATION", "A case's split differs from its family's split.")
+        if case["family"] in foreign:
+            return ("SPLIT_CONTAMINATION", "A source family appears in another conversion.")
+    problem = lineage_contamination(ws, account_id, conversion["source_import_id"],
+                                    manifest["scope"], {c["family"]: c["split"] for c in cases})
+    if problem is not None:
+        return (problem, "A case's source thread has another split, or is in a conversion of "
+                "the other scope, in another import of this account.")
+    return None
 
 
 def replay(ws: Workspace, *, principal: str, account_id: str, dataset_id: str,
@@ -103,38 +137,17 @@ def replay(ws: Workspace, *, principal: str, account_id: str, dataset_id: str,
         raise deny("SEALED_TEST_REPLAY_REFUSED",
                    "Sealed test cases replay only as an explicit sealed evaluation; the "
                    "exposure is recorded.")
-    conversion = ws.conn.execute(
-        "SELECT * FROM conversions WHERE conversion_id = ? AND account_id = ?",
-        (manifest["conversion_id"], account_id)).fetchone()
-    split_row = None if conversion is None else ws.conn.execute(
-        "SELECT * FROM split_manifests WHERE import_id = ?",
-        (conversion["source_import_id"],)).fetchone()
-    if conversion is None or split_row is None or split_row["manifest_digest"] != manifest[
-            "split_manifest_digest"]:
-        raise deny("MANIFEST_CHANGED", "The source split manifest no longer matches.")
-    source_splits = family_splits(json.loads(split_row["manifest"]))
-    others = ws.conn.execute(
-        "SELECT report FROM conversions WHERE source_import_id = ? AND conversion_id != ?"
-        " AND report IS NOT NULL AND status IN ('candidate', 'approved')",
-        (conversion["source_import_id"], conversion["conversion_id"])).fetchall()
-    foreign = {c["family"] for o in others for c in json.loads(o["report"]).get("cases", [])}
-    for case in cases:
-        if source_splits.get(case["family"]) != case["split"]:
-            raise deny("SPLIT_CONTAMINATION", "A case's split differs from its family's split.")
-        if case["family"] in foreign:
-            raise deny("SPLIT_CONTAMINATION", "A source family appears in another conversion.")
-    problem = lineage_contamination(ws, account_id, conversion["source_import_id"],
-                                    manifest["scope"], {c["family"]: c["split"] for c in cases})
+    problem = case_contamination(ws, account_id, manifest, cases)
     if problem is not None:
-        raise deny(problem, "A case's source thread has another split, or is in a conversion of "
-                   "the other scope, in another import of this account.")
+        raise deny(*problem)
 
     exposure_id = None
     if "test" in selected_splits:  # recorded before any sealed case reaches the LM
         exposure_id = "exp-" + uuid.uuid4().hex[:12]
         ws.conn.execute(
             "INSERT INTO sealed_exposures (exposure_id, account_id, dataset_id, snapshot_id,"
-            " operator, started_at, status) VALUES (?, ?, ?, ?, ?, ?, 'started')",
+            " operator, started_at, status, purpose) VALUES (?, ?, ?, ?, ?, ?, 'started',"
+            " 'replay')",
             (exposure_id, account_id, dataset_id, snapshot.snapshot_id, principal, now()))
         ws.conn.commit()
         ws.audit(principal, account_id, "sealed_exposure", exposure_id, "started")
@@ -188,7 +201,7 @@ def _run(ws: Workspace, *, principal: str, account_id: str, dataset_id: str, sna
         later = [m for m in snapshot.thread(case["thread_id"])
                  if m.message_id != case["target_message_id"]
                  and datetime.fromisoformat(m.sent_at) >= cutoff]
-        leak_codes = _leaks(prompts, [reference, *later])
+        leak_codes = hidden_leaks(prompts, [reference, *later])
         prohibited = sum(1 for _, pattern in PROHIBITED[case["scenario"]["intent"]]
                          if re.search(pattern, program.body, re.IGNORECASE))
         results.append({

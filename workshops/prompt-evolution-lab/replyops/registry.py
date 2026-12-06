@@ -306,6 +306,75 @@ CREATE TABLE IF NOT EXISTS config_pin_proposals (
     proposed_by TEXT NOT NULL,
     proposed_at TEXT NOT NULL
 );
+-- Phase 4. Bounded optimization jobs (one learning component: the writer instructions).
+-- A job is promotable only from status 'completed'; a crashed run stays 'running' until it is
+-- marked 'aborted' and is never evaluated or released.
+CREATE TABLE IF NOT EXISTS optimization_jobs (
+    job_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    deadline_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'incomplete', 'failed',
+                                           'aborted')),
+    code TEXT,
+    seed INTEGER NOT NULL,
+    component TEXT NOT NULL,
+    budget TEXT NOT NULL,
+    optimizer TEXT NOT NULL,
+    learning_set_digest TEXT NOT NULL,
+    learning_set TEXT NOT NULL,
+    base_program_digest TEXT NOT NULL,
+    base_release_id TEXT,
+    candidate_digest TEXT,
+    candidate_diff TEXT,
+    usage TEXT,
+    result TEXT
+);
+-- Phase 4 cost ledger: reservations before dispatch and actual usage per role (the offline
+-- fake LM costs nothing, but every call is counted).
+CREATE TABLE IF NOT EXISTS cost_ledger (
+    entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('student', 'reflection', 'evaluator')),
+    kind TEXT NOT NULL CHECK (kind IN ('reservation', 'usage')),
+    lm TEXT NOT NULL,
+    calls INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    usd REAL NOT NULL,
+    at TEXT NOT NULL
+);
+-- Phase 4 independent evaluations of a frozen candidate against its baseline on a sealed
+-- test snapshot (report file digest-bound; metadata only).
+CREATE TABLE IF NOT EXISTS evaluations (
+    evaluation_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    evaluator TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    exposure_id TEXT NOT NULL,
+    candidate_digest TEXT NOT NULL,
+    baseline_digest TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('retain', 'reject')),
+    report_digest TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+-- Phase 4 DSPy program releases (the manifests live in the PersonaDesk release registry under
+-- <home>/artifacts/releases; this row binds them to the job and the evaluation).
+CREATE TABLE IF NOT EXISTS program_releases (
+    release_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    evaluation_id TEXT NOT NULL,
+    program_digest TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    manifest_hash TEXT NOT NULL
+);
 """
 HANDLE_KEY_FILE = "handle.key"
 CONFIG_PIN = "authorization"
@@ -540,6 +609,10 @@ class Workspace:
             self.conn.executescript(SCHEMA)
             self.conn.execute("INSERT INTO conversions SELECT * FROM conversions_v0")
             self.conn.execute("DROP TABLE conversions_v0")
+        if "purpose" not in self._columns("sealed_exposures"):  # before phase 4
+            # Existing exposures were sealed replays; evaluations record their own purpose.
+            self.conn.execute("ALTER TABLE sealed_exposures ADD COLUMN purpose TEXT")
+            self.conn.execute("ALTER TABLE sealed_exposures ADD COLUMN evaluation_id TEXT")
         if "'converted'" not in self._table_sql("imports"):
             # Rebuild ``imports`` to allow class_source 'converted' (SQLite cannot alter a
             # CHECK). Other tables reference it by name, so foreign keys are off for the swap.
@@ -702,6 +775,13 @@ class Workspace:
 
     def replay_report_path(self, account_id: str, replay_id: str) -> Path:
         return safe_child(self.home, "replays", account_id, f"{replay_id}.json")
+
+    def program_path(self, account_id: str, digest: str) -> Path:
+        """A frozen DSPy program artifact (instructions only, no source data)."""
+        return safe_child(self.home, "programs", account_id, f"prog-{digest}.json")
+
+    def evaluation_report_path(self, account_id: str, evaluation_id: str) -> Path:
+        return safe_child(self.home, "evaluations", account_id, f"{evaluation_id}.json")
 
     # ---- record digest index (retry-after-rejection guard) ------------------------------
     def index_records(self, import_id: str, account_id: str,

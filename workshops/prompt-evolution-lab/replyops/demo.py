@@ -13,6 +13,8 @@ person cannot complete the flow alone. The demo runs the whole route in a throwa
   account, the OS user and the simulated approver) pinned in its own registry.
 * **Fixtures only**: the input bytes must be the repository fixtures pinned by
   :data:`FIXTURE_SHA256`; any other path or changed content is refused.
+* **Two modes**: step 1 drafts the (fictional) real import in production mode, then shows the
+  same data refused by the learning paths (replay, synthetic correction, learning cases).
 * **Simulated approver**: :data:`SIMULATED_APPROVER` exists only in this module. The demo
   opens its registry with a :class:`~replyops.registry.DemoSession`, which writes a
   ``demo_registry`` row into the brand-new registry. Every action of a simulated principal is
@@ -39,7 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import conversion, drafting, identity, replay, service
+from . import conversion, corrections, drafting, identity, replay, service
 from .errors import ReplyOpsError
 from .mapping import FieldMapping
 from .paths import HOME_ENV, LAB_ROOT, restrict_dir
@@ -303,10 +305,12 @@ def _walkthrough(n: Narrator, ws: Workspace, store: Any, owner: str, approver: s
     out("reference: on a demo home the normal CLI only allows list, status, show, history,")
     out("gates and purge. Nothing is sent; the LM is the offline fake LM.")
 
-    # a. import -> real, quarantined; drafting refused
+    # a. import -> real, quarantined: production drafting allowed, learning paths refused
     n.step("Import the fictional export without a declaration",
-           "Input is real unless its importer explicitly declares it synthetic.",
-           "default-real classification + quarantine (REAL_INPUT_QUARANTINED)")
+           "Input is real unless its importer explicitly declares it synthetic. Production "
+           "drafting may use real mail; every learning path stays synthetic-only.",
+           "default-real classification; production mode vs learning paths "
+           "(REAL_INPUT_QUARANTINED, REAL_DRAFT_CORRECTION)")
     n.run(n.cmd(f"import fixtures/{EXPORT} --mapping fixtures/{MAPPING}"))
     imp = service.import_file(ws, principal=owner, account_id=ACCOUNT, data=export,
                               mapping=mapping)
@@ -314,16 +318,35 @@ def _walkthrough(n: Narrator, ws: Workspace, store: Any, owner: str, approver: s
     n.result(f"{imp['dataset_id']}: input_class={imp['input_class']} "
              f"class_source={imp['class_source']} stage={imp['stage']} "
              f"records={imp['record_count']} blocking={','.join(imp['blocking_codes'])}")
-    out("  Try to draft from it:")
+    out("  Draft a reply from it (production mode; the draft stays unsent for your review):")
     n.run(n.cmd(f"draft {imp['dataset_id']} --thread <demo-001@mailbox.replyops.test>"))
-    expect_refusal(n, "REAL_INPUT_QUARANTINED", lambda: drafting.draft_reply(
-        ws, None, principal=owner, account_id=ACCOUNT, dataset_id=imp["dataset_id"],
-        thread_id="<demo-001@mailbox.replyops.test>"))
+    real = drafting.draft_reply(ws, store, principal=owner, account_id=ACCOUNT,
+                                dataset_id=imp["dataset_id"],
+                                thread_id="<demo-001@mailbox.replyops.test>")
+    h["real_job"] = real["job_id"]
+    n.result(f"{real['job_id']}: status={real['status']} input_class={real['input_class']} "
+             f"mode={real['mode']} (fake LM, network="
+             f"{str(real['draft']['writer'].get('network')).lower()}; body not shown here)")
+    out("  The same real data on the learning path:")
+    n.run(n.cmd(f"replay {imp['dataset_id']}"))
+    expect_refusal(n, "REAL_INPUT_QUARANTINED", lambda: replay.replay(
+        ws, principal=owner, account_id=ACCOUNT, dataset_id=imp["dataset_id"]))
+    n.run(n.cmd(f"correct {real['job_id']} --draft-hash <hash> --text-file <file> "
+                "--reason-code tone --declare synthetic --confirm-digest <sha256> "
+                "--provenance fixtures/demo-provenance.json"))
+    note = b"Use a shorter greeting."
+    expect_refusal(n, "REAL_DRAFT_CORRECTION", lambda: corrections.submit_correction(
+        ws, store, principal=owner, account_id=ACCOUNT, job_id=real["job_id"],
+        draft_hash=real["draft"]["artifact_hash"], data=note, reason_code="tone",
+        declare="synthetic", confirm_digest=sha256_bytes(note)))
+    cases = conversion.learning_cases(ws, ACCOUNT)
+    n.result(f"learning_cases for the account: {len(cases)} (real imports and production "
+             "drafts are never learning material)")
 
     # b. try to break it
     n.step("Try to break it",
            "Renaming a file, a second operator's word, or an unlocked account cannot make "
-           "real input usable.",
+           "real input pass as synthetic learning material.",
            "classification ignores names; only the importer declares; conversion lock")
     out("  1) Same bytes saved as synthetic.csv (the file name is never read):")
     n.run("Copy-Item fixtures/demo-export.csv synthetic.csv; "
@@ -490,7 +513,8 @@ def _follow_up(n: Narrator, home: Path, keep: bool, h: dict[str, Any]) -> None:
                     n.cmd(f"purge {h['import']} --confirm-digest {h['file_digest']}")):
         out(f"  {command}")
     out("The purge deletes the real import and cascades to its split, conversion, converted")
-    out("snapshot and replay report; history then shows snapshot_integrity SNAPSHOT_MISSING.")
+    out("snapshot and replay report, and blanks the production draft of the real import;")
+    out("history then shows snapshot_integrity SNAPSHOT_MISSING.")
     out("Outside the demo approval_valid is always false for the simulated approval.")
     out(f"Delete the demo home: Remove-Item -Recurse -Force {n.home_arg}   (POSIX: rm -rf)")
 

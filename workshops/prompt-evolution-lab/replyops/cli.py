@@ -13,7 +13,9 @@ Commands: ``digest``, ``import``, ``declare``, ``approve``, ``list``, ``status``
 fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-correction``,
 ``purge``, ``withdraw``, ``config-pin``, and Phase 3 ``split``, ``convert``,
 ``conversion-status`` (alias ``gates``), ``approve-conversion``, ``convert-correction`` and
-``replay``. Nothing here sends mail or calls a networked model.
+``replay``, and Phase 4 ``optimize``, ``opt-status``, ``evaluate``, ``release-candidate``,
+``promote``, ``rollback``, ``revoke-release`` and ``releases``. Nothing here sends mail or
+calls a networked model.
 
 The standalone script also has ``replyops demo`` (:mod:`replyops.demo`), a scripted
 single-user walkthrough with a simulated second operator in its own demo home. It is not part
@@ -75,17 +77,20 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     status = subs.add_parser("status", help="Show one dataset (metadata only)")
     status.add_argument("dataset")
 
-    fake = subs.add_parser("fake-draft", help="Offline fake draft for an approved synthetic thread")
+    fake = subs.add_parser("fake-draft", help="Offline fake draft of a real (production mode) or "
+                           "approved synthetic thread")
     fake.add_argument("dataset")
     fake.add_argument("--thread", required=True)
 
-    dsp = subs.add_parser("draft", help="DSPy planner -> writer draft (offline fake LM) for an "
-                          "approved synthetic thread, cut off at the target message")
+    dsp = subs.add_parser("draft", help="DSPy planner -> writer draft (offline fake LM) of a "
+                          "thread of a real import (production mode) or an approved synthetic "
+                          "dataset, cut off at the target message")
     dsp.add_argument("dataset")
     dsp.add_argument("--thread", required=True)
     dsp.add_argument("--message", help="Target incoming message (default: latest incoming)")
-    dsp.add_argument("--lm", choices=["fake"], default="fake",
-                     help="Only the offline fake LM exists in Phase 2")
+    dsp.add_argument("--lm", default="fake",
+                     help="Configured drafting LM (dspy_program.LM_FACTORIES); this repository "
+                          "wires only the offline fake LM")
 
     show = subs.add_parser("show", help="Show a ReplyOps job's draft for operator review")
     show.add_argument("job")
@@ -167,6 +172,41 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     rpl.add_argument("--sealed-evaluation", action="store_true",
                      help="Required to replay sealed test cases; the exposure is recorded")
 
+    opt = subs.add_parser("optimize", help="Phase 4: bounded GEPA job on the writer "
+                          "instructions (approved synthetic learning cases only; offline fake "
+                          "LM and fake reflection; needs learning_consent)")
+    opt.add_argument("--max-metric-calls", type=int, help="Program rollouts (default 100)")
+    opt.add_argument("--max-reflection-calls", type=int, help="Proposals (default 3)")
+    opt.add_argument("--max-seconds", type=int, help="Wall-clock deadline (default 900)")
+    opt.add_argument("--seed", type=int, default=17)
+
+    ost = subs.add_parser("opt-status", help="Optimization job status, budget, usage, cost "
+                          "ledger and candidate instruction diff")
+    ost.add_argument("job", nargs="?")
+
+    evl = subs.add_parser("evaluate", help="Independent evaluation (not the optimizer's "
+                          "operator) of a completed job's frozen candidate vs its baseline on an "
+                          "approved sealed-test dataset; records the exposure first")
+    evl.add_argument("job")
+    evl.add_argument("--dataset", required=True, help="Approved sealed-test converted dataset")
+    evl.add_argument("--seed", type=int, default=17)
+
+    rc = subs.add_parser("release-candidate", help="Create a dspy_program release candidate "
+                         "from a completed job and its evaluation")
+    rc.add_argument("job")
+    rc.add_argument("--evaluation", required=True)
+
+    prm = subs.add_parser("promote", help="Promote a program release (not its creator; needs a "
+                          "retained independent evaluation)")
+    prm.add_argument("release")
+
+    subs.add_parser("rollback", help="Re-activate the previous program release")
+    rvk = subs.add_parser("revoke-release", help="Revoke a program release (never re-activated; "
+                          "if active, falls back to the previous one or the baseline)")
+    rvk.add_argument("release")
+    rvk.add_argument("--reason", default="revoked")
+    subs.add_parser("releases", help="Program releases, the active one and the release audit")
+
     purge = subs.add_parser("purge", help="Delete a quarantined real import or correction")
     purge.add_argument("handle", help="imp-... or cor-...")
     purge.add_argument("--confirm-digest", required=True,
@@ -225,7 +265,8 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
         cc.out("Usage: replyops {digest,import,declare,approve,list,status,fake-draft,draft,"
                "show,revise,review,history,correct,approve-correction,purge,withdraw,"
                "config-pin,split,convert,conversion-status,gates,approve-conversion,"
-               "convert-correction,replay} ...")
+               "convert-correction,replay,optimize,opt-status,evaluate,release-candidate,"
+               "promote,rollback,revoke-release,releases} ...")
         return 1
     if command == "config-pin":
         ws = cc.workspace_factory(verify_config=False)
@@ -293,6 +334,41 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
             result = replay(ws, principal=cc.principal, account_id=account_id,
                             dataset_id=args.dataset, split=args.split,
                             sealed_evaluation=args.sealed_evaluation)
+        elif command == "optimize":
+            from .optimizer import optimize
+
+            result = optimize(ws, principal=cc.principal, account_id=account_id,
+                              seed=args.seed, max_metric_calls=args.max_metric_calls,
+                              max_reflection_calls=args.max_reflection_calls,
+                              max_seconds=args.max_seconds)
+        elif command == "opt-status":
+            from .optimizer import opt_status
+
+            result = opt_status(ws, principal=cc.principal, account_id=account_id,
+                                job_id=args.job)
+        elif command == "evaluate":
+            from .evaluation import evaluate
+
+            result = evaluate(ws, principal=cc.principal, account_id=account_id,
+                              job_id=args.job, dataset_id=args.dataset, seed=args.seed)
+        elif command in ("release-candidate", "promote", "rollback", "revoke-release",
+                         "releases"):
+            from . import program_release as pr
+
+            if command == "release-candidate":
+                result = pr.release_candidate(ws, principal=cc.principal, account_id=account_id,
+                                              job_id=args.job, evaluation_id=args.evaluation)
+            elif command == "promote":
+                result = pr.promote(ws, principal=cc.principal, account_id=account_id,
+                                    release_id=args.release)
+            elif command == "rollback":
+                result = pr.rollback(ws, principal=cc.principal, account_id=account_id)
+            elif command == "revoke-release":
+                result = pr.revoke_release(ws, principal=cc.principal, account_id=account_id,
+                                           release_id=args.release, reason=args.reason)
+            else:
+                result = pr.list_program_releases(ws, principal=cc.principal,
+                                                  account_id=account_id)
         elif command == "purge":
             result = corrections.purge(ws, principal=cc.principal, account_id=account_id,
                                        handle=args.handle, confirm_digest=args.confirm_digest,
@@ -317,9 +393,12 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                                                     "uncertainties", "blocked_actions",
                                                     "writer", "artifact_hash")}}
             elif command == "draft":
+                from .dspy_program import production_lm
+
                 result = drafting.draft_reply(
                     ws, store, principal=cc.principal, account_id=account_id,
-                    dataset_id=args.dataset, thread_id=args.thread, message_id=args.message)
+                    dataset_id=args.dataset, thread_id=args.thread, message_id=args.message,
+                    lm=production_lm(args.lm))
             elif command == "revise":
                 result = drafting.revise_draft(
                     ws, store, principal=cc.principal, account_id=account_id, job_id=args.job,

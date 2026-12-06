@@ -108,8 +108,39 @@ def components() -> dict[str, Any]:
             self.plan = dspy.Predict(PlanReply)
             self.write = dspy.Predict(WriteReply)
 
+        def forward(self, context: DraftContext):
+            """Plan, verify, write, verify (Phase 4: what GEPA evaluates). Raises on any failed
+            check; the caller has set the LM and adapter with ``dspy.context``."""
+            checked = plan_and_write(self, context)
+            return dspy.Prediction(**checked)
+
     return {"dspy": dspy, "PlanReply": PlanReply, "WriteReply": WriteReply,
             "ReplyProgram": ReplyProgram}
+
+
+PREDICTORS = ("plan", "write")
+
+
+def baseline_instructions() -> dict[str, str]:
+    """The shipped (default) instruction text of each predictor."""
+    program = components()["ReplyProgram"]()
+    return {name: pred.signature.instructions for name, pred in program.named_predictors()}
+
+
+def build_program(instructions: dict[str, str] | None = None) -> Any:
+    """A fresh :class:`ReplyProgram`, with ``instructions`` (a frozen program artifact's
+    ``{"plan": ..., "write": ...}``) applied when given. Only instruction text changes: the
+    signatures, fields and checks are the shipped ones."""
+    program = components()["ReplyProgram"]()
+    if instructions is not None:
+        if set(instructions) != set(PREDICTORS) or not all(
+                isinstance(v, str) and v.strip() for v in instructions.values()):
+            raise ReplyOpsError("PROGRAM_ARTIFACT_INVALID",
+                                "A program artifact must give non-empty plan and write "
+                                "instructions.")
+        for name, pred in program.named_predictors():
+            pred.signature = pred.signature.with_instructions(instructions[name])
+    return program
 
 
 # ---- fake LM ------------------------------------------------------------------------------
@@ -185,7 +216,10 @@ class _FakeEngine:
         user = [_text_parts(m.parts) for m in request.messages if m.role == "user"]
         self.owner.prompts.append(system + "\n\n" + "\n\n".join(user))
         inputs, outputs = parse_request(user[-1] if user else "")
-        answer = self.owner.responder(inputs, outputs)
+        if getattr(self.owner, "sees_instructions", False):  # scripted, instruction-aware
+            answer = self.owner.responder(inputs, outputs, system)
+        else:
+            answer = self.owner.responder(inputs, outputs)
         text = ChatAdapter().format_field_with_value(
             {FieldInfoWithName(name=k, info=OutputField()): v for k, v in answer.items()})
         return Response(id=None, model=FAKE_LM_ID, message=Message.assistant([TextPart(text)]),
@@ -196,9 +230,16 @@ class _FakeEngine:
         pass
 
 
-def FakeReplyLM(responder: Responder = fake_responder):  # noqa: N802 - class factory
-    """Create the offline fake LM. ``.prompts`` records every prompt it received."""
-    return _fake_lm_class()(responder)
+def FakeReplyLM(responder: Responder = fake_responder, *,  # noqa: N802 - class factory
+                sees_instructions: bool = False):
+    """Create the offline fake LM. ``.prompts`` records every prompt it received.
+
+    The default responder ignores the system prompt (and so the predictors' instructions):
+    an optimized program drafts exactly what the baseline drafts. ``sees_instructions`` passes
+    the system text as a third argument, for scripted tests only."""
+    lm = _fake_lm_class()(responder)
+    lm.sees_instructions = sees_instructions
+    return lm
 
 
 @functools.cache
@@ -208,8 +249,11 @@ def _fake_lm_class():
     class _FakeReplyLM(dspy.BaseLM):
         lm_id = FAKE_LM_ID
 
+        network = False  # in-process only
+
         def __init__(self, responder: Responder):
             self.responder = responder
+            self.sees_instructions = False
             self.prompts: list[str] = []
             super().__init__(FAKE_LM_ID, "chat", 0.0, 2000, cache=False, num_retries=0,
                              engine=_FakeEngine(self))
@@ -273,35 +317,30 @@ def _check_citations(ids: list[str], allowed: set[str], stage: str) -> list[str]
     return list(dict.fromkeys(ids))
 
 
-def run_program(context: DraftContext, lm: Any) -> ProgramResult:
-    """Plan, verify, write, verify. Any failure raises; nothing is repaired."""
-    parts = components()
-    dspy = parts["dspy"]
-    program = parts["ReplyProgram"]()
+def plan_and_write(program: Any, context: DraftContext) -> dict[str, Any]:
+    """The checked two-stage run inside an active ``dspy.context``. Any failure raises a
+    :class:`ReplyOpsError`; nothing is repaired or retried."""
     allowed = set(context.context_ids())
-    adapter = dspy.ChatAdapter(use_json_adapter_fallback=False)
-    calls_before = len(getattr(lm, "history", []))
     try:
-        with dspy.context(lm=lm, adapter=adapter):
-            plan = program.plan(thread_context=context.render(), user_profile=USER_PROFILE,
-                                policy=POLICY)
-            disposition = _disposition(plan.disposition)
-            if disposition == "do_not_reply":
-                raise ReplyOpsError("DISPOSITION_DO_NOT_REPLY",
-                                    "The planner proposed no reply; no draft was written.")
-            plan_cited = _check_citations(_string_list(plan.cited_evidence, "cited_evidence"),
-                                          allowed, "planner")
-            plan_record = {
-                "disposition": disposition,
-                "requested_answers": _string_list(plan.requested_answers, "requested_answers"),
-                "cited_evidence": plan_cited,
-                "unresolved_questions": _string_list(plan.unresolved_questions,
-                                                     "unresolved_questions"),
-                "cautions": _string_list(plan.cautions, "cautions"),
-            }
-            draft = program.write(reply_plan=json.dumps(plan_record, sort_keys=True),
-                                  evidence=context.render(plan_cited),
-                                  user_profile=USER_PROFILE, policy=POLICY)
+        plan = program.plan(thread_context=context.render(), user_profile=USER_PROFILE,
+                            policy=POLICY)
+        disposition = _disposition(plan.disposition)
+        if disposition == "do_not_reply":
+            raise ReplyOpsError("DISPOSITION_DO_NOT_REPLY",
+                                "The planner proposed no reply; no draft was written.")
+        plan_cited = _check_citations(_string_list(plan.cited_evidence, "cited_evidence"),
+                                      allowed, "planner")
+        plan_record = {
+            "disposition": disposition,
+            "requested_answers": _string_list(plan.requested_answers, "requested_answers"),
+            "cited_evidence": plan_cited,
+            "unresolved_questions": _string_list(plan.unresolved_questions,
+                                                 "unresolved_questions"),
+            "cautions": _string_list(plan.cautions, "cautions"),
+        }
+        draft = program.write(reply_plan=json.dumps(plan_record, sort_keys=True),
+                              evidence=context.render(plan_cited),
+                              user_profile=USER_PROFILE, policy=POLICY)
     except ReplyOpsError:
         raise
     except Exception as exc:  # parse/type failures from the adapter: no retry, no repair
@@ -312,12 +351,47 @@ def run_program(context: DraftContext, lm: Any) -> ProgramResult:
         raise ReplyOpsError("INVALID_PROGRAM_OUTPUT", "The writer produced an empty body.")
     cited = _check_citations(_string_list(draft.cited_evidence, "cited_evidence"),
                              set(plan_cited), "writer")
+    return {"plan": plan_record, "subject": str(draft.subject), "body": draft.body,
+            "cited": cited, "unresolved": _string_list(draft.unresolved, "unresolved"),
+            "reason_codes": _string_list(draft.reason_codes, "reason_codes")}
+
+
+def run_program(context: DraftContext, lm: Any, *,
+                instructions: dict[str, str] | None = None,
+                program_meta: dict[str, Any] | None = None) -> ProgramResult:
+    """Plan, verify, write, verify. Any failure raises; nothing is repaired.
+
+    ``instructions`` come from a released program artifact (Phase 4); ``None`` runs the shipped
+    baseline. ``program_meta`` (artifact digest, release ID) is recorded in the writer record."""
+    dspy = components()["dspy"]
+    program = build_program(instructions)
+    adapter = dspy.ChatAdapter(use_json_adapter_fallback=False)
+    calls_before = len(getattr(lm, "history", []))
+    with dspy.context(lm=lm, adapter=adapter):
+        checked = plan_and_write(program, context)
     return ProgramResult(
-        plan=plan_record, subject=str(draft.subject), body=draft.body, cited=cited,
-        unresolved=_string_list(draft.unresolved, "unresolved"),
-        reason_codes=_string_list(draft.reason_codes, "reason_codes"),
+        plan=checked["plan"], subject=checked["subject"], body=checked["body"],
+        cited=checked["cited"], unresolved=checked["unresolved"],
+        reason_codes=checked["reason_codes"],
         lm_calls=len(getattr(lm, "history", [])) - calls_before,
         writer={"backend": "replyops-dspy", "program": PROGRAM_ID,
                 "program_version": PROGRAM_VERSION, "lm": getattr(lm, "lm_id", "custom"),
                 "lm_version": FAKE_LM_VERSION if getattr(lm, "lm_id", None) == FAKE_LM_ID
-                else None, "dspy": dspy.__version__, "network": lm_network(lm)})
+                else None, "dspy": dspy.__version__, "network": lm_network(lm),
+                **(program_meta or {})})
+
+
+# ---- production LM setting -----------------------------------------------------------------
+# Production drafting (real or synthetic input) may use any configured LM: a factory returning
+# a ``dspy.BaseLM`` that declares a boolean ``network`` attribute (recorded on every draft,
+# "unknown" if absent). This repository wires only the offline fake LM; adding a local or
+# hosted route means registering its factory here after the provider, data scope and
+# destination are approved. Learning paths (optimize, evaluate) accept offline LMs only.
+LM_FACTORIES: dict[str, Callable[[], Any]] = {FAKE_LM_ID: lambda: FakeReplyLM()}
+
+
+def production_lm(name: str = FAKE_LM_ID) -> Any:
+    factory = LM_FACTORIES.get(name)
+    if factory is None:
+        raise ReplyOpsError("LM_NOT_CONFIGURED", "No drafting LM is configured under that name.")
+    return factory()
