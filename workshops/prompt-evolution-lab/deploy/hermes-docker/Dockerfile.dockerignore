@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# Build context is the repository root: send only what the image needs. Never private data,
+# local environments, operator lists or secrets.
+*
+!workshops/personal-agent-multilora/
+!workshops/prompt-evolution-lab/
+!external/hermes-webui/
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+**/.env*
+**/node_modules
+workshops/personal-agent-multilora/artifacts
+workshops/personal-agent-multilora/config/operators.json
+workshops/personal-agent-multilora/config/runtime-lock.json
+workshops/prompt-evolution-lab/artifacts
+workshops/prompt-evolution-lab/config/operators.json
+workshops/prompt-evolution-lab/deploy/hermes-docker/runtime-config
+external/hermes-webui/.git
+external/hermes-webui/tests

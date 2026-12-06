@@ -1,0 +1,82 @@
+#!/command/with-contenv sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+#
+# Boot-time provisioning of the ReplyOps Hermes profiles in each operator's own Hermes home
+# (/home/<operator>/.hermes). Runs as root after Hermes' own 01-hermes-setup; every Hermes
+# command below runs as that operator through Hermes' own CLI. Idempotent: a profile is
+# provisioned once per home (marker file); the shared ReplyOps home's ownership and mode are
+# re-asserted on every boot. Nothing here reads or prints a secret.
+set -eu
+
+LAB=/opt/multi-lora/workshops/prompt-evolution-lab
+PERSONA=/opt/multi-lora/workshops/personal-agent-multilora
+MARKER_VERSION="replyops-hermes-docker/2"
+OPERATORS="${REPLYOPS_OPERATORS:-alice bob carol}"
+PROFILES="${REPLYOPS_PROFILES:-ro-demo ro-helpdesk}"
+MODEL="${REPLYOPS_AGENT_MODEL:-claude-sonnet-5.5}"
+RO_HOME=/var/lib/replyops
+
+chown hermes:hermes "$RO_HOME"
+chmod 2770 "$RO_HOME"
+if [ ! -d "$RO_HOME/state" ]; then
+    /command/s6-setuidgid hermes sh -c "umask 0007; mkdir '$RO_HOME/state'"
+fi
+chmod 2770 "$RO_HOME/state"
+
+if [ ! -s "$LAB/config/operators.json" ] || [ ! -s "$LAB/config/accounts.json" ]; then
+    echo "[replyops] $LAB/config has no accounts.json/operators.json: copy the examples from" \
+         "deploy/hermes-docker/config-examples into deploy/hermes-docker/runtime-config and" \
+         "restart. ReplyOps stays disabled until then." >&2
+    exit 0
+fi
+
+for operator in $OPERATORS; do
+    id "$operator" >/dev/null 2>&1 || { echo "[replyops] no such user: $operator" >&2; exit 1; }
+    hermes_home="/home/$operator/.hermes"
+    as_op() {
+        /command/s6-setuidgid "$operator" env HOME="/home/$operator" HERMES_HOME="$hermes_home" \
+            sh -c 'umask 0077; exec "$@"' sh "$@"
+    }
+    hermes_cli() { as_op /opt/hermes/.venv/bin/hermes "$@" >/dev/null; }
+    as_op mkdir -p "$hermes_home"
+    for profile in $PROFILES; do
+        home="$hermes_home/profiles/$profile"
+        if [ "$(cat "$home/.replyops-provisioned" 2>/dev/null || true)" = "$MARKER_VERSION" ]; then
+            continue
+        fi
+        echo "[replyops] provisioning Hermes profile $profile for operator $operator"
+        [ -d "$home" ] || hermes_cli profile create "$profile" --no-skills --no-alias
+        as_op mkdir -p "$home/plugins"
+        as_op ln -sfn "$PERSONA/hermes_plugin" "$home/plugins/personadesk"
+        hermes_cli -p "$profile" plugins enable personadesk
+        set_key() { hermes_cli -p "$profile" config set "$1" "$2"; }
+        # Human-gated self-improvement, as PersonaDesk's setup_hermes.py does.
+        set_key memory.write_approval true
+        set_key skills.write_approval true
+        set_key curator.enabled false
+        set_key auxiliary.background_review.enabled false
+        # The agent's own model: OpenAI-compatible LiteLLM through the loopback forwarder. The
+        # key is minted per request by key_cmd from the runtime secret file, never stored in
+        # config.yaml or a profile .env. (model.key_env does not work here: the operator's
+        # gateway multiplexes its profiles and then reads credentials only from each profile's
+        # .env scope, never from the process environment.)
+        set_key model.provider custom
+        set_key model.base_url http://127.0.0.1:4000/v1
+        set_key model.default "$MODEL"
+        set_key providers.litellm.base_url http://127.0.0.1:4000/v1
+        set_key providers.litellm.api_mode chat_completions
+        set_key providers.litellm.key_cmd "cat /run/secrets/litellm_master_key"
+        prefix=plugins.entries.personadesk.settings
+        set_key "$prefix.workshop_root" "$PERSONA"
+        set_key "$prefix.writer_backend" template
+        set_key "$prefix.replyops_home" "$RO_HOME"
+        # One job ledger per profile, shared by every operator's Hermes home.
+        set_key "$prefix.state_db" "$RO_HOME/state/$profile.db"
+        set_key "$prefix.replyops_python" /opt/replyops/venv/bin/python
+        # Last: from here on every Hermes start in this profile loads ReplyOps, whose first
+        # open pins the mounted authorization config to the registry.
+        set_key "$prefix.replyops" true
+        printf '%s\n' "$MARKER_VERSION" | as_op tee "$home/.replyops-provisioned" >/dev/null
+    done
+done

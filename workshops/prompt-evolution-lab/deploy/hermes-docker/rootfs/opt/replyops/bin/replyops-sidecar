@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+# The read-only ReplyOps sidecar (replyops/sidecar.py) as the viewing operator. It binds
+# 127.0.0.1:8767 inside the network namespace it shares with the WebUI, so only the WebUI's
+# token-v1 proxy can reach it. Profile from REPLYOPS_SIDECAR_PROFILE; the registry and that
+# profile's job ledger (<home>/state/<profile>.db, the sidecar's default) are in the shared
+# ReplyOps home, mounted read-only into this container.
+set -eu
+profile="${REPLYOPS_SIDECAR_PROFILE:?set REPLYOPS_SIDECAR_PROFILE}"
+HOME="/home/$(id -un)"
+export HOME
+exec /opt/replyops/venv/bin/python -I -m replyops.sidecar --profile "$profile" \
+    --home /var/lib/replyops

@@ -408,6 +408,7 @@ def atomic_write(path: Path, data: bytes, base: Path | None = None) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:
+        restrict_file(Path(tmp))  # 0600, or 0660 in a group-shared home
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         os.replace(tmp, path)
@@ -938,6 +939,7 @@ class Workspace:
             private_mkdir(path.parent, self.home)
             fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
             try:
+                restrict_file(Path(tmp))
                 with os.fdopen(fd, "w", encoding="ascii") as handle:
                     handle.write(secrets.token_hex(32))
                 try:

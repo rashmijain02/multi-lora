@@ -14,6 +14,8 @@ from __future__ import annotations
 import getpass
 import logging
 import os
+from functools import partial
+from pathlib import Path
 from typing import Any
 
 from .commands import CommandContext, dispatch, setup_parser
@@ -27,7 +29,7 @@ log = logging.getLogger(__name__)
 SETTING_KEYS = (
     "workshop_root", "writer_backend", "writer_url", "writer_timeout_seconds", "classifier",
     "extra_allowed_tools", "hermes_bin", "mail_url", "replyops", "replyops_root",
-    "replyops_home",
+    "replyops_home", "replyops_python", "state_db",
 )
 
 
@@ -47,8 +49,12 @@ def register(ctx: Any) -> None:
     def profile_name() -> str | None:
         return getattr(ctx, "profile_name", None)
 
+    # Optional ``state_db`` setting: the job ledger path instead of this profile's Hermes
+    # plugin_db, so several Hermes homes (one per operator OS account) share one ledger.
+    store_factory = (partial(open_store, Path(str(settings["state_db"])).expanduser())
+                     if settings.get("state_db") else open_store)
     runtime = Runtime(root=root, settings=settings, profile_name=profile_name,
-                      store_factory=open_store)
+                      store_factory=store_factory)
     handlers = make_handlers(runtime)
     schemas = dict(SCHEMAS)
     if settings.get("mail_url"):  # mailbox tools exist only when a JMAP server is configured
@@ -61,11 +67,11 @@ def register(ctx: Any) -> None:
         from .replyops_hooks import register_replyops
 
         replyops_tools = register_replyops(ctx, settings=settings, persona_root=root,
-                                           profile_name=profile_name, store_factory=open_store)
+                                           profile_name=profile_name, store_factory=store_factory)
 
     def handle_cli(args: Any) -> int:
         cc = CommandContext(
-            root=root, profile=profile_name(), store_factory=open_store,
+            root=root, profile=profile_name(), store_factory=store_factory,
             principal=getpass.getuser(),
             hermes_bin=settings.get("hermes_bin") or os.environ.get("PERSONADESK_HERMES_BIN",
                                                                     "hermes"),

@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+# Hermes WebUI (fork with the ReplyOps extension) as the viewing operator (compose `user:`).
+# The WebUI listens inside the shared network namespace; compose publishes it on the host's
+# 127.0.0.1 only. Its chat turns run the real Hermes agent in-process, in this operator's own
+# Hermes home (secret-env.sh), against the shared ReplyOps registry and ledger.
+set -eu
+HOME="/home/$(id -un)"
+export HOME
+. /opt/replyops/bin/secret-env.sh
+if [ -s /run/secrets/webui_password ]; then
+    HERMES_WEBUI_PASSWORD="$(cat /run/secrets/webui_password)"
+    export HERMES_WEBUI_PASSWORD
+fi
+if [ -z "${HERMES_WEBUI_PASSWORD:-}" ]; then
+    echo "webui-entry: set HERMES_WEBUI_PASSWORD in the shell that runs docker compose up" >&2
+    exit 2
+fi
+cd /opt/hermes-webui
+exec /opt/webui/venv/bin/python -I server.py

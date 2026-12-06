@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+#
+# ReplyOps on a real, self-hosted Hermes Agent + Hermes WebUI (ReplyOps extension) + the
+# read-only ReplyOps sidecar. Guide: docs/prompt-evolution-lab/HERMES_DOCKER.md.
+#
+# Run from the repository root:
+#   docker compose -f workshops/prompt-evolution-lab/deploy/hermes-docker/compose.yaml up -d --build
+#
+# Network: the three runtime services share ONE network namespace (the hermes service's).
+# The WebUI is the only published port, on the host's 127.0.0.1:8897. The ReplyOps sidecar
+# and the LiteLLM forwarder bind 127.0.0.1 inside that namespace and are reachable only from
+# it. Secrets come from the operator's shell environment at `up` time (compose secrets,
+# mounted under /run/secrets; never in the image, the Hermes home, or `docker inspect`).
+
+name: replyops-hermes
+
+x-runtime: &runtime
+  image: replyops/hermes-replyops:dev
+  init: false
+  environment:
+    REPLYOPS_AGENT_MODEL: ${REPLYOPS_AGENT_MODEL:-claude-sonnet-5.5}
+  secrets:
+    - litellm_master_key
+
+services:
+  # Hermes Agent built unchanged from the pinned external/hermes-agent submodule.
+  hermes-agent-base:
+    build:
+      context: ../../../../external/hermes-agent
+    image: replyops/hermes-agent-base:710fa8a
+    profiles: ["build"]   # build-only; never started
+
+  hermes:
+    <<: *runtime
+    build:
+      context: ../../../..
+      dockerfile: workshops/prompt-evolution-lab/deploy/hermes-docker/Dockerfile
+      additional_contexts:
+        hermes_base: service:hermes-agent-base
+    container_name: replyops-hermes
+    hostname: replyops-hermes
+    # Hermes' own s6 /init: boot hooks (05-replyops-provision) and the litellm-forward
+    # service. The main program idles; operators use `docker compose exec`.
+    command: ["sleep", "infinity"]
+    ports:
+      - "127.0.0.1:8897:8787"   # the WebUI (it listens in this namespace); loopback only
+    volumes:
+      - hermes-home:/opt/data            # the hermes service user's own home (s6 services)
+      - operator-homes:/home             # alice, bob, carol: one Hermes home each
+      - replyops-home:/var/lib/replyops  # shared: registry, job ledgers, private store
+      - ./runtime-config:/opt/multi-lora/workshops/prompt-evolution-lab/config:ro
+      - ../../artifacts/hf-helpdesk:/data/hf-helpdesk:ro
+    restart: unless-stopped
+
+  webui:
+    <<: *runtime
+    network_mode: "service:hermes"
+    depends_on: [hermes]
+    user: "alice"
+    entrypoint: ["/opt/replyops/bin/webui-entry"]
+    command: []
+    environment:
+      REPLYOPS_AGENT_MODEL: ${REPLYOPS_AGENT_MODEL:-claude-sonnet-5.5}
+      HERMES_WEBUI_HOST: 0.0.0.0     # inside the shared namespace; published on 127.0.0.1 only
+      HERMES_WEBUI_PORT: "8787"
+      HERMES_WEBUI_STATE_DIR: /var/lib/hermes-webui
+      HERMES_WEBUI_EXTENSION_DIR: /opt/hermes-webui/extensions
+      HERMES_WEBUI_EXTENSION_MANIFEST: replyops/manifest.json
+    secrets:
+      - litellm_master_key
+      - webui_password
+    volumes:
+      - operator-homes:/home
+      - replyops-home:/var/lib/replyops
+      - webui-state:/var/lib/hermes-webui
+      - ./runtime-config:/opt/multi-lora/workshops/prompt-evolution-lab/config:ro
+    restart: unless-stopped
+
+  replyops-sidecar:
+    <<: *runtime
+    network_mode: "service:hermes"
+    depends_on: [hermes, webui]
+    user: "alice"
+    entrypoint: ["/opt/replyops/bin/replyops-sidecar"]
+    command: []
+    secrets: []
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      # Registry, private store and releases: read-only at the kernel level (the sidecar also
+      # opens them mode=ro). Only the ledger folder is writable, because a reader of a WAL
+      # database must be able to create its -wal/-shm coordination files; the sidecar still
+      # opens the ledger mode=ro with query_only and writes no data.
+      - replyops-home:/var/lib/replyops:ro
+      - type: volume
+        source: replyops-home
+        target: /var/lib/replyops/state
+        volume:
+          subpath: state
+      - webui-state:/var/lib/hermes-webui:ro
+      - ./runtime-config:/opt/multi-lora/workshops/prompt-evolution-lab/config:ro
+    environment:
+      REPLYOPS_SIDECAR_PROFILE: ${REPLYOPS_PROFILE:-ro-helpdesk}
+      HERMES_WEBUI_STATE_DIR: /var/lib/hermes-webui
+    restart: unless-stopped
+
+secrets:
+  litellm_master_key:
+    environment: LITELLM_MASTER_KEY
+  webui_password:
+    environment: HERMES_WEBUI_PASSWORD
+
+volumes:
+  hermes-home:
+  operator-homes:
+  replyops-home:
+  webui-state:

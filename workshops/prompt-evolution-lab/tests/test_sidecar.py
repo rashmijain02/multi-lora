@@ -424,3 +424,27 @@ def test_audit_lists_only_this_accounts_events(server, home):
     status, body, _, _ = call(server[0], "/v1/audit")
     assert status == 200
     assert all(event["actor"] != "someone-else" for event in body["audit"])
+
+
+def test_an_unreadable_ledger_is_503_not_an_empty_job_list(server, monkeypatch):
+    """Found on real Hermes in Docker: a WAL ledger on a read-only mount could not create its
+    -shm file, the OperationalError was taken for a pre-ReplyOps ledger and /v1/jobs showed
+    no jobs at all."""
+    real = sidecar.read_only_store
+
+    class Failing:
+        def __init__(self, store):
+            self._store = store
+            self.conn = self
+
+        def execute(self, sql, *args):
+            if "FROM jobs" in sql:
+                raise sqlite3.OperationalError("unable to open database file")
+            return self._store.conn.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._store, name)
+
+    monkeypatch.setattr(sidecar, "read_only_store", lambda conn: Failing(real(conn)))
+    status, body, _, _ = call(server[0], "/v1/jobs")
+    assert status == 503 and body == {"error": "job ledger unavailable"}

@@ -2,22 +2,30 @@
 
 **Status:** implementation plan grounded in the existing repository. Phases 0 and 1 are
 implemented and were checked against real Hermes v0.22.5 in an isolated home
-([evidence](evidence/phase-0.md)). Phase 2 drafting runs offline with a fake LM only. Phase 3
+([evidence](evidence/phase-0.md)). Phase 2 drafting runs offline with a fake LM, and in production with a real model through LiteLLM. Phase 3
 conversion, its gates and synthetic replay run offline as operator-only `replyops` commands
 (no new model-callable tool; the existing status tool reports conversion counts); their exit
 evidence (planted leaks and forged declarations blocked, isolated sealed-test conversion, no
-raw-store read while drafting or replaying) is offline tests, and the new commands were not
-run through a real Hermes install. Phase 4 (bounded `dspy.GEPA` job on the writer
+raw-store read while drafting or replaying) is offline tests; the real-Hermes run is below. Phase 4 (bounded `dspy.GEPA` job on the writer
 instructions, independent sealed-test evaluator, explicit `dspy_program` release component,
 revocation and audited rollback) runs offline as operator-only `replyops` commands with a fake
 program LM and a fake reflection proposer: its exit evidence is offline tests of the gates
 (consent, budget, crash, one component, evaluator separation, exposure before LM calls, the
 decision rule both ways, creator cannot approve, evaluation digest bound to promotion, rollback
-and revocation, legacy releases unchanged); it proves the machinery only, no quality claim, and
-the commands were not run through a real Hermes install. Phase 5's read-only Workbench (a
+and revocation, legacy releases unchanged); it proves the machinery only, no quality claim (real-Hermes
+run below). Phase 5's read-only Workbench (a
 loopback, token-v1, GET-only ReplyOps sidecar over a read-only registry and ledger, and a
 ReplyOps extension in the WebUI fork) is implemented offline ([WORKBENCH.md](WORKBENCH.md));
 Phase 5 scheduling and revocation/restart/rollback drills remain design.
+**Real Hermes (2026-12-06):** Phases 2-5 were then run through `hermes replyops ...` in a
+self-hosted Hermes in Docker ([guide](HERMES_DOCKER.md),
+[evidence](evidence/phase-2-5-real-hermes.md)): production triage and plan_write drafts with a
+real model through LiteLLM, revise/review/correct/purge, the two-operator config re-pin, gated
+conversion with second- and third-operator approval, replay, fake-LM GEPA, evaluation and
+releases, the WebUI panel, and a real agent turn calling both tools with the guard blocking
+`terminal`. `DSPY_UNAVAILABLE` is closed by a locked worker environment (`replyops_python`).
+Real-LM conversion of the helpdesk sample still ends in `CONVERSION_EMPTY` (gates unchanged),
+and Phase 4 there used the fake LM only.
 **Decision:** Hermes is the agent harness from the first vertical slice. Extend PersonaDesk,
 not a standalone ReplyOps orchestrator that acquires a Hermes adapter at the end.
 DSPy is the typed model program and GEPA is a bounded optimizer behind trusted tools;

@@ -1,0 +1,12 @@
+#!/command/with-contenv sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+# Loopback forwarder: 127.0.0.1:4000 in this network namespace -> the LiteLLM proxy on the
+# Docker host (host.docker.internal:4000, itself bound to the host's loopback). ReplyOps'
+# litellm_endpoint() accepts plain http only for loopback hosts, so ReplyOps and Hermes talk
+# to http://127.0.0.1:4000 here and never send the key over a non-loopback plain-http hop
+# inside the container; the hop to the host is Docker Desktop's host gateway.
+# Runs as the unprivileged hermes user. LITELLM_UPSTREAM overrides the target host:port.
+exec /command/s6-setuidgid hermes socat \
+    TCP-LISTEN:4000,bind=127.0.0.1,reuseaddr,fork \
+    "TCP:${LITELLM_UPSTREAM:-host.docker.internal:4000}"
