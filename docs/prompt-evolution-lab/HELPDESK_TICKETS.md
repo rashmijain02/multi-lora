@@ -204,8 +204,8 @@ icacls "$env:APPDATA\uv\python" /grant "ro-op-b:(OI)(CI)RX" "ro-op-c:(OI)(CI)RX"
 python -c "import os; print(os.getlogin())"   # your operator name for operators.json
 ```
 
-The checkout must be readable and the runtime home writable by B and C (on this machine `G:\`
-grants Authenticated Users modify; check with `icacls .`). The same default ACL also means any
+The checkout must be readable and the runtime home writable by B and C (a drive whose root
+grants Authenticated Users modify already allows this; check with `icacls .`). The same default ACL also means any
 local account can read the private quarantine: the documented Windows limitation of
 `paths.restrict_dir`.
 

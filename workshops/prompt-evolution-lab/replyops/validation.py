@@ -137,7 +137,7 @@ NINO = re.compile(r"(?<![A-Za-z0-9])([A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z])\s?\d{2
 NINO_NEVER = ("BG", "GB", "NK", "KN", "TN", "NT", "ZZ")
 SIN_SPACED = re.compile(r"(?<![\d-])([1-79]\d{2})([ -])(\d{3})\2(\d{3})(?![\d-])")
 LABELLED_IDS = (
-    re.compile(r"(?:\bSIN\b|(?i:\bsocial\s{1,3}insurance\b))[^\d\n]{0,30}"
+    re.compile(r"(?:\bSIN\b|\b(?i:social\s{1,3}insurance)\b)[^\d\n]{0,30}"
                r"\d{3}[ -]?\d{3}[ -]?\d{3}(?!\d)"),
     re.compile(r"\b(?:aadhaa?r|uidai)\b[^\d\n]{0,30}[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?!\d)",
                re.IGNORECASE),
