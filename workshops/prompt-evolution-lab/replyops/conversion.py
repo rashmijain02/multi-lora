@@ -559,6 +559,9 @@ def conversion_view(ws: Workspace, row: dict[str, Any], *, detail: bool = False)
             view["detectors"] = report["detectors"]
             view["thresholds"] = report["thresholds"]
         view["note"] = report["note"]
+    if ws.is_demo and row["output_import_id"]:
+        snapshot = ws.snapshot_for_import(row["output_import_id"])
+        view.update(ws.demo_fields(snapshot["approver"] if snapshot else None))
     return view
 
 

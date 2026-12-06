@@ -138,7 +138,8 @@ CREATE TABLE IF NOT EXISTS audit (
     action TEXT NOT NULL,
     subject TEXT,
     outcome TEXT NOT NULL,
-    code TEXT
+    code TEXT,
+    simulated INTEGER NOT NULL DEFAULT 0
 );
 -- Content digests of every imported record. Rows outlive a purge (a one-way digest, no
 -- content) so purged real records cannot come back as a "synthetic" import.
@@ -250,11 +251,33 @@ CREATE TABLE IF NOT EXISTS review_bindings (
     approval_digest TEXT NOT NULL,
     bound_at TEXT NOT NULL
 );
+-- A registry created by ``replyops demo`` (replyops.demo). The row is written only into a
+-- brand-new registry and never removed: its simulated principals act only inside the demo
+-- runner, and every other open of the registry is read-only (DEMO_ACTIONS).
+CREATE TABLE IF NOT EXISTS demo_registry (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    token TEXT NOT NULL,
+    simulated_principals TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 HANDLE_KEY_FILE = "handle.key"
 CONFIG_PIN = "authorization"
 SNAPSHOT_GRANTS = ("synthetic_drafting",)
+# On a demo registry opened outside the demo runner only these actions are allowed: metadata
+# reads and the purge of a quarantined real import (which only deletes). Nothing can import,
+# approve, draft, review, replay or re-pin there, and no simulated approval is trusted.
+DEMO_ACTIONS = frozenset({"list", "status", "show", "history", "conversion_status", "purge"})
+SIMULATED_TAG = "(simulated)"
 
+
+@dataclass(frozen=True)
+class DemoSession:
+    """The demo runner's claim on a demo registry (``replyops.demo`` only; never built from a
+    command-line flag or an environment variable)."""
+
+    token: str
+    simulated_principals: tuple[str, ...]
 
 
 def now() -> str:
@@ -340,7 +363,8 @@ class Workspace:
     another configuration folder therefore cannot swap the operator allowlist.
     """
 
-    def __init__(self, home: Path, config: Path, *, verify_config: bool = True):
+    def __init__(self, home: Path, config: Path, *, verify_config: bool = True,
+                 demo: DemoSession | None = None):
         self.home = home
         self.config = config
         # One read of each config file: the digest, accounts and operators all come from the
@@ -359,6 +383,7 @@ class Workspace:
             self.conn.executescript(SCHEMA)
             self._migrate()
             self.conn.commit()
+            self._open_demo(demo)
             self.pinned = self._pin(document)
             if verify_config and self.config_changed:
                 raise ReplyOpsError(
@@ -377,6 +402,54 @@ class Workspace:
             self.conn.close()
             raise
 
+    # ---- demo registries (replyops demo) --------------------------------------------------
+    def _open_demo(self, demo: DemoSession | None) -> None:
+        """Bind a :class:`DemoSession` (demo runner) or detect a demo registry (everyone else).
+
+        A demo row is only ever written into a brand-new registry (no pinned config, no
+        imports), so the demo runner cannot turn an existing registry into a demo one, and a
+        session whose token differs from the registry's is refused."""
+        row = self.conn.execute("SELECT * FROM demo_registry WHERE id = 1").fetchone()
+        if demo is not None:
+            if row is None:
+                used = self.conn.execute(
+                    "SELECT (SELECT COUNT(*) FROM config_pins) + (SELECT COUNT(*) FROM imports)"
+                ).fetchone()[0]
+                if used:
+                    raise ReplyOpsError("DEMO_REGISTRY_REFUSED",
+                                        "The demo runs only in a new, empty registry.")
+                self.conn.execute(
+                    "INSERT INTO demo_registry (id, token, simulated_principals, created_at)"
+                    " VALUES (1, ?, ?, ?)",
+                    (demo.token, json.dumps(list(demo.simulated_principals)), now()))
+                self.conn.commit()
+                row = self.conn.execute("SELECT * FROM demo_registry WHERE id = 1").fetchone()
+            elif not secrets.compare_digest(row["token"], demo.token):
+                raise ReplyOpsError("DEMO_REGISTRY_REFUSED",
+                                    "This registry belongs to another demo run.")
+        self.demo_token: str | None = row["token"] if row else None
+        self.simulated_principals: frozenset[str] = frozenset(
+            json.loads(row["simulated_principals"]) if row else ())
+        self.demo_runner = demo is not None
+
+    @property
+    def is_demo(self) -> bool:
+        """A registry created by ``replyops demo`` (read-only outside the demo runner)."""
+        return self.demo_token is not None
+
+    def simulated(self, principal: str | None) -> bool:
+        """Whether ``principal`` is a demo-only simulated operator."""
+        return principal is not None and (principal in self.simulated_principals
+                                          or SIMULATED_TAG in principal)
+
+    def demo_fields(self, approver: str | None) -> dict[str, Any]:
+        """Receipt fields for an approval made by a simulated demo operator."""
+        if not self.simulated(approver):
+            return {}
+        return {"demo_simulated_approval": True,
+                "demo_note": "Simulated second operator inside replyops demo; not a real "
+                             "four-eyes approval and never trusted outside the demo."}
+
     @classmethod
     def open(cls, home: str | Path | None = None, config: str | Path | None = None, *,
              verify_config: bool = True) -> Workspace:
@@ -390,6 +463,8 @@ class Workspace:
         return {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
 
     def _migrate(self) -> None:
+        if "simulated" not in self._columns("audit"):
+            self.conn.execute("ALTER TABLE audit ADD COLUMN simulated INTEGER NOT NULL DEFAULT 0")
         if "manifest_digest" not in self._columns("snapshots"):
             # Old snapshots get NULL and fail the integrity check (fail closed).
             self.conn.execute("ALTER TABLE snapshots ADD COLUMN manifest_digest TEXT")
@@ -455,6 +530,9 @@ class Workspace:
                 return PermissionDenied(None, message)
             return ReplyOpsError(code, message)
 
+        if self.is_demo:
+            raise deny("DEMO_HOME_READ_ONLY", "A demo registry's configuration is fixed.")
+
         mine = set(operators.get(principal, ()))
         if not mine:
             raise deny("PERMISSION_DENIED", "Only an operator in the pinned allowlist may re-pin.")
@@ -484,6 +562,15 @@ class Workspace:
     def authorize(self, principal: str, account_id: str, action: str,
                   subject: str | None = None) -> None:
         try:
+            if self.simulated(principal) and not (self.demo_runner and principal
+                                                  in self.simulated_principals):
+                raise ReplyOpsError("SIMULATED_PRINCIPAL",
+                                    "Simulated demo operators act only inside replyops demo.")
+            if self.is_demo and not self.demo_runner and action not in DEMO_ACTIONS:
+                raise ReplyOpsError(
+                    "DEMO_HOME_READ_ONLY",
+                    "This is a replyops demo home: outside the demo only list, status, show, "
+                    "history, gates and purge are allowed. Run replyops demo again instead.")
             self.accounts.get(account_id)
             authorize_operator(self.operators, principal, account_id)
         except ReplyOpsError as exc:
@@ -493,9 +580,10 @@ class Workspace:
     def audit(self, actor: str, account_id: str | None, action: str, subject: str | None,
               outcome: str, code: str | None = None) -> None:
         self.conn.execute(
-            "INSERT INTO audit (at, actor, account_id, action, subject, outcome, code)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (now(), actor, account_id, action, subject, outcome, code))
+            "INSERT INTO audit (at, actor, account_id, action, subject, outcome, code,"
+            " simulated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (now(), actor, account_id, action, subject, outcome, code,
+             int(self.simulated(actor))))
         self.conn.commit()
 
     # ---- storage paths -------------------------------------------------------------------
@@ -761,6 +849,10 @@ class Workspace:
             raise ReplyOpsError("UNKNOWN_HANDLE", "No such snapshot for this account.")
         if row["input_class"] != "synthetic" or row["stage"] != "approved":
             raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY", "Snapshot is not approved synthetic.")
+        if self.simulated(row["approver"]) and not self.demo_runner:
+            raise ReplyOpsError("SIMULATED_APPROVAL_UNTRUSTED",
+                                "This snapshot was approved by a simulated demo operator; it is "
+                                "usable only inside replyops demo.")
         problem = self.snapshot_problem(dict(row))
         if problem is not None:
             raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY",

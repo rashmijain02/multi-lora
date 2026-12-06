@@ -178,10 +178,14 @@ def job_receipt(store: Any, job: dict[str, Any], ws: Workspace | None = None) ->
         receipt["review"] = None if last is None else {
             "decision": last["decision"], "draft_hash": last["draft_hash"],
             "applies_to_latest": last["draft_hash"] == draft["artifact_hash"]}
+        simulated = ws is not None and last is not None and ws.simulated(last["reviewer"])
+        if simulated:  # a demo-only approval: never valid outside the demo runner
+            receipt.update(ws.demo_fields(last["reviewer"]))
         receipt["approval_valid"] = bool(
             job["status"] == "approved" and last is not None and last["decision"] == "approve"
             and last["draft_hash"] == draft["artifact_hash"] and problem is None
-            and ws is not None and approval_binding_valid(ws, last, draft))
+            and ws is not None and approval_binding_valid(ws, last, draft)
+            and (not simulated or ws.demo_runner))
     return receipt
 
 

@@ -18,6 +18,10 @@
       "title": "Bring-your-own-email framework and advanced labs"
     },
     {
+      "path": "WALKTHROUGH.md",
+      "title": "Hands-on walkthrough: replyops demo with a simulated second operator"
+    },
+    {
       "path": "PROPOSAL.md",
       "title": "Drafting, replay, and continuous-improvement architecture"
     },
@@ -73,6 +77,13 @@
       "cwd": "workshops/personal-agent-multilora",
       "run": "uv run pytest -q",
       "note": "Legacy fixture jobs and personas must pass unchanged after the job-store migration."
+    },
+    {
+      "kind": "try",
+      "label": "Scripted single-user demo (simulated second operator, fictional fixtures, fake LM)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops demo --keep",
+      "note": "Fresh git-ignored home under artifacts/demo/; needs no operators.json. Add --step to pause between steps. The demo home is read-only to the normal CLI and its simulated approvals are never trusted outside the demo. See WALKTHROUGH.md."
     },
     {
       "kind": "try",

@@ -145,6 +145,12 @@ A justified decision not to promote the candidate can earn full credit.
 
 ## Start here
 
+To try the implemented phases on your own machine first, run the scripted demo:
+[WALKTHROUGH.md](WALKTHROUGH.md) (`uv run replyops demo --keep` from
+`workshops/prompt-evolution-lab`). It walks one person through import, quarantine,
+conversion, gates, drafting, review and replay, using a simulated second operator, the
+fictional fixtures and the fake LM.
+
 1. Read the [proposal](PROPOSAL.md), especially import contracts, consent, replay, and data tiers.
 2. Fill the [planning prompt](../../workshops/prompt-evolution-lab/prompts/planning-agent.md)
    with actual source schema, account scope, provider approvals, constraints, and budget.
@@ -306,6 +312,11 @@ Phase 3 adds, still offline (no LM in conversion; the fake LM in replay):
   from a deleted snapshot stay in the ledger but report `snapshot_integrity:
   SNAPSHOT_MISSING`, so their approval is no longer valid.
 
+Hands-on: [WALKTHROUGH.md](WALKTHROUGH.md) runs all of the above as `replyops demo`, a
+scripted single-user walkthrough in a fresh, git-ignored demo home (`artifacts/demo/`) with a
+simulated second operator. The demo registry is flagged: outside the demo it is read-only, and
+its simulated approvals are never trusted.
+
 Setup and checks (start at the repository root):
 
 ```powershell
@@ -319,7 +330,8 @@ uv run replyops --profile ro-demo list
 ```
 
 The demo export (`fixtures/demo-export.csv`, with its mapping and provenance manifest) is
-original fictional MIT material on reserved `.test` and `example.com` names. Imported without
+original fictional MIT material on reserved `.test` and `example.com`/`.org`/`.net` names
+(13 messages in 6 threads; `replyops demo` pins its SHA-256). Imported without
 a declaration it is still classified real and quarantined. To exercise the synthetic path:
 `digest <file>`, then `import <file> --mapping ... --declare synthetic --confirm-digest
 <sha256> --provenance fixtures/demo-provenance.json`; a second operator runs

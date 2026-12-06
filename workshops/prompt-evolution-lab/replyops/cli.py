@@ -14,6 +14,10 @@ fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-
 ``purge``, ``withdraw``, ``config-pin``, and Phase 3 ``split``, ``convert``,
 ``conversion-status`` (alias ``gates``), ``approve-conversion``, ``convert-correction`` and
 ``replay``. Nothing here sends mail or calls a networked model.
+
+The standalone script also has ``replyops demo`` (:mod:`replyops.demo`), a scripted
+single-user walkthrough with a simulated second operator in its own demo home. It is not part
+of :func:`setup_parser`, so Hermes never exposes it, and a demo home opened here is read-only.
 """
 
 from __future__ import annotations
@@ -343,7 +347,15 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Standalone entry point (no Hermes): ``replyops --profile ro-demo import ...``."""
-    parser = argparse.ArgumentParser(prog="replyops", description=__doc__.split("\n\n")[0])
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["demo"]:
+        from .demo import main as demo_main
+
+        return demo_main(argv[1:])
+    parser = argparse.ArgumentParser(
+        prog="replyops", description=__doc__.split("\n\n")[0],
+        epilog="Also: replyops demo [--home NAME] [--keep] [--step], a scripted single-user "
+               "walkthrough with a simulated second operator (docs: WALKTHROUGH.md).")
     parser.add_argument("--profile", required=True, help="Account profile (as in hermes -p)")
     parser.add_argument("--home", help="Runtime home (default: REPLYOPS_HOME or artifacts/)")
     parser.add_argument("--state-db", help="Job ledger SQLite (default: <home>/state/<profile>.db)")
@@ -352,7 +364,16 @@ def main(argv: list[str] | None = None) -> int:
     profile = require_id(args.profile, "profile")
 
     def workspace(verify_config: bool = True) -> Workspace:
-        return Workspace.open(args.home, verify_config=verify_config)
+        from .demo import config_for_home
+
+        home = replyops_home(args.home)
+        demo_config = config_for_home(home)
+        ws = Workspace.open(home, demo_config, verify_config=verify_config)
+        if demo_config is not None and not ws.is_demo:
+            ws.close()
+            raise ReplyOpsError("DEMO_MARKER_INVALID",
+                                "This home has a demo marker but is not a demo registry.")
+        return ws
 
     def store():
         from hermes_plugin.store import open_store  # PersonaDesk's ledger (path dependency)

@@ -61,6 +61,9 @@ def dataset_view(ws: Workspace, item: dict[str, Any]) -> dict[str, Any]:
             "snapshot_id", "snapshot_digest", "message_count", "thread_count", "approved_at")}
         problem = ws.snapshot_problem(snapshot)
         view["snapshot"]["integrity"] = "verified" if problem is None else problem
+        view.update(ws.demo_fields(snapshot["approver"]))
+    if ws.is_demo:
+        view["demo_home"] = True
     if item["class_source"] == "explicit" and ws.declaration(item["import_id"]):
         view["validation_note"] = DETECTOR_NOTE
     if item["class_source"] == "converted":
@@ -340,6 +343,7 @@ def create_snapshot(ws: Workspace, *, principal: str, account_id: str, item: dic
         "approved_by": principal, "approved_at": stamp,
         "message_count": len(records), "thread_count": threads,
         "grants": list(SNAPSHOT_GRANTS), **extra,
+        **({"demo_simulated_approval": True} if ws.simulated(principal) else {}),
     }
     manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8")
     target = ws.snapshot_dir(account_id, snapshot_id)

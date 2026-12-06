@@ -234,7 +234,7 @@ def review_draft(
         ws.conn.commit()
     ws.audit(principal, account_id, "review", job_id, decision)
     return {"ok": True, "review_id": review["review_id"], "draft_hash": review["draft_hash"],
-            "job": job_receipt(store, store.get_job(job_id), ws),
+            **ws.demo_fields(principal), "job": job_receipt(store, store.get_job(job_id), ws),
             "note": "Reviewed as an unsent draft; nothing was sent."}
 
 

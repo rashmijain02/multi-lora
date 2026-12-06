@@ -26,7 +26,7 @@ def test_demo_fixture_is_real_unless_declared(ws):
     data, mapping, _ = load()
     receipt = import_file(ws, principal="alice", account_id=DEMO, data=data, mapping=mapping)
     assert (receipt["input_class"], receipt["stage"]) == ("real", "quarantined")
-    assert receipt["record_count"] == 4
+    assert receipt["record_count"] == 13
 
 
 def test_demo_fixture_passes_synthetic_validation_and_approval(ws):
@@ -38,4 +38,4 @@ def test_demo_fixture_passes_synthetic_validation_and_approval(ws):
     approved = approve_import(ws, principal="bob", account_id=DEMO,
                               import_id=pending["dataset_id"],
                               confirm_digest=pending["records_digest"])
-    assert approved["snapshot"]["thread_count"] == 2
+    assert approved["snapshot"]["thread_count"] == 6
