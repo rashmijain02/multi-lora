@@ -208,3 +208,28 @@ def test_real_drafts_never_reach_any_learning_path(home, config, store, monkeypa
         assert {m["snapshot_id"] for m in learning} == {data.dev_snapshot}
     finally:
         ws.close()
+
+
+def test_purging_a_real_import_deletes_corrections_of_its_drafts(ws, store):
+    _, receipt, drafted = real_draft(ws, store)
+    out = corrections.submit_correction(ws, store, principal="alice", account_id=DEMO,
+                                        job_id=drafted["job_id"],
+                                        draft_hash=drafted["draft"]["artifact_hash"],
+                                        data=b"Tell them the courier arrives Tuesday.",
+                                        reason_code="tone")
+    path = ws.private_correction_path(DEMO, out["correction_id"])
+    assert path.exists()
+    corrections.purge(ws, principal="alice", account_id=DEMO, handle=receipt["dataset_id"],
+                      confirm_digest=receipt["file_digest"], store=store)
+    assert ws.conn.execute("SELECT 1 FROM corrections WHERE correction_id = ?",
+                           (out["correction_id"],)).fetchone() is None
+    assert not path.exists()
+
+
+def test_review_of_a_real_draft_rehashes_the_stored_records(ws, store):
+    _, receipt, drafted = real_draft(ws, store)
+    path = ws.private_records_path(DEMO, receipt["dataset_id"])
+    path.write_bytes(path.read_bytes() + b"\n")
+    assert code_of(drafting.review_draft, ws, store, principal="alice", account_id=DEMO,
+                   job_id=drafted["job_id"], presented_hash=drafted["draft"]["artifact_hash"],
+                   decision="approve") == "SNAPSHOT_INTEGRITY_FAILED"

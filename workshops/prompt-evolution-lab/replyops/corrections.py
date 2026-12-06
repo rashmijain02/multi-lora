@@ -345,6 +345,19 @@ def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
         statements = _derived_import_statements(ws, account_id, handle, targets)
         # Production drafts of this real import (source_ref "<import>#...") are blanked too.
         statements.append(_revoke_statement(account_id, handle))
+        # Corrections made on those drafts hold text about the real mail: delete them and
+        # anything derived from them.
+        for cor in ws.conn.execute("SELECT correction_id FROM corrections WHERE snapshot_id = ?"
+                                   " AND account_id = ?", (handle, account_id)).fetchall():
+            targets.append(ws.private_correction_path(account_id, cor["correction_id"]))
+            for derived in ws.conn.execute("SELECT correction_id FROM corrections WHERE"
+                                           " derived_from = ?",
+                                           (cor["correction_id"],)).fetchall():
+                targets.append(ws.feedback_path(account_id, derived["correction_id"]))
+                statements.append(("DELETE FROM corrections WHERE correction_id = ?",
+                                   (derived["correction_id"],)))
+            statements.append(("DELETE FROM corrections WHERE correction_id = ?",
+                               (cor["correction_id"],)))
         if item["class_source"] == "converted":  # a withdrawn converted dataset
             statements += _converted_output_statements(ws, account_id, handle, targets)
         statements += [(f"DELETE FROM {table} WHERE import_id = ?", (handle,))
