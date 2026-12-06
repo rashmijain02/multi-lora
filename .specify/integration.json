@@ -1,0 +1,20 @@
+{
+  "version": "1.4.8",
+  "integration_state_schema": 1,
+  "installed_integrations": [
+    "copilot"
+  ],
+  "integration_settings": {
+    "copilot": {
+      "script": "ps",
+      "raw_options": "--skills --events false",
+      "parsed_options": {
+        "skills": true,
+        "events": "false"
+      },
+      "invoke_separator": "-"
+    }
+  },
+  "integration": "copilot",
+  "default_integration": "copilot"
+}

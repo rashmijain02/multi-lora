@@ -1,0 +1,2711 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0b1424" />
+  <title>AetherWorks Studio — Interactive UX &amp; Product Layout Specification</title>
+  <script>
+    (function () {
+      var KEY = 'aetherworks-spec-theme';
+      function apply(theme) {
+        var next = theme === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', next === 'light' ? '#f3f6fa' : '#0b1424');
+        return next;
+      }
+      var saved = 'dark';
+      try { saved = sessionStorage.getItem(KEY) || saved; } catch (e) {}
+      apply(saved);
+      window.awSpecTheme = {
+        get: function () { return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'; },
+        apply: apply,
+        toggle: function () {
+          var next = apply(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+          try { sessionStorage.setItem(KEY, next); } catch (e) {}
+          return next;
+        }
+      };
+    })();
+  </script>
+  <style>
+    :root,
+    [data-sim-theme="dark"] {
+      color-scheme: dark;
+      --serif: Georgia, 'Times New Roman', serif;
+      --sans: 'Segoe UI', ui-sans-serif, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --bg: #0b1424;
+      --sidebar: #08111f;
+      --pane: #0d192b;
+      --panel: #101d31;
+      --raised: #16253c;
+      --hover: #243b56;
+      --input: #0c1728;
+      --header: rgba(11, 20, 36, 0.92);
+      --line: #26374f;
+      --inputBorder: #34475f;
+      --navActive: #112d2a;
+      --navBorder: #214a46;
+      --text: #ecf1f8;
+      --summary: #d8e4f1;
+      --muted: #9bacc3;
+      --faint: #a6b6ca;
+      --primary: #55ddce;
+      --primaryText: #082622;
+      --primaryHover: #88eee2;
+      --amber: #f0b969;
+      --amberBg: #2a251f;
+      --amberBorder: #634b2d;
+      --greenBg: #112d2a;
+      --greenBorder: #24504a;
+      --danger: #ffaeaa;
+      --errorBg: #342125;
+      --errorBorder: #694049;
+      --errorText: #f7b8bd;
+      --shadow: rgba(0, 0, 0, 0.48);
+    }
+
+    :root[data-theme="light"],
+    [data-sim-theme="light"] {
+      color-scheme: light;
+      --bg: #f3f6fa;
+      --sidebar: #e7edf5;
+      --pane: #f8fafc;
+      --panel: #ffffff;
+      --raised: #e9eef5;
+      --hover: #dce6f0;
+      --input: #ffffff;
+      --header: rgba(243, 246, 250, 0.94);
+      --line: #cbd6e2;
+      --inputBorder: #b0c0d2;
+      --navActive: #dff3f0;
+      --navBorder: #89c8bf;
+      --text: #172638;
+      --summary: #24384f;
+      --muted: #43566c;
+      --faint: #52657a;
+      --primary: #00695f;
+      --primaryText: #ffffff;
+      --primaryHover: #005b52;
+      --amber: #805100;
+      --amberBg: #fff0d3;
+      --amberBorder: #d7b26d;
+      --greenBg: #e1f4f1;
+      --greenBorder: #8ec9c1;
+      --danger: #a32134;
+      --errorBg: #fdebed;
+      --errorBorder: #e6aeb6;
+      --errorText: #8c1a2b;
+      --shadow: rgba(23, 38, 56, 0.16);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.55;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--primary); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--primary);
+      color: var(--primaryText);
+      padding: 8px 14px;
+      font-weight: 600;
+      z-index: 999;
+    }
+    .skip-link:focus { left: 12px; top: 12px; border-radius: 6px; text-decoration: none; }
+
+    /* Spec Page Chrome */
+    .spec-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      height: 48px;
+      background: var(--header);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      gap: 16px;
+    }
+    .spec-brand-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .wordmark {
+      font-family: var(--serif);
+      font-size: 20px;
+      letter-spacing: -0.6px;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .wordmark span { color: var(--primary); }
+    .spec-divider { width: 1px; height: 18px; background: var(--line); flex-shrink: 0; }
+    .spec-doc-tag {
+      font: 10px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      color: var(--faint);
+      white-space: nowrap;
+    }
+    .spec-nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+    }
+    .spec-nav a {
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    .spec-nav a:hover { background: var(--hover); color: var(--text); text-decoration: none; }
+    .spec-header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .pill-btn, .mono-toggle {
+      appearance: none;
+      background: var(--raised);
+      border: 1px solid var(--line);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .pill-btn:hover, .mono-toggle:hover { background: var(--hover); }
+    .pill-btn[aria-pressed="true"] {
+      background: var(--navActive);
+      border-color: var(--navBorder);
+      color: var(--primary);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font: 10px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .pill-teal { color: var(--primary); background: var(--greenBg); border-color: var(--greenBorder); }
+    .pill-amber { color: var(--amber); background: var(--amberBg); border-color: var(--amberBorder); }
+    .pill-rose { color: var(--errorText); background: var(--errorBg); border-color: var(--errorBorder); }
+    .pill-neutral { color: var(--muted); background: var(--raised); border-color: var(--line); }
+
+    .pulse-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--primary);
+      display: inline-block;
+      flex-shrink: 0;
+      animation: aw-pulse 2.2s ease-in-out infinite;
+    }
+    @keyframes aw-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pulse-dot { animation: none; }
+      * { transition: none !important; scroll-behavior: auto !important; }
+    }
+
+    /* Documentation Shell: Sticky Left TOC + Spacious Main Column */
+    .doc-shell {
+      max-width: 1480px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      gap: 32px;
+      padding: 28px 28px 72px;
+      align-items: start;
+    }
+    .doc-toc {
+      position: sticky;
+      top: 68px;
+      max-height: calc(100vh - 88px);
+      overflow-y: auto;
+      background: var(--sidebar);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .toc-heading {
+      font: 10px/1.3 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      color: var(--faint);
+      padding: 4px 10px 6px;
+      margin: 0;
+    }
+    .toc-group-label {
+      font: 9.5px/1.3 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.4px;
+      color: var(--faint);
+      padding: 10px 10px 4px;
+      margin: 0;
+    }
+    .toc-link {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--muted);
+      text-decoration: none;
+      line-height: 1.35;
+    }
+    .toc-link:hover {
+      background: var(--panel);
+      color: var(--text);
+      text-decoration: none;
+    }
+    .toc-link.is-active {
+      background: var(--navActive);
+      border-color: var(--navBorder);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .toc-sub {
+      padding-left: 18px;
+      font-size: 12px;
+    }
+
+    /* Spacious Main Content Column */
+    .spec-main {
+      min-width: 0;
+      max-width: 1140px;
+      display: flex;
+      flex-direction: column;
+      gap: 48px;
+    }
+    .spec-section {
+      scroll-margin-top: 68px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .spec-subsection {
+      scroll-margin-top: 68px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .spec-subsection h3 {
+      font-family: var(--serif);
+      font-weight: 400;
+      font-size: 20px;
+      line-height: 1.25;
+      margin: 4px 0 0;
+      color: var(--text);
+    }
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+    }
+    .table-wrap .spec-table {
+      border: 0;
+      border-radius: 0;
+    }
+    .inline-code, code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--raised);
+      border: 1px solid var(--line);
+      color: var(--primary);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .wireframe-pre {
+      margin: 0;
+      padding: 16px 18px;
+      background: var(--input);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      font: 11.5px/1.55 var(--mono);
+      color: var(--summary);
+      overflow-x: auto;
+    }
+    .swatch-dot {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1px solid var(--line);
+      vertical-align: -2px;
+      margin-right: 6px;
+    }
+    .principle-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .principle-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .principle-card h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .principle-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--summary);
+    }
+    .eyebrow {
+      font: 10px/1.4 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      color: var(--primary);
+      margin: 0 0 8px;
+    }
+    .hero-block {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+      gap: 24px;
+      align-items: end;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 28px;
+    }
+    .hero-block h1 {
+      font-family: var(--serif);
+      font-weight: 400;
+      font-size: 38px;
+      line-height: 1.12;
+      letter-spacing: -0.9px;
+      margin: 0 0 12px;
+    }
+    .hero-block p {
+      margin: 0;
+      color: var(--summary);
+      max-width: 680px;
+      font-size: 15px;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .meta-tile {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .meta-tile-label {
+      font: 10px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.3px;
+      color: var(--faint);
+      display: block;
+      margin-bottom: 4px;
+    }
+    .meta-tile-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .section-head h2 {
+      font-family: var(--serif);
+      font-weight: 400;
+      font-size: 26px;
+      line-height: 1.2;
+      letter-spacing: -0.5px;
+      margin: 0;
+    }
+    .section-desc {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    /* ============================================================
+       INTERACTIVE LIVE LAYOUT SIMULATOR
+       ============================================================ */
+    .sim-controls-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .sim-controls-left, .sim-controls-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sim-hint {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .sim-frame-outer {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 20px 60px var(--shadow);
+      background: var(--bg);
+      color: var(--text);
+    }
+    .sim-shell {
+      display: flex;
+      height: 680px;
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Simulator Sidebar */
+    .sim-sidebar {
+      width: 224px;
+      min-width: 224px;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      transition: width 160ms ease, min-width 160ms ease;
+      overflow: hidden;
+    }
+    .sim-shell.is-collapsed .sim-sidebar {
+      width: 0;
+      min-width: 0;
+      border-right: 0;
+    }
+    .sim-sb-head {
+      padding: 14px 14px 12px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sim-sb-brand {
+      font-family: var(--serif);
+      font-size: 19px;
+      letter-spacing: -0.6px;
+      line-height: 1.1;
+      color: var(--text);
+    }
+    .sim-sb-brand span { color: var(--primary); }
+    .sim-sb-sub {
+      font: 9px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      color: var(--faint);
+      margin-top: 3px;
+    }
+    .sim-sb-nav {
+      flex: 1;
+      padding: 10px 8px;
+      overflow-y: auto;
+    }
+    .sim-nav-label {
+      font: 9px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      color: var(--faint);
+      padding: 4px 10px 6px;
+      margin: 0;
+    }
+    .sim-nav-btn {
+      width: 100%;
+      appearance: none;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 10px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+      margin-bottom: 2px;
+    }
+    .sim-nav-btn:hover { background: var(--panel); color: var(--text); }
+    .sim-nav-btn.is-active {
+      background: var(--navActive);
+      border-color: var(--navBorder);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .sim-nav-count {
+      font: 10px/1 var(--mono);
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: var(--greenBg);
+      border: 1px solid var(--greenBorder);
+      color: var(--primary);
+    }
+    .sim-sb-foot {
+      border-top: 1px solid var(--line);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sim-budget {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .sim-budget-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+    }
+    .sim-budget-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--raised);
+      overflow: hidden;
+    }
+    .sim-budget-fill { height: 100%; width: 19%; background: var(--primary); border-radius: 999px; }
+    .sim-id-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--summary);
+    }
+    .sim-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--raised);
+      border: 1px solid var(--line);
+      color: var(--primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    /* Simulator Main Column */
+    .sim-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+    .sim-topbar {
+      height: 40px;
+      min-height: 40px;
+      background: var(--header);
+      border-bottom: 1px solid var(--line);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sim-tb-left, .sim-tb-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .sim-icon-btn {
+      appearance: none;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+    }
+    .sim-icon-btn:hover { background: var(--hover); color: var(--text); }
+    .sim-crumb {
+      font-size: 12px;
+      color: var(--faint);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sim-crumb b { color: var(--text); font-weight: 600; }
+
+    .sim-segmented {
+      display: inline-flex;
+      background: var(--pane);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .sim-seg-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sim-seg-btn:hover { color: var(--text); }
+    .sim-seg-btn[aria-pressed="true"] {
+      background: var(--navActive);
+      border-color: var(--navBorder);
+      color: var(--primary);
+    }
+
+    .sim-util-pill {
+      font: 10px/1.2 var(--mono);
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--raised);
+      border: 1px solid var(--line);
+      color: var(--summary);
+      white-space: nowrap;
+    }
+
+    /* Toast Banner */
+    .sim-toast {
+      background: var(--panel);
+      border-bottom: 1px solid var(--navBorder);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .sim-toast[hidden] { display: none; }
+    .sim-toast-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+    .sim-toast-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sim-toast-title code {
+      font: 11px/1.2 var(--mono);
+      color: var(--primary);
+      background: var(--raised);
+      border: 1px solid var(--line);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    .sim-toast-text {
+      margin: 0;
+      font-size: 11.5px;
+      color: var(--summary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Simulator Stage */
+    .sim-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      background: var(--pane);
+      overflow: hidden;
+    }
+    .sim-view {
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+    .sim-view.is-visible { display: flex; }
+
+    /* View 1: Agent Focus */
+    .agent-layout {
+      display: flex;
+      width: 100%;
+      height: 100%;
+    }
+    .agent-sessions {
+      width: 210px;
+      min-width: 210px;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .agent-sess-item {
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      background: transparent;
+      text-align: left;
+      width: 100%;
+    }
+    .agent-sess-item:hover { background: var(--panel); color: var(--text); }
+    .agent-sess-item.is-active {
+      background: var(--navActive);
+      border-color: var(--navBorder);
+      color: var(--primary);
+    }
+    .agent-sess-dir { font: 10px/1.2 var(--mono); color: var(--faint); }
+    .agent-canvas {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--pane);
+    }
+    .agent-canvas-head {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--panel);
+    }
+    .agent-stream {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg-bubble {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 11px 14px;
+      max-width: 780px;
+    }
+    .msg-bubble.is-user {
+      border-color: var(--navBorder);
+      background: var(--navActive);
+      align-self: flex-end;
+    }
+    .msg-role {
+      font: 10px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: var(--faint);
+      margin-bottom: 4px;
+    }
+    .tool-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font: 11px/1.4 var(--mono);
+      background: var(--raised);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 5px 9px;
+      margin-top: 6px;
+      color: var(--summary);
+    }
+    .tool-ok { color: var(--primary); font-weight: 600; }
+    .agent-composer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .composer-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .composer-input {
+      flex: 1;
+      background: var(--input);
+      border: 1px solid var(--inputBorder);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      padding: 8px 12px;
+      border-radius: 8px;
+    }
+    .tier-select {
+      background: var(--raised);
+      border: 1px solid var(--line);
+      color: var(--text);
+      font: 11px/1.2 var(--mono);
+      padding: 7px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    /* Buttons */
+    .btn-sm {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primaryText);
+      border-color: var(--primary);
+    }
+    .btn-primary:hover { background: var(--primaryHover); border-color: var(--primaryHover); text-decoration: none; }
+    .btn-ghost {
+      background: var(--raised);
+      color: var(--text);
+      border-color: var(--line);
+    }
+    .btn-ghost:hover { background: var(--hover); text-decoration: none; }
+
+    /* View 2: Split View */
+    .split-wrap {
+      display: flex;
+      width: 100%;
+      height: 100%;
+    }
+    .split-left {
+      flex: 0 0 48%;
+      min-width: 240px;
+      display: flex;
+      flex-direction: column;
+      background: var(--pane);
+      overflow: hidden;
+    }
+    .split-handle {
+      width: 5px;
+      background: var(--line);
+      cursor: col-resize;
+      flex-shrink: 0;
+      transition: background 120ms ease;
+    }
+    .split-handle:hover, .split-handle.dragging { background: var(--primary); }
+    .split-right {
+      flex: 1;
+      min-width: 240px;
+      display: flex;
+      flex-direction: column;
+      background: var(--sidebar);
+      overflow: hidden;
+    }
+    .ide-top {
+      padding: 8px 12px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font: 11px/1.2 var(--mono);
+      color: var(--summary);
+    }
+    .ide-body {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+    .ide-tree {
+      width: 150px;
+      border-right: 1px solid var(--line);
+      padding: 10px 8px;
+      font: 11px/1.6 var(--mono);
+      color: var(--muted);
+      background: var(--sidebar);
+    }
+    .ide-tree .active-file {
+      color: var(--primary);
+      background: var(--navActive);
+      border-radius: 4px;
+      padding: 2px 6px;
+      display: block;
+    }
+    .ide-code-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .ide-code {
+      flex: 1;
+      margin: 0;
+      padding: 12px 14px;
+      font: 11.5px/1.6 var(--mono);
+      color: var(--summary);
+      background: var(--input);
+      overflow: auto;
+    }
+    .diff-add { background: var(--greenBg); color: var(--primary); display: block; padding: 0 4px; border-radius: 3px; }
+    .ide-term {
+      border-top: 1px solid var(--line);
+      padding: 8px 12px;
+      background: var(--panel);
+      font: 11px/1.5 var(--mono);
+      color: var(--muted);
+    }
+
+    /* View 3: Demo Catalog */
+    .catalog-stage {
+      flex-direction: column;
+      overflow-y: auto;
+      background: var(--bg);
+      padding: 22px 24px 32px;
+      gap: 16px;
+    }
+    .cat-kpis {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .cat-kpi {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .cat-kpi-label { font: 10px/1.2 var(--mono); text-transform: uppercase; letter-spacing: 1.3px; color: var(--faint); }
+    .cat-kpi-val { font-family: var(--serif); font-size: 26px; line-height: 1.15; margin-top: 4px; }
+    .cat-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .cat-search {
+      flex: 1 1 220px;
+      max-width: 360px;
+      background: var(--input);
+      border: 1px solid var(--inputBorder);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      padding: 7px 11px;
+    }
+    .cat-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+    .cat-filter {
+      appearance: none;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .cat-filter[aria-pressed="true"] {
+      background: var(--navActive);
+      border-color: var(--navBorder);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .cat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 14px;
+    }
+    .demo-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .demo-card:hover { border-color: var(--navBorder); }
+    .demo-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .demo-eyebrow { font: 9.5px/1.3 var(--mono); text-transform: uppercase; letter-spacing: 1.4px; color: var(--faint); }
+    .demo-title { font-family: var(--serif); font-weight: 400; font-size: 20px; line-height: 1.2; margin: 0; }
+    .demo-summary { margin: 0; font-size: 12.5px; color: var(--summary); line-height: 1.5; }
+    .demo-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .demo-chip {
+      font-size: 10.5px;
+      color: var(--summary);
+      background: var(--raised);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 2px 7px;
+    }
+    .demo-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 4px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .repo-badge {
+      font: 10.5px/1.2 var(--mono);
+      color: var(--primary);
+      background: var(--raised);
+      border: 1px solid var(--line);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    .demo-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+    }
+
+    /* View 4: Live Demo Rehearsal Frame */
+    .rehearsal-wrap {
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+    }
+    .rehearsal-banner {
+      background: var(--amberBg);
+      border-bottom: 1px solid var(--amberBorder);
+      color: var(--amber);
+      padding: 7px 16px;
+      font: 11px/1.3 var(--mono);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .rehearsal-toolbar {
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .rehearsal-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) 310px;
+      overflow: hidden;
+    }
+    .trace-col {
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .trace-step {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 11px 14px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .trace-step.is-waiting { border-color: var(--amberBorder); background: var(--amberBg); }
+    .trace-step.is-done { border-color: var(--greenBorder); }
+    .approval-drawer {
+      border-left: 1px solid var(--line);
+      background: var(--sidebar);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .approval-preview {
+      background: var(--input);
+      border: 1px solid var(--inputBorder);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--summary);
+    }
+
+    /* ============================================================
+       DESIGN TOKENS & CONTRAST SWATCHES
+       ============================================================ */
+    .swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 12px;
+    }
+    .swatch-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .swatch-preview {
+      height: 54px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font: 12px/1 var(--mono);
+      font-weight: 600;
+    }
+    .swatch-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+    .swatch-role { font-size: 11.5px; color: var(--muted); margin: 0; }
+
+    /* ============================================================
+       COMPONENT ANATOMY & FLOWS
+       ============================================================ */
+    .anatomy-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .anatomy-panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .callout-item {
+      background: var(--pane);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 14px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .callout-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: var(--primaryText);
+      font: 11px/24px var(--mono);
+      font-weight: 700;
+      text-align: center;
+      flex-shrink: 0;
+    }
+    .callout-item h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+    .callout-item p { margin: 0; font-size: 12.5px; color: var(--summary); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .info-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .info-card h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-weight: 400;
+      font-size: 20px;
+    }
+    .flow-steps {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--summary);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dlp-callout {
+      background: var(--errorBg);
+      border: 1px solid var(--errorBorder);
+      color: var(--errorText);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+    .dlp-callout code {
+      font-family: var(--mono);
+      font-size: 11px;
+      background: rgba(0, 0, 0, 0.14);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .spec-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .spec-table th, .spec-table td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .spec-table th {
+      font: 10px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: var(--faint);
+      background: var(--sidebar);
+    }
+    .spec-table tr:last-child td { border-bottom: 0; }
+
+    .spec-footer {
+      border-top: 1px solid var(--line);
+      padding-top: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      color: var(--faint);
+      font-size: 12px;
+    }
+
+    @media (max-width: 1080px) {
+      .doc-shell { grid-template-columns: 1fr; padding: 20px 18px 56px; }
+      .doc-toc { position: static; max-height: none; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+      .toc-heading, .toc-group-label { width: 100%; }
+      .toc-sub { padding-left: 10px; }
+    }
+    @media (max-width: 960px) {
+      .hero-block { grid-template-columns: 1fr; }
+      .sim-sidebar { width: 0; min-width: 0; border-right: 0; }
+      .rehearsal-body { grid-template-columns: 1fr; }
+      .approval-drawer { border-left: 0; border-top: 1px solid var(--line); }
+      .agent-sessions { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#spec-main">Skip to main content</a>
+
+  <header class="spec-header">
+    <div class="spec-brand-wrap">
+      <div class="wordmark">Aether<span>Works</span></div>
+      <span class="spec-divider" aria-hidden="true"></span>
+      <span class="spec-doc-tag">UX &amp; Product Layout Spec v1.0</span>
+    </div>
+    <nav class="spec-nav" aria-label="Quick section links">
+      <a href="#overview">Overview</a>
+      <a href="#simulator">Live Simulator</a>
+      <a href="#brand-system">Design System</a>
+      <a href="#chrome-grid">Chrome &amp; Grid</a>
+      <a href="#core-views">Core Views</a>
+      <a href="#flows">Flows &amp; Security</a>
+      <a href="#a11y">Quality Gates</a>
+    </nav>
+    <div class="spec-header-right">
+      <span class="status-pill pill-teal"><span class="pulse-dot" aria-hidden="true"></span> WCAG AA &ge; 4.5:1</span>
+      <button type="button" class="mono-toggle" id="spec-theme-btn" aria-label="Toggle specification page color theme">Light</button>
+    </div>
+  </header>
+
+  <div class="doc-shell">
+    <aside class="doc-toc" aria-label="Table of contents">
+      <p class="toc-heading">Contents</p>
+      <a class="toc-link is-active" href="#overview">Overview &amp; Principles</a>
+      <a class="toc-link" href="#simulator">Interactive Live Simulator</a>
+
+      <p class="toc-group-label">1. Design System</p>
+      <a class="toc-link" href="#brand-system">Brand &amp; Typography</a>
+      <a class="toc-link toc-sub" href="#spacing-tokens">Spacing, Radius &amp; Elevation</a>
+      <a class="toc-link toc-sub" href="#tokens">Color Tokens &amp; Swatches</a>
+      <a class="toc-link toc-sub" href="#wcag-matrix">WCAG 2.1 AA Contrast Matrix</a>
+
+      <p class="toc-group-label">2. Global Chrome</p>
+      <a class="toc-link" href="#chrome-grid">40px Top Bar &amp; Rail</a>
+      <a class="toc-link toc-sub" href="#breakpoints">Responsive Breakpoints</a>
+
+      <p class="toc-group-label">3. Core View Layouts</p>
+      <a class="toc-link" href="#core-views">All 4 Views &amp; Anatomy</a>
+      <a class="toc-link toc-sub" href="#view-agent-spec">View 1: Agent Focus</a>
+      <a class="toc-link toc-sub" href="#view-split-spec">View 2: Agent + Code Split</a>
+      <a class="toc-link toc-sub" href="#view-catalog-spec">View 3: Demo Catalog</a>
+      <a class="toc-link toc-sub" href="#view-rehearsal-spec">View 4: Live Rehearsal Frame</a>
+      <a class="toc-link toc-sub" href="#anatomy">Interactive Anatomy Explorer</a>
+
+      <p class="toc-group-label">4. Flows &amp; Gates</p>
+      <a class="toc-link" href="#flows">Interaction Flows &amp; Security</a>
+      <a class="toc-link" href="#a11y">Accessibility &amp; Quality Gates</a>
+    </aside>
+
+    <main class="spec-main" id="spec-main">
+      <!-- Hero & Overview -->
+      <section class="spec-section" id="overview" aria-labelledby="spec-title">
+        <div class="hero-block">
+          <div>
+            <p class="eyebrow">AETHERWORKS STUDIO &middot; COMPLETE UX &amp; PRODUCT LAYOUT SPECIFICATION</p>
+            <h1 id="spec-title">Closed-Perimeter AI Engineering &amp; Demo Studio UX</h1>
+            <p>
+              Complete visual and technical layout specification for <strong>AetherWorks Studio</strong>
+              and <strong>AetherWorks Showcase</strong>. Combines an interactive live layout simulator with
+              full design-token tables, WCAG 2.1 AA contrast matrices, top-bar &amp; viewport geometry,
+              responsive breakpoints, all four view specifications, interaction flows, security UX boundaries,
+              and accessibility quality gates.
+            </p>
+          </div>
+          <div class="meta-grid" aria-label="Specification metadata">
+            <div class="meta-tile">
+              <span class="meta-tile-label">Product / Runtime</span>
+              <span class="meta-tile-val">AetherWorks Studio &middot; Showcase</span>
+            </div>
+            <div class="meta-tile">
+              <span class="meta-tile-label">Workspace Org</span>
+              <span class="meta-tile-val">acme-demos</span>
+            </div>
+            <div class="meta-tile">
+              <span class="meta-tile-label">Chrome Geometry</span>
+              <span class="meta-tile-val">40px Top Bar + 248px Rail</span>
+            </div>
+            <div class="meta-tile">
+              <span class="meta-tile-label">Theme Persistence</span>
+              <span class="meta-tile-val">sessionStorage only (0 localStorage)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="principle-grid" aria-label="Core UX principles">
+          <div class="principle-card">
+            <h3>1. Agent-First Flow, Zero Local Setup</h3>
+            <p>Users land directly in <strong>Agent Focus</strong> with an active cloud workspace, pre-cloned repositories under <code>/home/coder/</code>, and governed multi-tier AI models&mdash;no local CLI, SSH keys, or personal API keys required.</p>
+          </div>
+          <div class="principle-card">
+            <h3>2. One-Click Discovery-to-Code Continuity</h3>
+            <p>Moving from <strong>Demo Catalog</strong> to <strong>Live Demo Rehearsal</strong> or directly into a project-bound <strong>Extend with Agent</strong> session takes a single click without leaving the browser shell.</p>
+          </div>
+          <div class="principle-card">
+            <h3>3. Visible, Non-Intrusive Security Boundaries</h3>
+            <p>Data-loss prevention (DLP) blocks, simulated rehearsal modes, and server-side AI spend quotas are surfaced as calm, explicit UI badges and banners rather than cryptic errors.</p>
+          </div>
+        </div>
+      </section>
+
+    <!-- ============================================================
+         SECTION 1: INTERACTIVE LIVE LAYOUT SIMULATOR
+         ============================================================ -->
+    <section id="simulator" aria-labelledby="sim-heading">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">01 / INTERACTIVE PRODUCT SIMULATOR</p>
+          <h2 id="sim-heading">AetherWorks Studio — Live Layout Preview</h2>
+          <p class="section-desc">
+            Switch views, toggle Dark/Light independently inside the product chrome, click <strong>Extend with Agent</strong> on any Demo Catalog card, or approve a Human-in-the-Loop gate in the Live Demo Frame.
+          </p>
+        </div>
+      </div>
+
+      <div class="sim-controls-bar" role="region" aria-label="Simulator controls">
+        <div class="sim-controls-left">
+          <span class="sim-hint"><strong>Try it:</strong> Switch to <em>Demo Catalog</em> &rarr; click <em>Extend with Agent</em> or <em>Launch Live Demo</em>.</span>
+        </div>
+        <div class="sim-controls-right">
+          <button type="button" class="pill-btn" id="sim-split-50" aria-pressed="true">Split 50/50</button>
+          <button type="button" class="pill-btn" id="sim-split-45" aria-pressed="false">Split 45/55</button>
+          <button type="button" class="pill-btn" id="sim-theme-toggle" aria-pressed="false">Simulator Theme: Dark</button>
+        </div>
+      </div>
+
+      <div class="sim-frame-outer" id="sim-root" data-sim-theme="dark">
+        <div class="sim-shell" id="sim-shell">
+          <!-- Collapsible 248px Left Rail -->
+          <aside class="sim-sidebar" aria-label="Simulated workspace sidebar">
+            <div class="sim-sb-head">
+              <div>
+                <div class="sim-sb-brand">Aether<span>Works</span></div>
+                <div class="sim-sb-sub">STUDIO &middot; CLOSED PERIMETER</div>
+              </div>
+              <button type="button" class="sim-icon-btn" id="sim-collapse-btn" title="Collapse sidebar" aria-label="Collapse simulator sidebar">&laquo;</button>
+            </div>
+            <nav class="sim-sb-nav" aria-label="Simulated workspace navigation">
+              <p class="sim-nav-label">Workspace</p>
+              <button type="button" class="sim-nav-btn is-active" data-sim-view="focus"><span>Coding Agent</span></button>
+              <button type="button" class="sim-nav-btn" data-sim-view="catalog"><span>Demo Catalog</span><span class="sim-nav-count">4</span></button>
+              <button type="button" class="sim-nav-btn" data-sim-view="split"><span>Agent + Code IDE</span></button>
+              <button type="button" class="sim-nav-btn" data-sim-view="rehearsal"><span>Showcase Rehearsal</span></button>
+              <p class="sim-nav-label" style="margin-top:10px;">Platform</p>
+              <button type="button" class="sim-nav-btn" data-sim-view="catalog"><span>Internal Git (acme-demos)</span></button>
+              <button type="button" class="sim-nav-btn" data-sim-view="focus"><span>Cloud Workspaces</span></button>
+            </nav>
+            <div class="sim-sb-foot">
+              <div class="sim-budget">
+                <div class="sim-budget-top">
+                  <span style="font:9.5px/1 var(--mono);text-transform:uppercase;color:var(--faint);">AI Budget</span>
+                  <strong style="font-variant-numeric:tabular-nums;">$14.20 / $75</strong>
+                </div>
+                <div class="sim-budget-bar"><div class="sim-budget-fill"></div></div>
+                <span style="font-size:10.5px;color:var(--muted);">Live telemetry &middot; Gateway proxy</span>
+              </div>
+              <div class="sim-id-row">
+                <span class="sim-avatar">A</span>
+                <span>alex@acme-demos.internal</span>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Main Column -->
+          <div class="sim-main">
+            <!-- 40px Fixed Top Bar -->
+            <header class="sim-topbar">
+              <div class="sim-tb-left">
+                <button type="button" class="sim-icon-btn" id="sim-expand-btn" title="Toggle sidebar" aria-label="Toggle simulator sidebar">&#9776;</button>
+                <span class="pulse-dot" aria-hidden="true"></span>
+                <span class="sim-crumb">Studio / <b id="sim-breadcrumb">Agent Focus</b></span>
+              </div>
+
+              <div class="sim-segmented" role="group" aria-label="Simulated view switcher">
+                <button type="button" class="sim-seg-btn" data-sim-view="focus" aria-pressed="true">Agent Focus</button>
+                <button type="button" class="sim-seg-btn" data-sim-view="split" aria-pressed="false">Agent + Code</button>
+                <button type="button" class="sim-seg-btn" data-sim-view="catalog" aria-pressed="false">Demo Catalog</button>
+                <button type="button" class="sim-seg-btn" data-sim-view="rehearsal" aria-pressed="false">Live Demo Frame</button>
+              </div>
+
+              <div class="sim-tb-right">
+                <span class="sim-util-pill" id="sim-ws-pill">ws: acme-demos/main</span>
+                <span class="sim-util-pill">$14.20/$75</span>
+                <button type="button" class="sim-util-pill" id="sim-topbar-theme-btn" style="cursor:pointer;">Light</button>
+              </div>
+            </header>
+
+            <!-- Starter Prompt Toast Banner (shown on Extend with Agent) -->
+            <div class="sim-toast" id="sim-toast" role="status" aria-live="polite" hidden>
+              <div class="sim-toast-meta">
+                <div class="sim-toast-title">
+                  <span id="sim-toast-title">Extend "Support Triage Copilot" in AetherWorks Agent</span>
+                  <code id="sim-toast-path">/home/coder/support-triage</code>
+                </div>
+                <p class="sim-toast-text" id="sim-toast-prompt"></p>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn-sm btn-primary" id="sim-toast-use">Insert Prompt</button>
+                <button type="button" class="btn-sm btn-ghost" id="sim-toast-dismiss">Dismiss</button>
+              </div>
+            </div>
+
+            <!-- Main Stage -->
+            <div class="sim-stage">
+              <!-- VIEW 1: AGENT FOCUS -->
+              <div class="sim-view is-visible" id="view-focus">
+                <div class="agent-layout">
+                  <aside class="agent-sessions" aria-label="Agent project sessions">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <span class="sim-nav-label" style="padding:0;">Sessions</span>
+                      <span class="status-pill pill-teal" style="font-size:9px;">SSE Live</span>
+                    </div>
+                    <div id="sim-session-list">
+                      <button type="button" class="agent-sess-item is-active" data-sess-dir="/home/coder/support-triage">
+                        <strong>Support Triage Copilot</strong>
+                        <span class="agent-sess-dir">/home/coder/support-triage</span>
+                      </button>
+                      <button type="button" class="agent-sess-item" data-sess-dir="/home/coder/retail-inventory">
+                        <strong>Retail Inventory Pulse</strong>
+                        <span class="agent-sess-dir">/home/coder/retail-inventory</span>
+                      </button>
+                      <button type="button" class="agent-sess-item" data-sess-dir="/home/coder/starter-web-app">
+                        <strong>Starter Web App</strong>
+                        <span class="agent-sess-dir">/home/coder/starter-web-app</span>
+                      </button>
+                    </div>
+                  </aside>
+
+                  <div class="agent-canvas">
+                    <div class="agent-canvas-head">
+                      <div>
+                        <strong id="agent-active-title" style="font-size:13px;">Session: Support Triage Copilot</strong>
+                        <div style="font:11px/1.3 var(--mono);color:var(--faint);" id="agent-active-dir">POST /session?directory=/home/coder/support-triage &middot; bound</div>
+                      </div>
+                      <span class="status-pill pill-teal" id="agent-tier-pill">coding-daily</span>
+                    </div>
+
+                    <div class="agent-stream" id="agent-stream">
+                      <div class="msg-bubble is-user">
+                        <div class="msg-role">Builder &middot; alex@acme-demos.internal</div>
+                        Inspect <code>/home/coder/support-triage</code> and add a high-contrast SLA breach badge to the escalation queue card.
+                      </div>
+                      <div class="msg-bubble">
+                        <div class="msg-role">AetherWorks Agent &middot; coding-daily (Zero Prompt Retention)</div>
+                        I inspected the escalation queue component and updated the SLA badge using semantic tokens so it meets WCAG AA in both Dark and Light themes.
+                        <div class="tool-row"><span>read_file src/components/QueueCard.tsx (142 lines)</span><span class="tool-ok">OK &middot; 18ms</span></div>
+                        <div class="tool-row"><span>apply_patch src/components/QueueCard.tsx (+18 -3)</span><span class="tool-ok">OK &middot; 24ms</span></div>
+                        <div class="tool-row"><span>bash npm test -- QueueCard.test.tsx (14 passed)</span><span class="tool-ok">OK &middot; 0.8s</span></div>
+                      </div>
+                    </div>
+
+                    <div class="agent-composer">
+                      <div class="composer-row">
+                        <select class="tier-select" id="agent-tier-select" aria-label="Select AI model tier">
+                          <option value="coding-daily">coding-daily (200K)</option>
+                          <option value="coding-fast">coding-fast (128K)</option>
+                          <option value="coding-mini">coding-mini (200K)</option>
+                          <option value="coding-reasoning">coding-reasoning (200K)</option>
+                          <option value="coding-frontier">coding-frontier (200K)</option>
+                        </select>
+                        <input type="text" class="composer-input" id="agent-prompt-input" placeholder="Ask AetherWorks Agent to edit files, run tests, or extend a demo..." aria-label="Agent prompt composer" />
+                        <button type="button" class="btn-sm btn-primary" id="agent-send-btn">Send</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- VIEW 2: AGENT + CODE SPLIT -->
+              <div class="sim-view" id="view-split">
+                <div class="split-wrap" id="sim-split-wrap">
+                  <div class="split-left" id="sim-split-left">
+                    <div class="ide-top">
+                      <span>AI Coding Agent</span>
+                      <span class="repo-badge" id="split-dir-badge">/home/coder/support-triage</span>
+                    </div>
+                    <div class="agent-stream">
+                      <div class="msg-bubble">
+                        <div class="msg-role">AetherWorks Agent &middot; Synchronized Workspace</div>
+                        Changes applied directly inside <code>/home/coder/support-triage</code>. Inspect the live diff in the Web IDE pane on the right.
+                        <div class="tool-row"><span>apply_patch src/components/QueueCard.tsx</span><span class="tool-ok">SYNCED</span></div>
+                      </div>
+                    </div>
+                    <div class="agent-composer">
+                      <div class="composer-row">
+                        <input type="text" class="composer-input" placeholder="Follow-up instruction for synchronized workspace..." aria-label="Split agent prompt" />
+                        <button type="button" class="btn-sm btn-primary" data-sim-view="focus">Focus</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="split-handle" id="sim-split-handle" role="separator" aria-orientation="vertical" aria-label="Resize split view" tabindex="0"></div>
+
+                  <div class="split-right">
+                    <div class="ide-top">
+                      <span>Web IDE (code-server)</span>
+                      <span style="color:var(--primary);">branch: feat/sla-badge</span>
+                    </div>
+                    <div class="ide-body">
+                      <div class="ide-tree">
+                        <div style="color:var(--faint);margin-bottom:4px;">EXPLORER</div>
+                        <div>src/</div>
+                        <div style="padding-left:8px;">App.tsx</div>
+                        <div style="padding-left:8px;"><span class="active-file">QueueCard.tsx</span></div>
+                        <div style="padding-left:8px;">triageApi.ts</div>
+                        <div>tests/</div>
+                        <div style="padding-left:8px;">QueueCard.test.tsx</div>
+                      </div>
+                      <div class="ide-code-col">
+                        <pre class="ide-code">11  export function QueueCard({ ticket }: Props) {
+12    const risk = computeSlaRisk(ticket);
+<span class="diff-add">+13   const tone = risk === 'high' ? 'pill-amber' : 'pill-teal';</span>
+<span class="diff-add">+14   return &lt;span className={tone}&gt;SLA: {ticket.slaMin}m&lt;/span&gt;;</span>
+15  }</pre>
+                        <div class="ide-term">
+                          <span style="color:var(--primary);">$</span> npm test -- --run<br />
+                          PASS tests/QueueCard.test.tsx (14 tests passed in 0.82s)
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- VIEW 3: DEMO CATALOG -->
+              <div class="sim-view catalog-stage" id="view-catalog">
+                <div>
+                  <p class="eyebrow" style="margin-bottom:4px;">CENTRALIZED DEMO LAUNCH PAD &middot; ACME-DEMOS</p>
+                  <h3 style="font-family:var(--serif);font-weight:400;font-size:26px;margin:0 0 4px;">AetherWorks Demo Catalog</h3>
+                  <p style="margin:0;color:var(--summary);font-size:13px;">Launch isolated rehearsal demos in AetherWorks Showcase or extend any repository in one click with the AI Coding Agent.</p>
+                </div>
+
+                <div class="cat-kpis">
+                  <div class="cat-kpi"><div class="cat-kpi-label">Published Demos</div><div class="cat-kpi-val">4</div></div>
+                  <div class="cat-kpi"><div class="cat-kpi-label">Live Runnable</div><div class="cat-kpi-val">3</div></div>
+                  <div class="cat-kpi"><div class="cat-kpi-label">Internal Repos</div><div class="cat-kpi-val">4</div></div>
+                </div>
+
+                <div class="cat-toolbar">
+                  <input type="search" class="cat-search" id="sim-cat-search" placeholder="Search demos by title, domain, or tag..." aria-label="Search simulated demo catalog" />
+                  <div class="cat-filters" role="group" aria-label="Filter simulated demos">
+                    <button type="button" class="cat-filter" data-cat-filter="all" aria-pressed="true">All</button>
+                    <button type="button" class="cat-filter" data-cat-filter="live" aria-pressed="false">Live Demos</button>
+                    <button type="button" class="cat-filter" data-cat-filter="starter" aria-pressed="false">Starter</button>
+                  </div>
+                </div>
+
+                <div class="cat-grid" id="sim-cat-grid"></div>
+              </div>
+
+              <!-- VIEW 4: LIVE DEMO REHEARSAL FRAME -->
+              <div class="sim-view rehearsal-wrap" id="view-rehearsal">
+                <div class="rehearsal-banner" role="status">
+                  <span>&#9888; LOCAL REHEARSAL MODE &mdash; SIMULATED INTEGRATIONS (Built-in SQLite Sandbox &middot; Zero External API Calls)</span>
+                  <span>AUTH_MODE=rehearsal</span>
+                </div>
+                <div class="rehearsal-toolbar">
+                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <strong style="font-family:var(--serif);font-size:17px;font-weight:400;">AetherWorks Showcase</strong>
+                    <select class="tier-select" id="rehearsal-scenario-select" aria-label="Switch live demo scenario">
+                      <option value="support-triage">01 &middot; Support Triage Copilot</option>
+                      <option value="retail-inventory">02 &middot; Retail Inventory Pulse</option>
+                      <option value="enterprise-insights">03 &middot; Enterprise Insights Hub</option>
+                    </select>
+                  </div>
+                  <div style="display:flex;gap:8px;">
+                    <button type="button" class="btn-sm btn-ghost" id="rehearsal-reset-btn">Reset Sandbox</button>
+                    <button type="button" class="btn-sm btn-primary" id="rehearsal-extend-btn">Extend with Agent</button>
+                  </div>
+                </div>
+                <div class="rehearsal-body">
+                  <div class="trace-col" id="rehearsal-trace"></div>
+                  <aside class="approval-drawer" aria-label="Human-in-the-loop approval drawer">
+                    <span class="status-pill pill-amber" id="approval-status-pill" style="width:fit-content;">Gate 1 of 2 &middot; Pending Approval</span>
+                    <h4 style="margin:0;font-family:var(--serif);font-size:18px;font-weight:400;" id="approval-title">Approve Escalation Brief</h4>
+                    <p style="margin:0;font-size:12px;color:var(--muted);" id="approval-meta">Simulated outbound action &middot; Version-locked rev-04</p>
+                    <div class="approval-preview" id="approval-preview"></div>
+                    <div style="display:flex;gap:8px;margin-top:auto;">
+                      <button type="button" class="btn-sm btn-primary" id="approval-approve-btn" style="flex:1;">Approve &amp; Resume</button>
+                      <button type="button" class="btn-sm btn-ghost" id="approval-reject-btn">Reject</button>
+                    </div>
+                  </aside>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SECTION 2: BRAND IDENTITY & DESIGN SYSTEM (COMPLETE)
+         ============================================================ -->
+    <section class="spec-section" id="brand-system" aria-labelledby="brand-heading">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">02 / BRAND IDENTITY &amp; DESIGN SYSTEM</p>
+          <h2 id="brand-heading">Wordmark, Typography Scale &amp; Spacing Tokens</h2>
+          <p class="section-desc">Editorial serif wordmark paired with clean system sans UI and monospace uppercase metadata eyebrows&mdash;zero external font CDNs.</p>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <article class="info-card">
+          <h3>Brand Wordmark &amp; Voice</h3>
+          <ul class="flow-steps" style="list-style:disc;">
+            <li><strong>Wordmark</strong>: <code>Aether</code> in primary foreground (<code>--text</code>) paired with <code>Works</code> in accent (<code>--primary</code>), rendered in <code>Georgia, 'Times New Roman', serif</code> at <code>-0.6px</code> to <code>-0.7px</code> tight tracking.</li>
+            <li><strong>Sub-labels &amp; Eyebrows</strong>: All-caps monospace (<code>10px</code>, <code>letter-spacing: 1.8px&ndash;2.0px</code>) for structural context (<code>AETHERWORKS STUDIO &middot; CLOSED PERIMETER</code>, <code>01 / CUSTOMER OPERATIONS</code>).</li>
+            <li><strong>Voice</strong>: Technical, calm, transparent about security boundaries and simulated states.</li>
+          </ul>
+        </article>
+        <article class="info-card">
+          <h3>System Font Stacks (Zero CDN)</h3>
+          <pre class="wireframe-pre">--serif: Georgia, 'Times New Roman', serif;
+--sans:  'Segoe UI', ui-sans-serif, -apple-system,
+         BlinkMacSystemFont, Roboto, sans-serif;
+--mono:  ui-monospace, SFMono-Regular, Menlo,
+         Consolas, monospace;</pre>
+        </article>
+      </div>
+
+      <div class="spec-subsection">
+        <h3>Typography Scale</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr><th>Role</th><th>Font Family</th><th>Size / Line-Height</th><th>Weight</th><th>Tracking</th><th>Usage</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Page Display (h1)</strong></td><td><code>var(--serif)</code></td><td><code>34px / 1.15</code></td><td><code>400</code></td><td><code>-0.8px</code></td><td>Catalog hero, Spend view title</td></tr>
+              <tr><td><strong>Card / Dialog Title (h2)</strong></td><td><code>var(--serif)</code></td><td><code>22px&ndash;24px / 1.2</code></td><td><code>400</code></td><td><code>-0.4px</code></td><td>Demo card titles, Sign-in overlay heading</td></tr>
+              <tr><td><strong>KPI Metric</strong></td><td><code>var(--serif)</code></td><td><code>30px / 1.15</code></td><td><code>400</code></td><td><code>tabular-nums</code></td><td>Catalog KPI values, Spend dollar totals</td></tr>
+              <tr><td><strong>Wordmark (Top Bar / Rail)</strong></td><td><code>var(--serif)</code></td><td><code>18px&ndash;22px / 1.1</code></td><td><code>400</code></td><td><code>-0.6px</code></td><td>Brand identity anchor</td></tr>
+              <tr><td><strong>Body / Summary</strong></td><td><code>var(--sans)</code></td><td><code>14px / 1.55</code></td><td><code>400</code></td><td><code>0</code></td><td>Primary prose, subtitles, agent responses</td></tr>
+              <tr><td><strong>UI Controls / Card Copy</strong></td><td><code>var(--sans)</code></td><td><code>12px&ndash;13px / 1.5</code></td><td><code>500&ndash;600</code></td><td><code>0</code></td><td>Navigation links, buttons, search inputs</td></tr>
+              <tr><td><strong>Segmented Tabs / Compact UI</strong></td><td><code>var(--sans)</code></td><td><code>11px&ndash;12px / 1.3</code></td><td><code>600</code></td><td><code>0</code></td><td>Top-bar view switcher, utility links</td></tr>
+              <tr><td><strong>Eyebrows / Pills / Metadata</strong></td><td><code>var(--mono)</code></td><td><code>10px&ndash;11px / 1.3</code></td><td><code>500&ndash;600</code></td><td><code>0.7px&ndash;2.0px</code></td><td>Category eyebrows, status pills, repo paths, theme toggle</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="spec-subsection" id="spacing-tokens">
+        <h3>Spacing, Radius &amp; Elevation Tokens</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr><th>Category</th><th>Token / Value</th><th>Usage</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Layout Grid Base</strong></td><td><code>4px / 8px</code> scale (<code>4, 6, 8, 10, 12, 14, 16, 20, 22, 24, 28, 32</code>)</td><td>Consistent padding, flex gaps, and section rhythm</td></tr>
+              <tr><td><strong>Top Bar Height</strong></td><td><code>40px</code> fixed (<code>min-height: 40px</code>)</td><td>Global application chrome</td></tr>
+              <tr><td><strong>Sidebar Width</strong></td><td><code>248px</code> (<code>--sidebar-width: 248px</code>), collapses to <code>0px</code> (<code>160ms ease</code>)</td><td>Collapsible workspace navigation rail</td></tr>
+              <tr><td><strong>Split Pane Handle</strong></td><td><code>5px</code> (<code>col-resize</code>, clamps primary pane <code>20%&ndash;80%</code>)</td><td>Agent + Code horizontal resize handle</td></tr>
+              <tr><td><strong>Catalog Max Width</strong></td><td><code>1180px</code> centered (<code>28px 32px 48px</code> container padding)</td><td>Demo Catalog Launch Pad</td></tr>
+              <tr><td><strong>Border Radii</strong></td><td><code>4px</code> code, <code>5px&ndash;6px</code> buttons/toggles, <code>7px&ndash;8px</code> nav/inputs, <code>10px&ndash;12px</code> cards/modals, <code>999px</code> pills</td><td>Crisp, technical geometry</td></tr>
+              <tr><td><strong>Elevation &amp; Backdrop</strong></td><td>Dark: <code>0 20px 60px rgba(0,0,0,0.50)</code> &middot; Light: <code>0 20px 60px rgba(23,38,56,0.18)</code> &middot; Header: <code>blur(8px)</code></td><td>Overlays, drawers, sticky top bar</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Interactive Swatches + Full 26-Token Table -->
+      <div class="spec-subsection" id="tokens">
+        <div class="section-head" style="margin-bottom:4px;">
+          <div>
+            <h3>Dual-Theme Color Architecture &amp; Interactive Swatches</h3>
+            <p class="section-desc">Defaults to <strong>Obsidian Slate (Dark)</strong>; toggles instantly to <strong>Daylight Mist (Light)</strong> via <code>:root[data-theme="light"]</code> stored only in <code>sessionStorage</code> (<code>aetherworks-theme</code>, zero <code>localStorage</code>).</p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="pill-btn" id="swatch-dark-btn" aria-pressed="true">Obsidian Slate (Dark)</button>
+            <button type="button" class="pill-btn" id="swatch-day-btn" aria-pressed="false">Daylight Mist (Light)</button>
+          </div>
+        </div>
+        <div class="swatch-grid" id="swatch-grid"></div>
+
+        <h3 style="margin-top:14px;">Complete Semantic Token Reference (26 Tokens)</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr><th>Token</th><th>Dark Mode (Obsidian Slate)</th><th>Light Mode (Daylight Mist)</th><th>Semantic Role</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>--bg</code></td><td><span class="swatch-dot" style="background:#0b1424"></span><code>#0b1424</code></td><td><span class="swatch-dot" style="background:#f3f6fa"></span><code>#f3f6fa</code></td><td>Root viewport canvas</td></tr>
+              <tr><td><code>--sidebar</code></td><td><span class="swatch-dot" style="background:#08111f"></span><code>#08111f</code></td><td><span class="swatch-dot" style="background:#e7edf5"></span><code>#e7edf5</code></td><td>Collapsible left navigation rail</td></tr>
+              <tr><td><code>--pane</code></td><td><span class="swatch-dot" style="background:#0d192b"></span><code>#0d192b</code></td><td><span class="swatch-dot" style="background:#f8fafc"></span><code>#f8fafc</code></td><td>Embedded iframe stage &amp; segmented track</td></tr>
+              <tr><td><code>--panel</code></td><td><span class="swatch-dot" style="background:#101d31"></span><code>#101d31</code></td><td><span class="swatch-dot" style="background:#ffffff"></span><code>#ffffff</code></td><td>Cards, KPI tiles, modal dialogs, banners</td></tr>
+              <tr><td><code>--raised</code></td><td><span class="swatch-dot" style="background:#16253c"></span><code>#16253c</code></td><td><span class="swatch-dot" style="background:#e9eef5"></span><code>#e9eef5</code></td><td>Ghost buttons, chips, progress tracks</td></tr>
+              <tr><td><code>--hover</code></td><td><span class="swatch-dot" style="background:#243b56"></span><code>#243b56</code></td><td><span class="swatch-dot" style="background:#dce6f0"></span><code>#dce6f0</code></td><td>Interactive hover fill</td></tr>
+              <tr><td><code>--input</code></td><td><span class="swatch-dot" style="background:#0c1728"></span><code>#0c1728</code></td><td><span class="swatch-dot" style="background:#ffffff"></span><code>#ffffff</code></td><td>Search inputs, code callout boxes</td></tr>
+              <tr><td><code>--header</code></td><td><code>rgba(11, 20, 36, 0.92)</code></td><td><code>rgba(243, 246, 250, 0.94)</code></td><td>Translucent 40px sticky top bar</td></tr>
+              <tr><td><code>--line</code></td><td><span class="swatch-dot" style="background:#26374f"></span><code>#26374f</code></td><td><span class="swatch-dot" style="background:#cbd6e2"></span><code>#cbd6e2</code></td><td>Hairline 1px dividers and card borders</td></tr>
+              <tr><td><code>--inputBorder</code></td><td><span class="swatch-dot" style="background:#34475f"></span><code>#34475f</code></td><td><span class="swatch-dot" style="background:#b0c0d2"></span><code>#b0c0d2</code></td><td>Form control borders</td></tr>
+              <tr><td><code>--navActive</code></td><td><span class="swatch-dot" style="background:#112d2a"></span><code>#112d2a</code></td><td><span class="swatch-dot" style="background:#dff3f0"></span><code>#dff3f0</code></td><td>Active tab / active nav item surface</td></tr>
+              <tr><td><code>--navBorder</code></td><td><span class="swatch-dot" style="background:#214a46"></span><code>#214a46</code></td><td><span class="swatch-dot" style="background:#89c8bf"></span><code>#89c8bf</code></td><td>Active tab / card hover border</td></tr>
+              <tr><td><code>--text</code></td><td><span class="swatch-dot" style="background:#ecf1f8"></span><code>#ecf1f8</code></td><td><span class="swatch-dot" style="background:#172638"></span><code>#172638</code></td><td>Primary headings and high-emphasis text</td></tr>
+              <tr><td><code>--summary</code></td><td><span class="swatch-dot" style="background:#d8e4f1"></span><code>#d8e4f1</code></td><td><span class="swatch-dot" style="background:#24384f"></span><code>#24384f</code></td><td>Card summaries and secondary prose</td></tr>
+              <tr><td><code>--muted</code></td><td><span class="swatch-dot" style="background:#9bacc3"></span><code>#9bacc3</code></td><td><span class="swatch-dot" style="background:#43566c"></span><code>#43566c</code></td><td>Inactive nav labels, secondary metadata</td></tr>
+              <tr><td><code>--faint</code></td><td><span class="swatch-dot" style="background:#a6b6ca"></span><code>#a6b6ca</code></td><td><span class="swatch-dot" style="background:#52657a"></span><code>#52657a</code></td><td>Eyebrows, breadcrumbs, timestamps</td></tr>
+              <tr><td><code>--primary</code></td><td><span class="swatch-dot" style="background:#55ddce"></span><code>#55ddce</code></td><td><span class="swatch-dot" style="background:#00695f"></span><code>#00695f</code></td><td>Aether Teal primary CTA, active accent, focus ring</td></tr>
+              <tr><td><code>--primaryText</code></td><td><span class="swatch-dot" style="background:#082622"></span><code>#082622</code></td><td><span class="swatch-dot" style="background:#ffffff"></span><code>#ffffff</code></td><td>Foreground text on <code>--primary</code> buttons</td></tr>
+              <tr><td><code>--primaryHover</code></td><td><span class="swatch-dot" style="background:#88eee2"></span><code>#88eee2</code></td><td><span class="swatch-dot" style="background:#005b52"></span><code>#005b52</code></td><td>Hover state for primary buttons</td></tr>
+              <tr><td><code>--amber</code></td><td><span class="swatch-dot" style="background:#f0b969"></span><code>#f0b969</code></td><td><span class="swatch-dot" style="background:#805100"></span><code>#805100</code></td><td>Solar Amber warning / rehearsal / cloud text</td></tr>
+              <tr><td><code>--amberBg</code></td><td><span class="swatch-dot" style="background:#2a251f"></span><code>#2a251f</code></td><td><span class="swatch-dot" style="background:#fff0d3"></span><code>#fff0d3</code></td><td>Warning / rehearsal badge surface</td></tr>
+              <tr><td><code>--amberBorder</code></td><td><span class="swatch-dot" style="background:#634b2d"></span><code>#634b2d</code></td><td><span class="swatch-dot" style="background:#d7b26d"></span><code>#d7b26d</code></td><td>Warning / rehearsal badge border</td></tr>
+              <tr><td><code>--greenBg</code></td><td><span class="swatch-dot" style="background:#112d2a"></span><code>#112d2a</code></td><td><span class="swatch-dot" style="background:#e1f4f1"></span><code>#e1f4f1</code></td><td>Live status / healthy telemetry surface</td></tr>
+              <tr><td><code>--greenBorder</code></td><td><span class="swatch-dot" style="background:#24504a"></span><code>#24504a</code></td><td><span class="swatch-dot" style="background:#8ec9c1"></span><code>#8ec9c1</code></td><td>Live status / healthy telemetry border</td></tr>
+              <tr><td><code>--danger</code></td><td><span class="swatch-dot" style="background:#ffaeaa"></span><code>#ffaeaa</code></td><td><span class="swatch-dot" style="background:#a32134"></span><code>#a32134</code></td><td>Destructive / DLP block accent</td></tr>
+              <tr><td><code>--errorBg / Border / Text</code></td><td><span class="swatch-dot" style="background:#342125"></span><code>#342125</code> / <code>#694049</code> / <code>#f7b8bd</code></td><td><span class="swatch-dot" style="background:#fdebed"></span><code>#fdebed</code> / <code>#e6aeb6</code> / <code>#8c1a2b</code></td><td>Signal Rose error &amp; DLP block surface, border, text</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="spec-subsection" id="wcag-matrix">
+        <h3>Verified WCAG 2.1 AA Contrast Matrix (&ge; 4.5:1)</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr><th>Foreground / Surface Pair</th><th>Dark Ratio</th><th>Light Ratio</th><th>WCAG 2.1 Result</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>--text</code> on <code>--bg</code></td><td><code>16.24:1</code></td><td><code>14.13:1</code></td><td><span class="status-pill pill-teal">PASS (AAA)</span></td></tr>
+              <tr><td><code>--text</code> on <code>--panel</code></td><td><code>14.90:1</code></td><td><code>15.32:1</code></td><td><span class="status-pill pill-teal">PASS (AAA)</span></td></tr>
+              <tr><td><code>--summary</code> on <code>--panel</code></td><td><code>13.11:1</code></td><td><code>11.98:1</code></td><td><span class="status-pill pill-teal">PASS (AAA)</span></td></tr>
+              <tr><td><code>--muted</code> on <code>--bg</code></td><td><code>7.97:1</code></td><td><code>6.95:1</code></td><td><span class="status-pill pill-teal">PASS (AA+)</span></td></tr>
+              <tr><td><code>--muted</code> on <code>--panel</code></td><td><code>7.31:1</code></td><td><code>7.54:1</code></td><td><span class="status-pill pill-teal">PASS (AAA)</span></td></tr>
+              <tr><td><code>--faint</code> on <code>--panel</code></td><td><code>8.18:1</code></td><td><code>6.00:1</code></td><td><span class="status-pill pill-teal">PASS (AA+)</span></td></tr>
+              <tr><td><code>--primary</code> on <code>--bg</code></td><td><code>11.07:1</code></td><td><code>6.08:1</code></td><td><span class="status-pill pill-teal">PASS (AA+)</span></td></tr>
+              <tr><td><code>--primary</code> on <code>--navActive</code></td><td><code>8.81:1</code></td><td><code>5.72:1</code></td><td><span class="status-pill pill-teal">PASS (AA+)</span></td></tr>
+              <tr><td><code>--primaryText</code> on <code>--primary</code></td><td><code>9.63:1</code></td><td><code>6.59:1</code></td><td><span class="status-pill pill-teal">PASS (AA+)</span></td></tr>
+              <tr><td><code>--amber</code> on <code>--amberBg</code></td><td><code>8.57:1</code></td><td><code>6.03:1</code></td><td><span class="status-pill pill-teal">PASS (AA+)</span></td></tr>
+              <tr><td><code>--errorText</code> on <code>--errorBg</code></td><td><code>9.02:1</code></td><td><code>7.96:1</code></td><td><span class="status-pill pill-teal">PASS (AAA)</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SECTION 3: GLOBAL APPLICATION CHROME & LAYOUT GRID
+         ============================================================ -->
+    <section class="spec-section" id="chrome-grid" aria-labelledby="chrome-heading">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">03 / GLOBAL APPLICATION CHROME &amp; LAYOUT GRID</p>
+          <h2 id="chrome-heading">40px Fixed Top Bar, 248px Rail &amp; Main Viewport</h2>
+          <p class="section-desc">Pinned <code>40px</code> chrome + collapsible <code>248px</code> workspace sidebar + full-bleed <code>calc(100dvh - 40px)</code> stage.</p>
+        </div>
+      </div>
+
+      <pre class="wireframe-pre">+---------------------------------------------------------------------------------------------------+
+| [=] AetherWorks | * Studio / Agent Focus  [ Agent Focus | Agent + Code | Demo Catalog ]  ws:main  |
+|                                                              $14.20/$75 | Git | Workspaces | Light|
++---------------------------------------------------------------------------------------------------+
+|&lt;---------- Left Brand &amp; Context ---------&gt;|&lt;----- Center View Switcher -----&gt;|&lt;--- Utility Rail -&gt;|</pre>
+
+      <div class="table-wrap">
+        <table class="spec-table">
+          <thead>
+            <tr><th>Zone</th><th>Controls &amp; Anatomy</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Left Zone (Brand &amp; Context)</strong></td><td>Sidebar toggle button (<code>[</code> shortcut), <code>AetherWorks</code> serif wordmark (when rail collapsed or in standalone views), <code>1px</code> divider, pulsing <code>6px</code> status dot (<code>--primary</code>), active breadcrumb (<code>Workspace / &lt;Active View&gt;</code>), and environment badge (<code>Local Lab</code> or <code>Cloud Perimeter</code>).</td></tr>
+            <tr><td><strong>Center Zone (Segmented View Switcher)</strong></td><td><code>role="group"</code> pill container (<code>--pane</code> background, <code>1px solid --line</code>, <code>2px</code> inner padding) with three <code>aria-pressed</code> buttons: <strong>Agent Focus</strong> | <strong>Agent + Code</strong> | <strong>Demo Catalog</strong>. Keyboard shortcut <code>\</code> toggles between Agent Focus and Agent + Code.</td></tr>
+            <tr><td><strong>Right Zone (Utility Rail)</strong></td><td>Workspace status pill (<code>acme-demos / main</code>), compact AI Spend/Quota pill (<code>$14.20 / $75</code> linking to <code>/spend</code>), quick links to <strong>Internal Git</strong> (<code>/git/acme-demos/...</code>) and <strong>Workspaces</strong> (<code>/workspaces</code>), <strong>Theme Toggle</strong> (<code>Light</code>/<code>Dark</code>), and <strong>Open in new tab</strong> escape hatch.</td></tr>
+            <tr><td><strong>Collapsible Rail (248px) &amp; Main Stage</strong></td><td>Sidebar rail houses brand lockup, primary nav (Coding Agent, Demo Catalog + live badge, Web IDE, Internal Git, Workspaces, AI Spend), and sticky footer (AI Budget meter + Signed-in Identity row). Main stage fills <code>calc(100dvh - 40px)</code> with zero outer scroll in Agent/Split modes and vertical scroll in Catalog/Rehearsal modes.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="spec-subsection" id="breakpoints">
+        <h3>Responsive Breakpoints</h3>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr><th>Breakpoint</th><th>Shell Behavior</th><th>Split View</th><th>Demo Catalog Grid</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>&ge; 1280px (Optimal Desktop)</strong></td><td><code>248px</code> sidebar expanded by default; full top-bar utility rail visible.</td><td>Side-by-side 50/50 or 45/55 with interactive <code>5px</code> drag splitter (<code>20%&ndash;80%</code>).</td><td>3-column card grid (<code>minmax(330px, 1fr)</code>), 3-column KPI strip.</td></tr>
+              <tr><td><strong>1024px &ndash; 1279px (Compact Desktop)</strong></td><td>Sidebar auto-collapses to <code>0px</code> (toggleable via <code>[</code>); utility links condense.</td><td>Side-by-side 50/50 with <code>min-width: 240px</code> per pane.</td><td>2-column card grid, 3-column KPI strip.</td></tr>
+              <tr><td><strong>&lt; 900px (Narrow / Tablet Fallback)</strong></td><td>Sidebar opens as overlay drawer; top-bar utility rail collapses secondary links into compact pills.</td><td>Stacks vertically or defaults to single-pane tab toggle (<code>Agent</code> / <code>Code</code>).</td><td>1-column card grid, 1-column stacked KPI cards (<code>20px 16px</code> padding).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SECTION 4: CORE VIEW LAYOUTS & INTERACTIVE ANATOMY
+         ============================================================ -->
+    <section class="spec-section" id="core-views" aria-labelledby="views-heading">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">04 / CORE VIEW LAYOUTS &amp; COMPONENT ANATOMY</p>
+          <h2 id="views-heading">Detailed Specifications for All Four Views</h2>
+          <p class="section-desc">Complete layout contracts for Agent Focus, Agent + Code Split, Demo Catalog Launch Pad, and Live Demo Rehearsal Frame.</p>
+        </div>
+      </div>
+
+      <!-- View 1 -->
+      <div class="spec-subsection" id="view-agent-spec">
+        <h3>View 1: Agent Focus (Default Landing View)</h3>
+        <p style="margin:0;color:var(--summary);">Full-bleed AI coding agent canvas bound to the user&rsquo;s isolated workspace container with project/session sidebar, long-lived SSE conversation &amp; tool-execution stream (<code>timeout: 0</code>), governed model tier selector, and prompt composer.</p>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr><th>Logical Model Tier</th><th>Context / Output Window</th><th>Primary Role (Routed via Internal AI Gateway, Zero Prompt Retention)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>coding-daily</code></td><td>200K ctx / 32K out</td><td>Primary everyday coding model (default agent tier)</td></tr>
+              <tr><td><code>coding-fast</code></td><td>128K ctx / 16K out</td><td>Low-latency subagent &amp; quick edits (default small model)</td></tr>
+              <tr><td><code>coding-mini</code></td><td>200K ctx / 32K out</td><td>Fast next-generation coding tier</td></tr>
+              <tr><td><code>coding-reasoning</code></td><td>200K ctx / 32K out</td><td>Deep architecture and complex debugging reasoning tier</td></tr>
+              <tr><td><code>coding-frontier</code></td><td>200K ctx / 32K out</td><td>Highest-capability frontier coding tier</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- View 2 -->
+      <div class="spec-subsection" id="view-split-spec">
+        <h3>View 2: Agent + Code (Split View)</h3>
+        <div class="two-col">
+          <article class="info-card">
+            <h3>Synchronized Split Contract</h3>
+            <ul class="flow-steps" style="list-style:disc;">
+              <li><strong>Left Pane (45%&ndash;50%)</strong>: AI Coding Agent bound to <code>/home/coder/&lt;repo&gt;</code>.</li>
+              <li><strong>Right Pane (50%&ndash;55%)</strong>: Full Web IDE (<code>code-server</code>) synchronized to the exact same directory so diffs and terminal test runs update live.</li>
+              <li><strong>Lazy-Loaded IDE</strong>: Secondary iframe defers via <code>data-src</code> until Split View or <em>Open in VS Code</em> is triggered.</li>
+              <li><strong>5px Vertical Splitter</strong>: Pointer-captured drag handle (clamped <code>20%&ndash;80%</code>) with iframe <code>pointer-events: none</code> while dragging, plus keyboard <code>\</code> toggle.</li>
+            </ul>
+          </article>
+          <pre class="wireframe-pre">+--------------------------+---+----------------------------+
+| AI CODING AGENT (45-50%) |:::| WEB IDE code-server (50-55)|
+| /home/coder/retail-inv   |:::| Folder: /home/coder/...    |
+|--------------------------|:::|----------------------------|
+| &gt; apply_patch Alert.tsx  |:::| EXPLORER | Alert.tsx [Mod] |
+| &gt; npm run typecheck [OK] |:::|  src/    | +14 return ...  |
+|                          |:::|----------------------------|
+| [Prompt Composer] [Send] |:::| TERM: $ npm test -> 18 OK  |
++--------------------------+---+----------------------------+
+                             ^ 5px splitter (20%..80%)</pre>
+        </div>
+      </div>
+
+      <!-- View 3 -->
+      <div class="spec-subsection" id="view-catalog-spec">
+        <h3>View 3: Demo Catalog (Launch Pad)</h3>
+        <p style="margin:0;color:var(--summary);">Hero header with real-time search and status filter pills (<code>All</code>, <code>Live Demos</code>, <code>Starter</code>, <code>Planned</code>), 3-card KPI strip (<code>Published Demos</code>, <code>Live Runnable</code>, <code>Internal Repos</code>), and 3-column responsive Demo Card grid.</p>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr><th>#</th><th>Slug</th><th>Category Eyebrow</th><th>Title</th><th>Status</th><th>Repo (<code>acme-demos</code>)</th><th>Highlights</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>01</td><td><code>support-triage</code></td><td><code>01 / CUSTOMER OPERATIONS</code></td><td><strong>Support Triage Copilot</strong></td><td><span class="status-pill pill-teal">Live Demo</span></td><td><code>acme-demos/support-triage</code></td><td>Escalation playbooks, unsent customer drafts, 2 approval gates, Local rehearsal mode</td></tr>
+              <tr><td>02</td><td><code>retail-inventory</code></td><td><code>02 / COMMERCE &amp; LOGISTICS</code></td><td><strong>Retail Inventory Pulse</strong></td><td><span class="status-pill pill-teal">Live Demo</span></td><td><code>acme-demos/retail-inventory</code></td><td>Regional stockout telemetry, reroute/rebalance options, supplier drafts, 2 approval gates</td></tr>
+              <tr><td>03</td><td><code>enterprise-insights</code></td><td><code>03 / MULTI-SOURCE INTELLIGENCE</code></td><td><strong>Enterprise Insights Hub</strong></td><td><span class="status-pill pill-teal">Live Demo</span></td><td><code>acme-demos/enterprise-insights</code></td><td>Workplace context, Analytics metrics, Knowledge Base citations, Web Citations + approval gates</td></tr>
+              <tr><td>04</td><td><code>starter-web-app</code></td><td><code>04 / BOILERPLATE TEMPLATE</code></td><td><strong>Starter Web App</strong></td><td><span class="status-pill pill-neutral">Starter</span></td><td><code>acme-demos/starter-web-app</code></td><td>Pre-cloned in <code>/home/coder/starter-web-app</code>, TypeScript + Vite ready for Agent &amp; IDE</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p style="margin:0;font-size:12.5px;color:var(--muted);">
+          <strong>6-Part Card Anatomy:</strong> (1) Monospace Category Eyebrow + Status Pill &rarr; (2) 22px Serif Title &rarr; (3) 2-line Summary &rarr; (4) Capability Chips &amp; <code>#tags</code> &rarr; (5) Repo Badge &amp; Owning Team &rarr; (6) Action Footer: Primary <strong>Launch Live Demo</strong>, Secondary <strong>Extend with Agent</strong>, plus <strong>Open in VS Code</strong> &amp; <strong>Internal Repo</strong> link.
+        </p>
+      </div>
+
+      <!-- View 4 -->
+      <div class="spec-subsection" id="view-rehearsal-spec">
+        <h3>View 4: Live Demo Rehearsal Frame (AetherWorks Showcase)</h3>
+        <div class="two-col">
+          <article class="info-card">
+            <h3>Rehearsal Safeguards &amp; Anatomy</h3>
+            <ul class="flow-steps" style="list-style:disc;">
+              <li><strong>Persistent Solar Amber Banner</strong>: Always pinned above the canvas (<code>Local Rehearsal Mode &mdash; Simulated Integrations</code>, built-in SQLite, zero external API calls).</li>
+              <li><strong>Scenario Switcher &amp; Reset</strong>: Instant switcher across curated demos plus deterministic <code>Reset Sandbox</code> control.</li>
+              <li><strong>Step-by-Step Execution Trace</strong>: Real-time timeline of agent reasoning, simulated connector calls, and citation references.</li>
+              <li><strong>Human-in-the-Loop Approval Drawer</strong>: Docked <code>310px&ndash;340px</code> right drawer displaying version-bound payload previews with explicit <strong>Approve &amp; Resume</strong> and <strong>Reject</strong> buttons.</li>
+            </ul>
+          </article>
+          <pre class="wireframe-pre">+----------------------------------------------------------+
+| [!] LOCAL REHEARSAL MODE — SIMULATED INTEGRATIONS        |
++----------------------------------------------------------+
+| AetherWorks Showcase [Scenario v] [Reset] [Extend Agent] |
++----------------------------------+-----------------------+
+| STEP-BY-STEP EXECUTION TRACE     | APPROVAL DRAWER       |
+| [1] Ingest Ticket #4821   [DONE] | GATE 1 OF 2 · PENDING |
+| [2] Retrieve Runbook      [DONE] | Version: rev-04       |
+| [3] Draft Escalation      [WAIT] | Preview: "Account..." |
+| [4] Dispatch Actions      [NEXT] | [Approve]  [Reject]   |
++----------------------------------+-----------------------+</pre>
+        </div>
+      </div>
+
+      <!-- Interactive Component Anatomy Explorer -->
+      <div class="spec-subsection" id="anatomy">
+        <h3>Interactive Component Anatomy Explorer</h3>
+        <div class="anatomy-tabs" role="tablist" aria-label="Component anatomy selector">
+          <button type="button" class="pill-btn" data-anatomy="topbar" aria-pressed="true">1. 40px Fixed Top Bar</button>
+          <button type="button" class="pill-btn" data-anatomy="card" aria-pressed="false">2. Demo Catalog Card</button>
+          <button type="button" class="pill-btn" data-anatomy="split" aria-pressed="false">3. Agent + Code Split Stage</button>
+          <button type="button" class="pill-btn" data-anatomy="rehearsal" aria-pressed="false">4. Live Demo Rehearsal Frame</button>
+        </div>
+        <div class="anatomy-panel" id="anatomy-panel"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SECTION 5: KEY INTERACTION FLOWS & SECURITY UX BOUNDARIES
+         ============================================================ -->
+    <section class="spec-section" id="flows" aria-labelledby="flows-heading">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">05 / KEY INTERACTION FLOWS &amp; SECURITY UX</p>
+          <h2 id="flows-heading">State Handoffs, Theme Sync &amp; Closed-Perimeter Safeguards</h2>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <article class="info-card">
+          <h3>One-Click &ldquo;Extend with Agent&rdquo; Flow</h3>
+          <ol class="flow-steps">
+            <li>Builder clicks <strong>Extend with Agent</strong> on any Demo Catalog card (e.g., <code>support-triage</code>).</li>
+            <li>Shell transitions immediately to <strong>Agent Focus</strong> and mounts the dismissible Starter-Prompt Toast Banner showing <code>/home/coder/support-triage</code> with <strong>Copy Prompt</strong> and <strong>Dismiss</strong>.</li>
+            <li>BFF issues <code>POST /session?directory=%2Fhome%2Fcoder%2Fsupport-triage</code> with <code>credentials: 'include'</code> (server-managed <code>HttpOnly</code> cookie).</li>
+            <li>Embedded agent SPA receives <code>{ id, directory }</code>, base64url-encodes the directory, pushes state to <code>/&lt;b64dir&gt;/session/&lt;id&gt;</code>, and dispatches <code>PopStateEvent</code> so the session binds immediately.</li>
+          </ol>
+        </article>
+
+        <article class="info-card">
+          <h3>Dual-Theme Switching &amp; Iframe Sync Flow</h3>
+          <ol class="flow-steps">
+            <li><strong>Pre-Paint Init</strong>: Inline <code>&lt;head&gt;</code> script reads <code>sessionStorage.getItem('aetherworks-theme')</code> (default <code>'dark'</code>), sets <code>dataset.theme</code>, and updates <code>&lt;meta name="theme-color"&gt;</code> before first paint.</li>
+            <li><strong>Instant Swap (&lt; 16ms)</strong>: Clicking Theme Toggle swaps <code>dark &harr; light</code>, writes only to <code>sessionStorage</code> (zero <code>localStorage</code>), updates <code>aria-pressed</code>, and swaps CSS variables.</li>
+            <li><strong>Same-Origin Iframe Sync</strong>: Child frames (<code>Agent</code>, <code>Showcase</code>) sync via origin-checked <code>postMessage({ type: 'aetherworks:theme', theme })</code>.</li>
+          </ol>
+        </article>
+      </div>
+
+      <div class="dlp-callout" role="note">
+        <strong>HTTP 403 &middot; External Git Smart-HTTP Transport Blocked (DLP Boundary Example)</strong><br />
+        Direct laptop clone/push to <code>/git/acme-demos/*.git/info/refs</code>, <code>git-upload-pack</code>, or <code>git-receive-pack</code> is blocked at the BFF edge. Open the repository inside <strong>AetherWorks Studio</strong> to edit and push over the internal workspace network.
+      </div>
+
+      <div class="table-wrap">
+        <table class="spec-table">
+          <thead>
+            <tr><th>Security Boundary</th><th>Enforcement Layer</th><th>User-Facing UX Feedback</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>External Git Smart-HTTP DLP</strong></td><td>Web UX BFF blocks <code>/*.git/info/refs</code>, <code>git-upload-pack</code>, <code>git-receive-pack</code> with <code>HTTP 403</code>.</td><td>Signal Rose (<code>--errorBg</code> / <code>--errorText</code>) callout explaining closed-perimeter policy and guiding users to the in-browser workspace.</td></tr>
+            <tr><td><strong>Zero Browser Secret Persistence</strong></td><td><code>HttpOnly; Secure; SameSite=Lax</code> cookies; server-minted ephemeral AI keys per workspace.</td><td><code>/spend</code> Security Posture card confirms zero tokens in <code>localStorage</code>/<code>sessionStorage</code>; expired sessions trigger a centered <code>role="dialog"</code> sign-in modal with <strong>Retry</strong>.</td></tr>
+            <tr><td><strong>Simulated Rehearsal Actions</strong></td><td>AetherWorks Showcase runs with <code>AUTH_MODE=rehearsal</code> and built-in SQLite.</td><td>Persistent Solar Amber banner + per-action <code>Simulated</code> badge on every draft email, webhook, or ticket mutation.</td></tr>
+            <tr><td><strong>AI Quota &amp; Spend Governance</strong></td><td>Server-side proxy to AI gateway (<code>/api/spend</code>, <code>/spend</code>).</td><td>Sidebar progress bar and <code>/spend</code> handle three clean states: <code>Live telemetry</code> (Teal), <code>Not configured</code> (Amber), and <code>Degraded fallback</code> (Rose) without leaking upstream secrets.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SECTION 6: ACCESSIBILITY & UX QUALITY GATES
+         ============================================================ -->
+    <section class="spec-section" id="a11y" aria-labelledby="a11y-heading">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">06 / ACCESSIBILITY &amp; UX QUALITY GATES</p>
+          <h2 id="a11y-heading">WCAG 2.1 AA, Keyboard, ARIA &amp; Resilience States</h2>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="spec-table">
+          <thead>
+            <tr><th>Quality Gate</th><th>Requirement</th><th>Verification Method</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Color Contrast (WCAG AA)</strong></td><td>Every foreground/background and semantic status pair <code>&ge; 4.5:1</code> in both Dark and Light themes.</td><td>Automated contrast audit across all 22 token pairs (minimum verified ratio: <code>5.72:1</code>).</td></tr>
+            <tr><td><strong>Keyboard Navigation &amp; Focus</strong></td><td>Visible <code>2px solid var(--primary)</code> focus ring with <code>2px</code> offset (<code>:focus-visible</code>); global shortcuts <code>[</code> (toggle sidebar) and <code>\</code> (toggle split) suppressed while typing in form fields.</td><td>Tab-order walkthrough and keyboard-only test across top bar, sidebar, catalog filters, splitter, and modals.</td></tr>
+            <tr><td><strong>ARIA Landmarks &amp; Semantics</strong></td><td>Skip link (<code>Skip to main content</code>), <code>&lt;header&gt;</code>, <code>&lt;aside aria-label&gt;</code>, <code>&lt;nav aria-label&gt;</code>, <code>&lt;main&gt;</code>, <code>aria-current="page"</code>, <code>aria-pressed</code> on toggles, <code>role="separator"</code> on splitter, <code>aria-live="polite"</code> on catalog grid and toast banners.</td><td>DOM audit and screen-reader landmark verification.</td></tr>
+            <tr><td><strong>Reduced Motion</strong></td><td><code>@media (prefers-reduced-motion: reduce)</code> disables pulsing status dot animation and smooth transitions.</td><td>OS reduced-motion emulation check.</td></tr>
+            <tr><td><strong>Empty, Loading &amp; Error States</strong></td><td>Catalog empty-search card (<code>border: 1px dashed var(--line)</code>) with reset hint; lazy iframe loading surface (<code>--pane</code>) to prevent white flash; non-blocking <code>401</code> session-expired overlay; graceful <code>503</code> degraded spend pill.</td><td>Manual &amp; automated state injection for zero-match search, <code>401</code> expiry, and <code>503</code> fallback.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="spec-footer">
+      <span><strong>AetherWorks Studio</strong> &middot; UX &amp; Product Layout Specification (v1.0)</span>
+      <span>Companion to <code>UX-PRODUCT-LAYOUT-SPEC.md</code> &middot; Single-File HTML &middot; Zero CDN &middot; Zero localStorage</span>
+    </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      /* 1. Spec Page Theme Toggle */
+      var specThemeBtn = document.getElementById('spec-theme-btn');
+      function syncSpecThemeBtn() {
+        var mode = window.awSpecTheme.get();
+        specThemeBtn.textContent = mode === 'light' ? 'Dark' : 'Light';
+        specThemeBtn.setAttribute('aria-pressed', String(mode === 'light'));
+      }
+      syncSpecThemeBtn();
+      specThemeBtn.addEventListener('click', function () {
+        window.awSpecTheme.toggle();
+        syncSpecThemeBtn();
+      });
+
+      /* 2. Demo Catalog Data (Generic Illustrative Demos ONLY) */
+      var DEMOS = [
+        {
+          id: 'support-triage',
+          eyebrow: '01 / CUSTOMER OPERATIONS',
+          title: 'Support Triage Copilot',
+          summary: 'Automated priority ticket escalation with runbook retrieval, unsent customer response drafts, and 2 version-bound approval gates.',
+          status: 'live',
+          repo: 'acme-demos/support-triage',
+          dir: '/home/coder/support-triage',
+          team: 'Customer Ops Studio',
+          chips: ['Runbook Retrieval', 'Draft Replies', '2 Approval Gates'],
+          tags: ['Support', 'Triage', 'Rehearsal'],
+          prompt: 'Open /home/coder/support-triage and inspect the Support Triage Copilot scenario. Add a severity-aware SLA timer and customize the approval gate copy.'
+        },
+        {
+          id: 'retail-inventory',
+          eyebrow: '02 / COMMERCE & LOGISTICS',
+          title: 'Retail Inventory Pulse',
+          summary: 'Real-time regional stockout detection comparing transfer, expedite, and split-fulfillment recovery options with supplier drafts.',
+          status: 'live',
+          repo: 'acme-demos/retail-inventory',
+          dir: '/home/coder/retail-inventory',
+          team: 'Commerce Lab',
+          chips: ['Stockout Telemetry', '3 Recovery Options', '2 Approval Gates'],
+          tags: ['Retail', 'Inventory', 'Logistics'],
+          prompt: 'Open /home/coder/retail-inventory and customize the regional warehouse thresholds and rebalance decision matrix for a new retail scenario.'
+        },
+        {
+          id: 'enterprise-insights',
+          eyebrow: '03 / MULTI-SOURCE INTELLIGENCE',
+          title: 'Enterprise Insights Hub',
+          summary: 'Unified AI synthesis across Workplace threads, Analytics metrics, Knowledge Base policies, and Web Citations with audit-ready approvals.',
+          status: 'live',
+          repo: 'acme-demos/enterprise-insights',
+          dir: '/home/coder/enterprise-insights',
+          team: 'Intelligence Platform',
+          chips: ['Workplace', 'Analytics', 'Knowledge Base', 'Web Citations'],
+          tags: ['Multi-Source', 'Citations', 'Analytics'],
+          prompt: 'Open /home/coder/enterprise-insights and extend the multi-source citation panel with a custom quarterly KPI card.'
+        },
+        {
+          id: 'starter-web-app',
+          eyebrow: '04 / BOILERPLATE TEMPLATE',
+          title: 'Starter Web App',
+          summary: 'Minimal TypeScript + Vite starter repository pre-cloned in your cloud workspace for net-new vibe-coded prototypes and internal demos.',
+          status: 'starter',
+          repo: 'acme-demos/starter-web-app',
+          dir: '/home/coder/starter-web-app',
+          team: 'Platform Core',
+          chips: ['Pre-cloned', 'TypeScript', 'Agent & IDE Ready'],
+          tags: ['Starter', 'Template', 'TypeScript'],
+          prompt: 'Open /home/coder/starter-web-app and scaffold a new AetherWorks prototype with a dual-theme dashboard layout.'
+        }
+      ];
+
+      /* 3. Simulator State & Controls */
+      var simRoot = document.getElementById('sim-root');
+      var simShell = document.getElementById('sim-shell');
+      var simCrumb = document.getElementById('sim-breadcrumb');
+      var simWsPill = document.getElementById('sim-ws-pill');
+      var simThemeToggle = document.getElementById('sim-theme-toggle');
+      var simTopbarThemeBtn = document.getElementById('sim-topbar-theme-btn');
+      var simToast = document.getElementById('sim-toast');
+      var simToastTitle = document.getElementById('sim-toast-title');
+      var simToastPath = document.getElementById('sim-toast-path');
+      var simToastPrompt = document.getElementById('sim-toast-prompt');
+      var agentTitle = document.getElementById('agent-active-title');
+      var agentDir = document.getElementById('agent-active-dir');
+      var splitDirBadge = document.getElementById('split-dir-badge');
+      var agentStream = document.getElementById('agent-stream');
+      var agentPromptInput = document.getElementById('agent-prompt-input');
+      var agentTierSelect = document.getElementById('agent-tier-select');
+      var agentTierPill = document.getElementById('agent-tier-pill');
+
+      var currentSimView = 'focus';
+      var currentPromptText = '';
+      var activeCatFilter = 'all';
+      var activeCatSearch = '';
+
+      function setSimTheme(next) {
+        simRoot.setAttribute('data-sim-theme', next);
+        simThemeToggle.textContent = 'Simulator Theme: ' + (next === 'light' ? 'Light' : 'Dark');
+        simThemeToggle.setAttribute('aria-pressed', String(next === 'light'));
+        simTopbarThemeBtn.textContent = next === 'light' ? 'Dark' : 'Light';
+      }
+      function toggleSimTheme() {
+        var cur = simRoot.getAttribute('data-sim-theme') === 'light' ? 'light' : 'dark';
+        setSimTheme(cur === 'light' ? 'dark' : 'light');
+      }
+      simThemeToggle.addEventListener('click', toggleSimTheme);
+      simTopbarThemeBtn.addEventListener('click', toggleSimTheme);
+
+      document.getElementById('sim-collapse-btn').addEventListener('click', function () {
+        simShell.classList.add('is-collapsed');
+      });
+      document.getElementById('sim-expand-btn').addEventListener('click', function () {
+        simShell.classList.toggle('is-collapsed');
+      });
+
+      var VIEW_TITLES = {
+        focus: 'Agent Focus',
+        split: 'Agent + Code',
+        catalog: 'Demo Catalog',
+        rehearsal: 'AetherWorks Showcase (Rehearsal)'
+      };
+
+      function switchSimView(view) {
+        currentSimView = view;
+        ['focus', 'split', 'catalog', 'rehearsal'].forEach(function (id) {
+          var el = document.getElementById('view-' + id);
+          if (el) el.classList.toggle('is-visible', id === view);
+        });
+        document.querySelectorAll('.sim-seg-btn[data-sim-view]').forEach(function (btn) {
+          btn.setAttribute('aria-pressed', String(btn.getAttribute('data-sim-view') === view));
+        });
+        document.querySelectorAll('.sim-nav-btn[data-sim-view]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-sim-view') === view);
+        });
+        simCrumb.textContent = VIEW_TITLES[view] || 'Agent Focus';
+      }
+
+      document.querySelectorAll('[data-sim-view]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          switchSimView(el.getAttribute('data-sim-view'));
+        });
+      });
+
+      /* Split Ratio Presets + Draggable Handle */
+      var splitLeft = document.getElementById('sim-split-left');
+      var splitWrap = document.getElementById('sim-split-wrap');
+      var splitHandle = document.getElementById('sim-split-handle');
+      var split50 = document.getElementById('sim-split-50');
+      var split45 = document.getElementById('sim-split-45');
+
+      function setSplitPct(pct) {
+        splitLeft.style.flexBasis = pct + '%';
+        split50.setAttribute('aria-pressed', String(pct === 50));
+        split45.setAttribute('aria-pressed', String(pct === 45));
+      }
+      split50.addEventListener('click', function () { setSplitPct(50); switchSimView('split'); });
+      split45.addEventListener('click', function () { setSplitPct(45); switchSimView('split'); });
+
+      var dragging = false;
+      splitHandle.addEventListener('pointerdown', function (e) {
+        dragging = true;
+        splitHandle.classList.add('dragging');
+        if (splitHandle.setPointerCapture) splitHandle.setPointerCapture(e.pointerId);
+      });
+      splitHandle.addEventListener('pointermove', function (e) {
+        if (!dragging) return;
+        var rect = splitWrap.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        var pct = Math.min(80, Math.max(20, ((e.clientX - rect.left) / rect.width) * 100));
+        splitLeft.style.flexBasis = pct.toFixed(1) + '%';
+      });
+      var stopSplit = function () { dragging = false; splitHandle.classList.remove('dragging'); };
+      splitHandle.addEventListener('pointerup', stopSplit);
+      splitHandle.addEventListener('pointercancel', stopSplit);
+
+      /* Agent Composer & Model Tier */
+      agentTierSelect.addEventListener('change', function () {
+        agentTierPill.textContent = agentTierSelect.value;
+      });
+      function sendAgentMessage() {
+        var text = agentPromptInput.value.trim();
+        if (!text) return;
+        agentPromptInput.value = '';
+        var u = document.createElement('div');
+        u.className = 'msg-bubble is-user';
+        u.innerHTML = '<div class="msg-role">Builder &middot; alex@acme-demos.internal</div>' + text.replace(/</g, '&lt;');
+        agentStream.appendChild(u);
+        var a = document.createElement('div');
+        a.className = 'msg-bubble';
+        a.innerHTML = '<div class="msg-role">AetherWorks Agent &middot; ' + agentTierSelect.value + '</div>' +
+          'Bound to workspace directory. Planned edits and ran verification inside the isolated container.' +
+          '<div class="tool-row"><span>grep &amp; apply_patch (workspace-scoped)</span><span class="tool-ok">OK &middot; 31ms</span></div>';
+        agentStream.appendChild(a);
+        agentStream.scrollTop = agentStream.scrollHeight;
+      }
+      document.getElementById('agent-send-btn').addEventListener('click', sendAgentMessage);
+      agentPromptInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') sendAgentMessage();
+      });
+
+      /* Extend with Agent Handoff */
+      function triggerExtendWithAgent(demo) {
+        currentPromptText = demo.prompt;
+        simToastTitle.textContent = 'Extend "' + demo.title + '" in AetherWorks Agent';
+        simToastPath.textContent = demo.dir;
+        simToastPrompt.textContent = demo.prompt;
+        simToast.hidden = false;
+
+        agentTitle.textContent = 'Session: Extend ' + demo.title;
+        agentDir.textContent = 'POST /session?directory=' + demo.dir + ' \u00b7 bound & ready';
+        splitDirBadge.textContent = demo.dir;
+        simWsPill.textContent = 'ws: ' + demo.repo;
+
+        var notice = document.createElement('div');
+        notice.className = 'msg-bubble';
+        notice.innerHTML = '<div class="msg-role">Session Provisioned &middot; ' + agentTierSelect.value + '</div>' +
+          'Created project-bound session for <strong>' + demo.title + '</strong> at <code>' + demo.dir + '</code>. Ready for your instructions.';
+        agentStream.appendChild(notice);
+        agentStream.scrollTop = agentStream.scrollHeight;
+        switchSimView('focus');
+      }
+
+      document.getElementById('sim-toast-use').addEventListener('click', function () {
+        agentPromptInput.value = currentPromptText;
+        agentPromptInput.focus();
+      });
+      document.getElementById('sim-toast-dismiss').addEventListener('click', function () {
+        simToast.hidden = true;
+      });
+
+      /* Demo Catalog Rendering & Filtering */
+      var catGrid = document.getElementById('sim-cat-grid');
+      function renderSimCatalog() {
+        var q = activeCatSearch.trim().toLowerCase();
+        var items = DEMOS.filter(function (d) {
+          if (activeCatFilter !== 'all' && d.status !== activeCatFilter) return false;
+          if (!q) return true;
+          return (d.title + ' ' + d.eyebrow + ' ' + d.summary + ' ' + d.repo + ' ' + d.tags.join(' ')).toLowerCase().indexOf(q) !== -1;
+        });
+        if (!items.length) {
+          catGrid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);">No demos match your search. Clear the query or switch to <strong>All</strong>.</div>';
+          return;
+        }
+        catGrid.innerHTML = items.map(function (d) {
+          var badge = d.status === 'live'
+            ? '<span class="status-pill pill-teal">Live Demo</span>'
+            : '<span class="status-pill pill-neutral">Starter</span>';
+          var launch = d.status === 'live'
+            ? '<button type="button" class="btn-sm btn-primary" data-launch-demo="' + d.id + '">Launch Live Demo</button>'
+            : '';
+          var extCls = d.status === 'live' ? 'btn-sm btn-ghost' : 'btn-sm btn-primary';
+          var chips = d.chips.map(function (c) { return '<span class="demo-chip">' + c + '</span>'; }).join('');
+          return '<article class="demo-card">' +
+            '<div class="demo-card-top"><span class="demo-eyebrow">' + d.eyebrow + '</span>' + badge + '</div>' +
+            '<h4 class="demo-title">' + d.title + '</h4>' +
+            '<p class="demo-summary">' + d.summary + '</p>' +
+            '<div class="demo-chips">' + chips + '</div>' +
+            '<div class="demo-meta"><span class="repo-badge">' + d.repo + '</span><span>' + d.team + '</span></div>' +
+            '<div class="demo-actions">' +
+              launch +
+              '<button type="button" class="' + extCls + '" data-extend-demo="' + d.id + '">Extend with Agent</button>' +
+            '</div>' +
+          '</article>';
+        }).join('');
+      }
+      renderSimCatalog();
+
+      document.getElementById('sim-cat-search').addEventListener('input', function (e) {
+        activeCatSearch = e.target.value || '';
+        renderSimCatalog();
+      });
+      document.querySelectorAll('.cat-filter').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          activeCatFilter = btn.getAttribute('data-cat-filter');
+          document.querySelectorAll('.cat-filter').forEach(function (b) {
+            b.setAttribute('aria-pressed', String(b === btn));
+          });
+          renderSimCatalog();
+        });
+      });
+
+      catGrid.addEventListener('click', function (e) {
+        var ext = e.target.closest('[data-extend-demo]');
+        if (ext) {
+          var demo = DEMOS.find(function (d) { return d.id === ext.getAttribute('data-extend-demo'); });
+          if (demo) triggerExtendWithAgent(demo);
+          return;
+        }
+        var launch = e.target.closest('[data-launch-demo]');
+        if (launch) {
+          loadRehearsalScenario(launch.getAttribute('data-launch-demo'));
+          switchSimView('rehearsal');
+        }
+      });
+
+      /* 4. Live Demo Rehearsal Frame Logic */
+      var SCENARIOS = {
+        'support-triage': {
+          title: 'Approve Customer Escalation Brief',
+          meta: 'Simulated Email Draft #2 &middot; Version-locked rev-04',
+          preview: '"Account #4821 routed to Tier-2 engineering with 45-minute SLA mitigation plan and rollback runbook attached."',
+          steps: [
+            { title: '1. Ingest Priority Ticket #4821', desc: 'Simulated CRM webhook detected Tier-1 SLA risk.', state: 'done' },
+            { title: '2. Retrieve Runbook & Account Context', desc: 'Matched 3 Knowledge Base policies in 0.4s.', state: 'done' },
+            { title: '3. Draft Customer & Internal Escalation', desc: 'Paused at Human-in-the-Loop Gate #1.', state: 'waiting' },
+            { title: '4. Dispatch Simulated Notifications', desc: 'Awaiting explicit operator approval.', state: 'pending' }
+          ]
+        },
+        'retail-inventory': {
+          title: 'Approve Regional Stock Rebalance',
+          meta: 'Simulated ERP Transfer Order &middot; Version-locked rev-02',
+          preview: '"Transfer 420 units from Midwest Hub to Northeast DC via expedited ground; notify store ops lead."',
+          steps: [
+            { title: '1. Detect Stockout Anomaly (SKU-904)', desc: 'Simulated POS stream flagged < 18h regional cover.', state: 'done' },
+            { title: '2. Compare 3 Recovery Options', desc: 'Evaluated transfer, expedite, and split-fulfillment costs.', state: 'done' },
+            { title: '3. Prepare Transfer & Supplier Drafts', desc: 'Paused at Human-in-the-Loop Gate #1.', state: 'waiting' },
+            { title: '4. Commit Simulated Rebalance Order', desc: 'Awaiting explicit operator approval.', state: 'pending' }
+          ]
+        },
+        'enterprise-insights': {
+          title: 'Approve Executive Insights Digest',
+          meta: 'Simulated Multi-Source Brief &middot; Version-locked rev-07',
+          preview: '"Synthesized Workplace threads, Q4 Analytics cohort shift, Policy KB-19 citations, and 2 Web Citations."',
+          steps: [
+            { title: '1. Query Workplace & Analytics Feeds', desc: 'Aggregated simulated team threads and revenue metrics.', state: 'done' },
+            { title: '2. Ground with Knowledge Base & Web Citations', desc: 'Verified 5 inline citations with ACL filtering.', state: 'done' },
+            { title: '3. Assemble Executive Action Brief', desc: 'Paused at Human-in-the-Loop Gate #1.', state: 'waiting' },
+            { title: '4. Publish to Simulated Briefing Room', desc: 'Awaiting explicit operator approval.', state: 'pending' }
+          ]
+        }
+      };
+
+      var activeScenarioId = 'support-triage';
+      var scenarioApproved = false;
+      var scenarioSelect = document.getElementById('rehearsal-scenario-select');
+      var traceEl = document.getElementById('rehearsal-trace');
+      var approvalPill = document.getElementById('approval-status-pill');
+      var approvalTitle = document.getElementById('approval-title');
+      var approvalMeta = document.getElementById('approval-meta');
+      var approvalPreview = document.getElementById('approval-preview');
+
+      function renderRehearsal() {
+        var sc = SCENARIOS[activeScenarioId];
+        approvalTitle.textContent = sc.title;
+        approvalMeta.innerHTML = sc.meta;
+        approvalPreview.textContent = sc.preview;
+        if (scenarioApproved) {
+          approvalPill.className = 'status-pill pill-teal';
+          approvalPill.textContent = 'Gate 1 Approved \u00b7 Completed';
+        } else {
+          approvalPill.className = 'status-pill pill-amber';
+          approvalPill.textContent = 'Gate 1 of 2 \u00b7 Pending Approval';
+        }
+        traceEl.innerHTML = sc.steps.map(function (st) {
+          var state = scenarioApproved ? 'done' : st.state;
+          var cls = state === 'done' ? 'is-done' : (state === 'waiting' ? 'is-waiting' : '');
+          var pill = state === 'done'
+            ? '<span class="status-pill pill-teal">Done</span>'
+            : (state === 'waiting' ? '<span class="status-pill pill-amber">Awaiting Gate</span>' : '<span class="status-pill pill-neutral">Queued</span>');
+          return '<div class="trace-step ' + cls + '">' +
+            '<div><strong style="font-size:13px;">' + st.title + '</strong><div style="font-size:12px;color:var(--summary);margin-top:2px;">' + st.desc + '</div></div>' +
+            pill +
+          '</div>';
+        }).join('');
+      }
+      function loadRehearsalScenario(id) {
+        if (!SCENARIOS[id]) return;
+        activeScenarioId = id;
+        scenarioApproved = false;
+        scenarioSelect.value = id;
+        renderRehearsal();
+      }
+      scenarioSelect.addEventListener('change', function () { loadRehearsalScenario(scenarioSelect.value); });
+      document.getElementById('approval-approve-btn').addEventListener('click', function () {
+        scenarioApproved = true;
+        renderRehearsal();
+      });
+      document.getElementById('approval-reject-btn').addEventListener('click', function () {
+        scenarioApproved = false;
+        renderRehearsal();
+      });
+      document.getElementById('rehearsal-reset-btn').addEventListener('click', function () {
+        scenarioApproved = false;
+        renderRehearsal();
+      });
+      document.getElementById('rehearsal-extend-btn').addEventListener('click', function () {
+        var demo = DEMOS.find(function (d) { return d.id === activeScenarioId; });
+        if (demo) triggerExtendWithAgent(demo);
+      });
+      renderRehearsal();
+
+      /* 5. Color Tokens & Verified WCAG AA Swatches */
+      var SWATCHES = {
+        dark: [
+          { token: '--text on --bg', fg: '#ecf1f8', bg: '#0b1424', ratio: '16.24:1', role: 'Primary heading & body text on root canvas' },
+          { token: '--text on --panel', fg: '#ecf1f8', bg: '#101d31', ratio: '14.90:1', role: 'Card titles & dialog headings on surface panel' },
+          { token: '--summary on --panel', fg: '#d8e4f1', bg: '#101d31', ratio: '13.11:1', role: 'Card summaries & secondary prose' },
+          { token: '--muted on --bg', fg: '#9bacc3', bg: '#0b1424', ratio: '7.97:1', role: 'Inactive navigation & metadata labels' },
+          { token: '--primary on --bg', fg: '#55ddce', bg: '#0b1424', ratio: '11.07:1', role: 'Aether Teal links, eyebrows, active icons' },
+          { token: '--primaryText on --primary', fg: '#082622', bg: '#55ddce', ratio: '9.63:1', role: 'Primary CTA button foreground on Aether Teal' },
+          { token: '--primary on --navActive', fg: '#55ddce', bg: '#112d2a', ratio: '8.81:1', role: 'Active segmented tab & sidebar selection' },
+          { token: '--amber on --amberBg', fg: '#f0b969', bg: '#2a251f', ratio: '8.57:1', role: 'Solar Amber rehearsal banner & warning pills' },
+          { token: '--errorText on --errorBg', fg: '#f7b8bd', bg: '#342125', ratio: '9.02:1', role: 'Signal Rose DLP block & degraded telemetry' }
+        ],
+        light: [
+          { token: '--text on --bg', fg: '#172638', bg: '#f3f6fa', ratio: '14.13:1', role: 'Primary heading & body text on Daylight Mist' },
+          { token: '--text on --panel', fg: '#172638', bg: '#ffffff', ratio: '15.32:1', role: 'Card titles & dialog headings on white panel' },
+          { token: '--summary on --panel', fg: '#24384f', bg: '#ffffff', ratio: '11.98:1', role: 'Card summaries & secondary prose' },
+          { token: '--muted on --bg', fg: '#43566c', bg: '#f3f6fa', ratio: '6.95:1', role: 'Inactive navigation & metadata labels' },
+          { token: '--primary on --bg', fg: '#00695f', bg: '#f3f6fa', ratio: '6.08:1', role: 'Deep Aether Teal links, eyebrows, active icons' },
+          { token: '--primaryText on --primary', fg: '#ffffff', bg: '#00695f', ratio: '6.59:1', role: 'Primary CTA button foreground on Aether Teal' },
+          { token: '--primary on --navActive', fg: '#00695f', bg: '#dff3f0', ratio: '5.72:1', role: 'Active segmented tab & sidebar selection' },
+          { token: '--amber on --amberBg', fg: '#805100', bg: '#fff0d3', ratio: '6.03:1', role: 'Solar Amber rehearsal banner & warning pills' },
+          { token: '--errorText on --errorBg', fg: '#8c1a2b', bg: '#fdebed', ratio: '7.96:1', role: 'Signal Rose DLP block & degraded telemetry' }
+        ]
+      };
+      var swatchGrid = document.getElementById('swatch-grid');
+      var swDarkBtn = document.getElementById('swatch-dark-btn');
+      var swLightBtn = document.getElementById('swatch-day-btn');
+      function renderSwatches(mode) {
+        swDarkBtn.setAttribute('aria-pressed', String(mode === 'dark'));
+        swLightBtn.setAttribute('aria-pressed', String(mode === 'light'));
+        swatchGrid.innerHTML = SWATCHES[mode].map(function (s) {
+          return '<div class="swatch-card">' +
+            '<div class="swatch-preview" style="background:' + s.bg + ';color:' + s.fg + ';">' +
+              '<span>Aa ' + s.fg + '</span><span>' + s.bg + '</span>' +
+            '</div>' +
+            '<div class="swatch-meta"><strong>' + s.token + '</strong><span class="status-pill pill-teal">' + s.ratio + ' AA</span></div>' +
+            '<p class="swatch-role">' + s.role + '</p>' +
+          '</div>';
+        }).join('');
+      }
+      swDarkBtn.addEventListener('click', function () { renderSwatches('dark'); });
+      swLightBtn.addEventListener('click', function () { renderSwatches('light'); });
+      renderSwatches('dark');
+
+      /* 6. Component Anatomy Explorer */
+      var ANATOMY = {
+        topbar: [
+          { n: 1, t: 'Fixed 40px Height & Backdrop Blur', d: 'Sticky top chrome (height: 40px, var(--header), backdrop-filter: blur(8px)) maximizes vertical viewport for coding.' },
+          { n: 2, t: 'Brand Anchor & Live Context', d: 'Sidebar toggle ([), AetherWorks serif wordmark, pulsing 6px status dot, and active view breadcrumb.' },
+          { n: 3, t: 'Center Segmented View Switcher', d: 'role="group" pill switching Agent Focus, Agent + Code (\\), and Demo Catalog with aria-pressed state.' },
+          { n: 4, t: 'Right Utility Rail', d: 'Workspace pill, Spend/Quota summary, Internal Git & Workspaces quick links, and sessionStorage Theme Toggle.' }
+        ],
+        card: [
+          { n: 1, t: 'Eyebrow + Status Pill Header', d: '10px uppercase monospace domain eyebrow paired with Aether Teal Live Demo or Starter status pill.' },
+          { n: 2, t: 'Serif Title & 2-Line Summary', d: '22px Georgia display heading over 13px sans summary (var(--summary)) for rapid catalog scanning.' },
+          { n: 3, t: 'Capability Chips & Repo Badge', d: 'Raised highlight chips, monospace #tags, and acme-demos/<slug> repository identifier.' },
+          { n: 4, t: 'Action Footer Hierarchy', d: 'Primary CTA (Launch Live Demo), Secondary CTA (Extend with Agent -> POST /session), plus IDE and Git links.' }
+        ],
+        split: [
+          { n: 1, t: 'Synchronized Workspace Directory', d: 'Left AI Coding Agent and right Web IDE (code-server) both bind to /home/coder/<repo>.' },
+          { n: 2, t: 'Lazy-Loaded Secondary Iframe', d: 'code-server defers loading via data-src until Split View or Open in VS Code is activated.' },
+          { n: 3, t: '5px Accessible Vertical Splitter', d: 'Pointer-captured resize handle (20%-80% clamp) with iframe pointer-events suppression during drag.' },
+          { n: 4, t: 'Keyboard Toggle (\\)', d: 'Instant single-key toggle between Agent Focus and Agent + Code Split outside form inputs.' }
+        ],
+        rehearsal: [
+          { n: 1, t: 'Persistent Solar Amber Banner', d: 'Always-visible "Local Rehearsal Mode — Simulated Integrations" strip prevents confusion with live systems.' },
+          { n: 2, t: 'Scenario Switcher & Reset', d: 'Switch among curated demos or reset the built-in SQLite sandbox in one click.' },
+          { n: 3, t: 'Step-by-Step Execution Trace', d: 'Real-time timeline of simulated connectors, policy citations, and gate pause points.' },
+          { n: 4, t: 'Human-in-the-Loop Approval Drawer', d: 'Docked 310px-340px drawer with version-locked draft preview and explicit Approve & Resume / Reject actions.' }
+        ]
+      };
+      var anatomyPanel = document.getElementById('anatomy-panel');
+      function renderAnatomy(key) {
+        document.querySelectorAll('[data-anatomy]').forEach(function (b) {
+          b.setAttribute('aria-pressed', String(b.getAttribute('data-anatomy') === key));
+        });
+        anatomyPanel.innerHTML = ANATOMY[key].map(function (c) {
+          return '<div class="callout-item">' +
+            '<span class="callout-num">' + c.n + '</span>' +
+            '<div><h3>' + c.t + '</h3><p>' + c.d + '</p></div>' +
+          '</div>';
+        }).join('');
+      }
+      document.querySelectorAll('[data-anatomy]').forEach(function (btn) {
+        btn.addEventListener('click', function () { renderAnatomy(btn.getAttribute('data-anatomy')); });
+      });
+      renderAnatomy('topbar');
+
+      /* 7. Sticky Left TOC Active-Section Highlight */
+      var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.doc-toc .toc-link'));
+      function setActiveToc(id) {
+        tocLinks.forEach(function (link) {
+          link.classList.toggle('is-active', link.getAttribute('href') === '#' + id);
+        });
+      }
+      tocLinks.forEach(function (link) {
+        link.addEventListener('click', function () {
+          var href = link.getAttribute('href') || '';
+          if (href.charAt(0) === '#') setActiveToc(href.slice(1));
+        });
+      });
+      if ('IntersectionObserver' in window) {
+        var obs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting && entry.target.id) {
+              setActiveToc(entry.target.id);
+            }
+          });
+        }, { rootMargin: '-18% 0px -70% 0px', threshold: 0 });
+        tocLinks.forEach(function (link) {
+          var href = link.getAttribute('href') || '';
+          var target = href.charAt(0) === '#' ? document.getElementById(href.slice(1)) : null;
+          if (target) obs.observe(target);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
