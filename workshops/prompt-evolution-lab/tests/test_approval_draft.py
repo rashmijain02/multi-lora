@@ -54,15 +54,23 @@ def test_approval_must_confirm_the_records_digest(ws):
     assert err.value.code == "APPROVAL_UNCONFIRMED"
 
 
-def test_real_import_cannot_be_approved_or_drafted(ws, store):
+def test_real_import_cannot_be_approved_and_drafts_only_in_production_mode(ws, store):
+    # Owner decision 2026-12-05 (two modes): drafting a real import is production mode; the
+    # learning paths (approval as synthetic, replay, learning cases) still refuse it.
+    from replyops import conversion, replay
+
     _, receipt = import_csv(ws)
     with pytest.raises(ReplyOpsError) as err:
         approve(ws, receipt)
     assert err.value.code == "REAL_INPUT_QUARANTINED"
     with pytest.raises(ReplyOpsError) as err:
-        draft(ws, store, receipt["dataset_id"])
+        replay.replay(ws, principal="alice", account_id=DEMO, dataset_id=receipt["dataset_id"])
     assert err.value.code == "REAL_INPUT_QUARANTINED"
-    assert store.list_jobs() == []
+    drafted = draft(ws, store, receipt["dataset_id"])
+    assert (drafted["input_class"], drafted["mode"]) == ("real", "production")
+    assert drafted["source_type"] == "replyops_real_import"
+    assert ws.get_import(receipt["dataset_id"], DEMO)["stage"] == "quarantined"
+    assert conversion.learning_cases(ws, DEMO) == []
 
 
 def test_unapproved_synthetic_cannot_be_drafted(ws, store):

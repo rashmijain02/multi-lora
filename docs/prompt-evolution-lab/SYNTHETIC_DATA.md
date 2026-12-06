@@ -5,8 +5,9 @@ generator, local Presidio and string-overlap gates, split manifests, budget ledg
 replay; see [Phase 3 implementation](#8-phase-3-implementation-status)). It is not a verified
 privacy system.
 **Non-bypassable requirement:** input is treated as real unless an authorized user explicitly
-declares it already synthetic. Real/default input must be converted before downstream
-drafting, replay, evaluation, or prompt optimization. A synthetic declaration skips
+declares it already synthetic. Real/default input must be converted before any learning
+use: replay datasets, feedback, evaluation, or prompt optimization. (Production drafting may
+read real mail directly; see the two-mode note in section 1.) A synthetic declaration skips
 regeneration only; it does not skip validation, privacy/quality/license checks, or approval.
 Raw emails, merely redacted copies, original replies, and raw edits stay inside conversion.
 
@@ -43,9 +44,15 @@ crossing the boundary is an explicit authorized release, not a file rename.
 
 Raw input is accessible only to authorized import/conversion and source-fidelity review,
 not the Hermes controller, draft writer, replay worker, optimizer, or evaluation model.
-There is no raw-mail drafting or real-test exception downstream of conversion, including for
-a local model. Drafting replies to real incoming mail is deferred to a separate future
-real-mail drafting design.
+Two modes (owner decision 2026-12-05): **production drafting** may use the account's real
+imported mail directly with any configured model (local or hosted; this repository wires only
+the offline fake LM) and needs no extra consent step; drafts stay unsent and human-reviewed.
+**Learning** (training, optimization, evaluation, replay datasets, feedback) always goes
+through the default-real -> conversion -> approved-synthetic guardrails unless input is
+explicitly declared synthetic and approved, and nothing drafted from real mail (nor its
+revisions or corrections) is learning material. There is no real-test exception on any learning
+path, including for a local model. Projecting drafts into a real mailbox and sending are out of
+scope.
 Sealed real source families are converted under an isolated evaluation-data workflow using
 a frozen generator recipe; only their approved synthetic counterparts reach evaluation.
 Report synthetic results and source-family coverage, not measured performance on real mail.
@@ -103,7 +110,8 @@ Local abstraction starts with recognizers, typed fields, and owner confirmation;
 not pretend regex can infer every business intent. Optional local LLM extraction/generation
 is a separately tested backend, with human-reviewed output and independently checked labels.
 An optional, reviewed local model may read raw source only inside the private conversion
-boundary, for abstraction; no model downstream of conversion ever receives raw or unapproved content.
+boundary, for abstraction; no learning-path model downstream of conversion ever receives raw or
+unapproved content (the production drafting model is the separate mode described in section 1).
 No automatic model download or cloud call occurs.
 Hermes integration starts with registration/identity/receipt contracts and fake providers;
 see the [phased integration design](HERMES_INTEGRATION.md). Early offline library tests
@@ -225,8 +233,9 @@ default; source-derived generated corpora stay private unless separately cleared
 9. **Approve and freeze.** An authorized owner/privacy reviewer approves a specific content
    digest, generator version, split manifest, rights classification, and report. This grants
    optimizer use only, not publication or sending. A changed artifact loses approval.
-10. **Release synthetic-only downstream.** Drafting/replay/evaluation and GEPA accept only
-    the approved synthetic snapshots. All later real corrections repeat conversion before
+10. **Release synthetic-only downstream.** Replay, feedback, evaluation and GEPA accept only
+    the approved synthetic snapshots (production drafting of real mail is a separate mode whose
+    output never enters them). All later real corrections repeat conversion before
     downstream use; explicit synthetic corrections still require validation and approval.
 
 Deterministic seeds reproduce a synthetic version but are not privacy controls. A replacement

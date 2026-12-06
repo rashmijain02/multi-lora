@@ -17,7 +17,11 @@ from pathlib import Path
 from typing import Any
 
 from .evidence import content_hash
-from .migrations import SOURCE_FIXTURE, SOURCE_REPLYOPS_SNAPSHOT, migrate
+from .migrations import (
+    REPLYOPS_SOURCES,
+    SOURCE_FIXTURE,
+    migrate,
+)
 
 STATE_DB_ENV = "PERSONADESK_STATE_DB"
 SCHEMA = """
@@ -131,7 +135,7 @@ class Store:
         if source_type == SOURCE_FIXTURE:
             if not fixture_id or source_ref is not None or source_digest is not None:
                 raise ValueError("A fixture job needs fixture_id and no snapshot reference.")
-        elif source_type == SOURCE_REPLYOPS_SNAPSHOT:
+        elif source_type in REPLYOPS_SOURCES:
             if fixture_id is not None or not source_ref or not source_digest:
                 raise ValueError("A snapshot job needs source_ref and source_digest only.")
         else:
@@ -296,8 +300,8 @@ class Store:
 
     def _snapshot_job(self, job_id: str, client_id: str) -> dict[str, Any]:
         job = self.get_job(job_id)
-        if job.get("source_type") != SOURCE_REPLYOPS_SNAPSHOT:
-            raise PermissionError("Only ReplyOps snapshot jobs support revisions.")
+        if job.get("source_type") not in REPLYOPS_SOURCES:
+            raise PermissionError("Only ReplyOps jobs support revisions.")
         if job["client_id"] != client_id:
             raise PermissionError("Draft account does not match its job.")
         return job
@@ -392,8 +396,8 @@ class Store:
                 "SELECT job_id, source_type FROM jobs WHERE client_id = ?"
                 " AND substr(source_ref, 1, ?) = ?",
                 (client_id, len(snapshot_id) + 1, snapshot_id + "#")).fetchall()
-            if any(r["source_type"] != SOURCE_REPLYOPS_SNAPSHOT for r in rows):
-                raise PermissionError("Only ReplyOps snapshot jobs can be revoked.")
+            if any(r["source_type"] not in REPLYOPS_SOURCES for r in rows):
+                raise PermissionError("Only ReplyOps jobs can be revoked.")
             stamp = _now()
             for row in rows:
                 job_id = row["job_id"]

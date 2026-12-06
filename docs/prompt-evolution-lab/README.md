@@ -4,20 +4,31 @@
 deterministic fake LM only (no model calls, no sending; its approved-model smoke is still
 open); Phase 3 conversion of real input into approved synthetic data, its gates, and
 point-in-time replay run offline (template + Faker generator, local Presidio, fake LM);
-phases 4-5 remain design. See [What runs today](#what-runs-today-phases-1-3) and the
+Phase 4 (bounded `dspy.GEPA` job, independent sealed-test evaluator, DSPy program releases
+and rollback) runs offline with a fake LM and a fake reflection proposer: it proves the
+machinery and its gates only, and no quality improvement is or can be claimed. Phase 5
+remains design. See [What runs today](#what-runs-today-phases-1-4) and the
 [Phase 0/1 evidence](evidence/phase-0.md).
 **Theme:** personal email drafting, replay, and governed continuous improvement with DSPy/GEPA.
 "Theme G" remains a provisional label until its official wording is supplied.
 
 ReplyOps is an account-agnostic framework: users provide their own authorized email exports
-as CSV, JSON, JSONL, or later an account connector. It creates personalized unsent replies
-for approved synthetic counterparts of imported mail (drafting replies to real incoming mail is
-a future real-mail design; not in phases 0-5),
+as CSV, JSON, JSONL, or later an account connector. It creates personalized unsent replies,
 captures explicit user corrections, replays historical threads, and proposes versioned
-improvements. **Input defaults to real and must be converted before downstream use.**
-Only an authorized explicit "already synthetic" declaration skips regeneration; validation
-and approval still apply. **Hermes/PersonaDesk is the harness from the first phase.**
-It is not limited to fictional personas, one mail provider, or enterprise scale.
+improvements. It has **two modes** (owner decision 2026-12-05):
+
+- **Production drafting** may use the account's real imported mail directly, with any
+  configured model (local or hosted; this repository wires only the offline fake LM), and
+  needs no extra consent step. Drafts stay unsent and human-reviewed; purging the import
+  blanks them.
+- **Learning** (training, optimization, evaluation, replay datasets, feedback) always goes
+  through the guardrails: **input defaults to real and must be converted into approved
+  synthetic data before any learning use.** Only an authorized explicit "already synthetic"
+  declaration skips regeneration; validation and approval still apply. Nothing drafted from
+  real mail, nor its revisions or corrections, is learning material.
+
+**Hermes/PersonaDesk is the harness from the first phase.** It is not limited to fictional
+personas, one mail provider, or enterprise scale. Sending stays disabled.
 
 ## The product loop
 
@@ -28,19 +39,20 @@ It is not limited to fictional personas, one mail provider, or enterprise scale.
 3. **Convert or validate:** real/default input undergoes local abstraction and synthetic
    generation. Explicitly synthetic input skips regeneration only. Both require privacy,
    quality, license, split-provenance and approval checks.
-4. **Draft and revise:** use approved synthetic context, inspect evidence, edit or reject,
-   and retain every version. Real/default content in new corrections returns to conversion.
+4. **Draft and revise:** draft from a real import (production mode) or an approved
+   synthetic dataset, inspect evidence, edit or reject, and retain every version. Corrections
+   are real by default and reach learning only through conversion.
 5. **Replay and improve:** replay approved synthetic threads without future leakage, run
    bounded GEPA, evaluate on sealed synthetic cases, and require operator release approval.
 6. **Operate and roll back:** preserve PersonaDesk's scoped jobs/reviews and release controls.
-   No raw mail reaches downstream models, even local ones; no automatic sending. An optional,
-   reviewed local model may read raw source only inside the private conversion boundary, for
-   abstraction; no model downstream of conversion ever receives raw or unapproved content.
+   No raw mail reaches a learning-path model (synthesis verification, replay, optimization,
+   reflection, evaluation), even a local one; the production drafting model may read the
+   account's real mail. No automatic sending.
 
-Scope of the core design: drafts are produced only for approved synthetic counterparts of
-imported mail. Drafting replies to real incoming mail, projecting drafts into a real mailbox,
-and shadow/canary runs on live traffic require a separate future real-mail drafting design
-and are out of scope for phases 0-5.
+Scope of the core design: production drafting of real imported mail and every learning path
+over approved synthetic data. Projecting drafts into a real mailbox (a connector), shadow/
+canary runs on live traffic, and any sending require a separate future design and are out of
+scope for phases 0-5.
 
 Continuous improvement means repeated reviewed cycles, not continuous unapproved self-modification.
 Automatic generation can produce drafts; **actual automatic sending is a separate later,
@@ -79,12 +91,13 @@ consent filtering, creator/approver separation, immutable releases and rollback.
 | 1 | Hermes-native file import, explicit classification, versioned source-reference migration (fixture vs imported snapshot), and fake draft for declared synthetic/original fictional fixtures only | Real/default imports are classified and quarantined (blocked from drafting) until SYNTHETIC_DATA §5 identifier/secret, copying and review gates pass in Phase 3; synthetic declarations do not bypass checks; legacy PersonaDesk fixture jobs unchanged |
 | 2 | DSPy drafting/revision worker over approved synthetic context | Hash-bound reviews, no lost edits, real corrections reconverted, scoped receipts |
 | 3 | Richer Faker/Presidio generation, SYNTHETIC_DATA §5 gates that release quarantined real/default imports, and point-in-time synthetic replay | No leaks, source-family contamination or forged approvals |
-| 4 | Bounded GEPA, independent evaluation and explicit DSPy release components | Passing evidence, separate approver, budget/consent checks and compatible rollback |
+| 4 | Bounded GEPA, independent evaluation and explicit DSPy release components (implemented offline: fake LM and fake reflection) | Passing evidence, separate approver, budget/consent checks and compatible rollback |
 | 5 | Existing Portal read views and scoped scheduling over approved synthetic data; mailbox draft projection is future real-mail design, not in phases 0-5 | No UI/cron permission escalation; operational and revocation tests |
 
-Phases 0 and 1 are implemented, Phase 2 runs with a fake LM only, and Phase 3 conversion,
-gates and replay run offline (see [What runs today](#what-runs-today-phases-1-3)); phases 4-5
-remain a plan. No real model calls, GEPA, or services exist yet.
+Phases 0 and 1 are implemented, Phase 2 runs with a fake LM only, Phase 3 conversion, gates
+and replay run offline, and Phase 4 optimization, evaluation and releases run offline with
+fakes (see [What runs today](#what-runs-today-phases-1-4)); Phase 5 remains a plan. No real
+model calls or services exist yet; `dspy.GEPA` runs only against the fake LM.
 
 ## Synthetic-data tools and licensing
 
@@ -100,9 +113,9 @@ The default dependency/resource policy permits MIT/BSD/Apache-style permissive l
 with notices preserved; unknown, copyleft, research-only, and restricted-use assets are blocked.
 This does not relicense private emails, third-party data, the whole repository, or model weights.
 
-Replacing names alone is insufficient. Real email stays in a private local boundary,
-generation reconstructs fictional facts and replies, and optimizer identities cannot read
-the raw store. Source-derived synthetic data remains private by default: it is not
+Replacing names alone is insufficient. For learning, real email stays in a private local
+boundary, generation reconstructs fictional facts and replies, and optimizer identities cannot
+read the raw store (production drafting reads it, and its output never becomes learning data). Source-derived synthetic data remains private by default: it is not
 automatically anonymous, safe to publish, or newly licensed. Sealed source emails also
 undergo isolated conversion before evaluation. Results are synthetic-only, not evidence
 that a model processed real mail safely. No raw-data evaluation exception is provided.
@@ -147,9 +160,10 @@ A justified decision not to promote the candidate can earn full credit.
 
 To try the implemented phases on your own machine first, run the scripted demo:
 [WALKTHROUGH.md](WALKTHROUGH.md) (`uv run replyops demo --keep` from
-`workshops/prompt-evolution-lab`). It walks one person through import, quarantine,
-conversion, gates, drafting, review and replay, using a simulated second operator, the
-fictional fixtures and the fake LM.
+`workshops/prompt-evolution-lab`). It walks one person through import, a production draft of
+the real import (and its refusal by the learning paths), conversion, gates, drafting, review
+and replay, using a simulated second operator, the fictional fixtures and the fake LM. The demo
+has no Phase 4 segment; run the Phase 4 commands below in a normal home.
 
 1. Read the [proposal](PROPOSAL.md), especially import contracts, consent, replay, and data tiers.
 2. Fill the [planning prompt](../../workshops/prompt-evolution-lab/prompts/planning-agent.md)
@@ -166,7 +180,7 @@ in the delivered workflow. It does not require the fictional personas or a mail 
 No existing PersonaDesk permissions are changed: ReplyOps registers only when a profile's
 plugin settings opt in.
 
-## What runs today (Phases 1-3)
+## What runs today (Phases 1-4)
 
 Code lives in `workshops/prompt-evolution-lab` (package `replyops`, standard library only
 except the lazily imported Phase 2 DSPy worker and Phase 3 Faker/Presidio, with its own
@@ -192,9 +206,28 @@ legacy fixture jobs keep their single-draft lifecycle.
   declared synthetic. A different authorized operator approves the exact records digest,
   which creates an immutable snapshot outside the private store.
 - **Fake draft** (Phase 1 baseline, kept as the fallback): a deterministic offline drafter
-  writes an unsent draft for one approved synthetic thread into the PersonaDesk
-  job/draft/review ledger. Real, quarantined, unapproved or modified data is refused with an
-  explicit code. Nothing is sent.
+  writes an unsent draft for one thread into the PersonaDesk job/draft/review ledger, from an
+  approved synthetic snapshot or (production mode, below) a real import. Unapproved,
+  withdrawn, sealed-test or modified data is refused with an explicit code. Nothing is sent.
+- **Production mode (two modes, owner decision 2026-12-05)**: `draft` and `fake-draft` accept
+  a real import of the account (default or explicitly real, held in the private store) and
+  draft from its private records with the same point-in-time context, citation checks,
+  revisions and hash-bound reviews. The job has `source_type: replyops_real_import` and its
+  receipts and writer record say `input_class: real`, `mode: production` (synthetic jobs say
+  `synthetic`/`synthetic`). Still refused: a declared-synthetic import awaiting its second
+  operator and an unapproved conversion (`SYNTHETIC_DATA_NOT_READY`: learning-path artifacts;
+  draft the real import itself instead), a withdrawn import (`SOURCE_WITHDRAWN`), a purged
+  one (`UNKNOWN_HANDLE`), and sealed-test snapshots (`SEALED_TEST_RESTRICTED`). The account
+  operator may approve a production draft alone (the two-operator rule applies to
+  learning-material approvals: synthetic declarations, conversions, synthetic corrections,
+  releases). A correction of a production draft is always real (`--declare synthetic` is
+  refused with `REAL_DRAFT_CORRECTION`); even a generic correction converted from it stays
+  out of `synthetic_feedback`, which takes only corrections of drafts of learning-eligible
+  synthetic snapshots. Purging the real import blanks its production drafts
+  (`SOURCE_REVOKED`). The drafting LM is a pluggable setting (`--lm`, registry
+  `dspy_program.LM_FACTORIES`); only the offline fake LM is registered, and each draft records
+  the LM ID and `network` honestly. The PersonaDesk job store gained migration 2 for the new
+  source type; legacy fixture jobs are unchanged.
 
 Phase 2 adds, still offline:
 
@@ -218,7 +251,7 @@ Phase 2 adds, still offline:
   call: at once if this process started it, otherwise only after 15 minutes without progress
   (a saved draft moves it to review; otherwise it is failed and retried). PersonaDesk
   `reconcile` refuses ReplyOps jobs.
-- **Revise, review, history**: every revision is retained. `revise` must name the latest
+- **Revise, review, history** (both modes): every revision is retained. `revise` must name the latest
   revision's hash (optimistic concurrency); a stale or unknown hash is rejected, never merged.
   `review` approves or rejects exactly the presented hash; a later revision re-opens the job,
   so an earlier approval no longer applies (`approval_valid` in receipts). An approval also
@@ -321,7 +354,77 @@ Phase 3 adds, still offline (no LM in conversion; the fake LM in replay):
   and writer records blanked, and report `snapshot_integrity: SNAPSHOT_MISSING`. Withdrawing a
   converted dataset marks its conversion `withdrawn` and deletes its replay runs.
 
-Hands-on: [WALKTHROUGH.md](WALKTHROUGH.md) runs all of the above as `replyops demo`, a
+Phase 4 adds, still offline (fake program LM and fake reflection proposer; operator-only
+commands, no new model-callable tool):
+
+- **Learning consent**: `optimize`, `evaluate`, `release-candidate` and `promote` refuse
+  with `LEARNING_CONSENT_REQUIRED` unless the account has `"learning_consent": true` in
+  `config/accounts.json` (part of the pinned config, so setting it needs `config-pin`). The
+  shipped config does not set it.
+- **Bounded optimization job** (`optimize [--max-metric-calls N] [--max-reflection-calls N]
+  [--max-seconds N] [--seed N]`): runs `dspy.GEPA` from the pinned DSPy 3.5.0 (`gepa` 0.1.4
+  in `uv.lock`) on one learning component, the writer instructions: a component selector
+  that always returns `write`, merge off, a proposer that refuses other components, and a
+  post-check that the planner instructions are unchanged (`ONE_COMPONENT_VIOLATION`).
+  Training and validation material come only from `conversion.learning_examples` (the same
+  selection as `learning_cases`) and themes from `corrections.synthetic_feedback`. The
+  program LM is the offline fake LM (an injected LM must declare `network = False`), and
+  reflection is a deterministic proposer passed as `dspy.GEPA(instruction_proposer=...)`
+  that appends one sentence from a fixed, seeded set (no reflection LM is constructed). The
+  fake LM ignores instructions, so GEPA keeps the baseline: the run proves the machinery,
+  nothing about quality. Budget defaults are the smoke tier (100 rollouts, 3 reflection
+  calls, 900 s; at most 1,000 / 20 / 10,800 s): `max_metric_calls` is GEPA's budget and a
+  hard gate in front of every rollout (program LM calls never exceed twice it); a GEPA stop
+  callback ends the run before an iteration could cross a cap; a refused rollout or a passed
+  deadline makes the job `incomplete`. The job row (seed, budget, learning-set digest, base
+  program digest and release) and worst-case cost reservations are committed before the first
+  LM call; the result records usage, GEPA statistics, the proposals and the candidate's
+  instruction diff (instruction text only, no data). A crash leaves `running`, which becomes
+  `aborted` once the deadline plus 60 s passes; only `completed` jobs can be evaluated or
+  released. Native GEPA resume is not used (no `log_dir`); a rerun is a new job.
+- **Metric** (`replyops.rubric/1`, frozen outside GEPA's write scope): hard failures score 0
+  (a prohibited claim for the scenario, or no valid program output); otherwise
+  `0.40*grounding + 0.30*task_completion + 0.20*style_fit + 0.10*clarity` from anchored 0-4
+  keyword/length rules against the case rubric and the hidden synthetic reference, with GEPA
+  feedback text of codes and anchors only. It is a deterministic stand-in, not a calibrated
+  judge.
+- **Independent evaluation** (`evaluate <job> --dataset <sealed-test dataset>`): a different
+  operator than the job's (`EVALUATOR_NOT_INDEPENDENT`) runs the frozen candidate and the
+  job's frozen baseline on an approved sealed-test conversion only (`NOT_SEALED_TEST`); the
+  evaluator module never imports the optimizer. A `sealed_exposures` row (`purpose:
+  evaluation`) is committed before any sealed case reaches an LM. Both programs run per case
+  in seeded random order with fresh LMs; hidden references are read afterwards and prompts
+  are checked for hindsight leaks. The report (handles, digests, codes, numbers) has
+  denominators, wins/losses/ties, a 10,000-resample seeded paired bootstrap 95% interval and
+  the PROPOSAL.md section 9 rule: **retain** only if the holdout is fresh (no earlier
+  exposure of that snapshot), the scorer is the frozen rubric, no case newly fails a hard
+  gate, the gain is > 0 and the interval's lower bound is > 0; otherwise **reject**. With
+  the fake LM the decision is `reject` (no evidence).
+- **Releases** (`release-candidate <job> --evaluation <evl>`, `promote <rel>`, `rollback`,
+  `revoke-release <rel>`, `releases`): a completed job's frozen program becomes a PersonaDesk
+  release with an explicit `dspy_program` component kind (artifact path and digest,
+  program ID and version, learning component, synthetic lineage) and the evaluation report
+  bound by digest. `created_by` is the job's recorded operator, not the caller; the creator
+  cannot promote (`CREATOR_CANNOT_APPROVE`); promotion needs a `retain` evaluation whose
+  stored report still matches its digest (`EVALUATION_NOT_PASSED`,
+  `EVALUATION_REPORT_CHANGED`), and PersonaDesk re-checks the component checksum and that the
+  report is an independent ReplyOps evaluation of that exact program. Rollback uses the
+  PersonaDesk history stack (never re-activates a rolled-back release); revocation is
+  write-once and skipped by rollback and promotion; revoking the active release falls back to
+  the previous non-revoked one or to the shipped baseline. Every action is audited (registry
+  audit table and the release registry's `AUDIT.jsonl`). Releases live under
+  `<REPLYOPS_HOME>/artifacts/releases/<account>/`, program artifacts under `programs/`,
+  evaluation reports under `evaluations/`.
+- **Drafter**: `draft` runs the active released program (or the shipped baseline) and records
+  `program_release` and `program_digest` in the writer record and the job's `release_id`. An
+  active release that fails its integrity check (`RELEASE_INTEGRITY_FAILED`), does not match
+  the drafting program (`RELEASE_INCOMPATIBLE`), or was learned from a snapshot since purged
+  or withdrawn (`RELEASE_SUSPENDED`) stops drafting until an operator rolls back or revokes
+  it; it never silently falls back.
+- **Cost ledger**: reservations before dispatch and usage after, per role (student,
+  reflection, evaluator); with the fakes every row has zero tokens and USD but counted calls.
+
+Hands-on: [WALKTHROUGH.md](WALKTHROUGH.md) runs Phases 1-3 as `replyops demo`, a
 scripted single-user walkthrough in a fresh, git-ignored demo home (`artifacts/demo/`) with a
 simulated second operator. The demo registry is flagged: outside the demo it is read-only, and
 its simulated approvals are never trusted.
@@ -363,6 +466,21 @@ uv run replyops --profile ro-demo convert <dataset> --scope development
 uv run replyops --profile ro-demo gates <conversion>
 uv run replyops --profile ro-demo approve-conversion <conversion> --confirm-digest <records_digest>   # second operator
 uv run replyops --profile ro-demo replay <converted-dataset>
+```
+
+Phase 4 from the same folder, after `learning_consent: true` and `config-pin` (`alice`
+optimizes; `bob`, a different operator, converts the sealed test scope after `alice`'s
+development conversion and evaluates; `dave` approves the sealed conversion):
+
+```powershell
+uv run replyops --profile ro-demo convert <dataset> --scope sealed_test                         # bob
+uv run replyops --profile ro-demo approve-conversion <conversion> --confirm-digest <digest>     # dave
+uv run replyops --profile ro-demo optimize                                                      # alice
+uv run replyops --profile ro-demo opt-status <job>
+uv run replyops --profile ro-demo evaluate <job> --dataset <sealed-dataset>                     # bob
+uv run replyops --profile ro-demo release-candidate <job> --evaluation <evaluation>
+uv run replyops --profile ro-demo promote <release>       # refused with the fake LM: reject
+uv run replyops --profile ro-demo releases
 ```
 
 `draft` and `replay` need DSPy, and `convert` needs Faker and Presidio with the spaCy model, so
@@ -484,7 +602,7 @@ recognizers, which can fetch a public-suffix list, are not registered).
   leak).
 - **Sealed test data.** A sealed-test snapshot is never drafted, shown, revised, reviewed or
   corrected (`SEALED_TEST_RESTRICTED`, also for jobs created before this rule); only
-  `replay --sealed-evaluation` reads it, and it writes a `sealed_exposures` row (and audit
+  `replay --sealed-evaluation` and the Phase 4 `evaluate` read it, and it writes a `sealed_exposures` row (and audit
   entry) *before* the first sealed case reaches the LM, finalized as `completed`,
   `hindsight_leak` or `aborted`. Operators who ran or approved a development conversion of
   an import sharing a thread see only counts for the sealed conversion, and the development
@@ -518,9 +636,27 @@ recognizers, which can fetch a public-suffix list, are not registered).
   also depends on earlier splits of the same account (lineage index). A new registry has a
   new secret and therefore different fictional worlds.
 
+- **Phase 4 is machinery, not evidence.** The fake program LM ignores instructions and the
+  fake reflection proposer only appends fixed sentences, so a candidate cannot improve and
+  the evaluator rejects. The rubric is keyword/length heuristics, not a calibrated judge
+  (PROPOSAL.md section 5 requires calibration before a model judge controls optimization).
+  The fixtures give a handful of cases (`below_smoke_size: true`); one sealed case makes the
+  bootstrap interval degenerate. The evaluator's independence and "creator cannot approve"
+  rest on the OS-account identity (see Operator identity). Release manifests and pointers
+  live in files the owning OS user can edit; PersonaDesk checks their hashes, not a
+  signature. Corrections of production drafts never become learning material, even after
+  `convert-correction` (stricter than strictly needed; tying them to a synthetic case is not
+  implemented).
+- **Production mode reads the private store.** Drafting a real import reads its private
+  records (digest-checked) and stores the draft body and evidence in the PersonaDesk ledger,
+  like any draft; a purge blanks them there (`SOURCE_REVOKED`), but copies elsewhere (another
+  `--state-db`, backups) are not touched. The model-callable tools still return metadata
+  only.
+
 Not yet implemented: any real or hosted model call (including the Phase 2 approved-model
-smoke), the optional DSPy/local-model scenario generator, multiple variants per family,
-current-policy replay mode, GEPA, Portal views, and any mailbox access.
+smoke and a real reflection LM), the optional DSPy/local-model scenario generator, multiple
+variants per family, current-policy replay mode, evaluator calibration, Portal views, and any
+mailbox access or sending.
 
 ## Registration check
 

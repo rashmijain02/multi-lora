@@ -7,7 +7,14 @@ conversion, its gates and synthetic replay run offline as operator-only `replyop
 (no new model-callable tool; the existing status tool reports conversion counts); their exit
 evidence (planted leaks and forged declarations blocked, isolated sealed-test conversion, no
 raw-store read while drafting or replaying) is offline tests, and the new commands were not
-run through a real Hermes install. Phases 4-5 below remain design.
+run through a real Hermes install. Phase 4 (bounded `dspy.GEPA` job on the writer
+instructions, independent sealed-test evaluator, explicit `dspy_program` release component,
+revocation and audited rollback) runs offline as operator-only `replyops` commands with a fake
+program LM and a fake reflection proposer: its exit evidence is offline tests of the gates
+(consent, budget, crash, one component, evaluator separation, exposure before LM calls, the
+decision rule both ways, creator cannot approve, evaluation digest bound to promotion, rollback
+and revocation, legacy releases unchanged); it proves the machinery only, no quality claim, and
+the commands were not run through a real Hermes install. Phase 5 below remains design.
 **Decision:** Hermes is the agent harness from the first vertical slice. Extend PersonaDesk,
 not a standalone ReplyOps orchestrator that acquires a Hermes adapter at the end.
 DSPy is the typed model program and GEPA is a bounded optimizer behind trusted tools;
@@ -16,14 +23,19 @@ neither is a second autonomous agent framework.
 Users still bring their own CSV/JSON/JSONL files and account mappings. They do not have to
 be one of the workshop's fictional personas or run a mail server. The library layer remains
 directly testable without an agent; that does not make Hermes optional in the delivered workflow.
-All inputs default to real and must be converted before downstream use. Only an authorized
+All inputs default to real and must be converted before any learning use. Only an authorized
 explicit "already synthetic" declaration skips regeneration, never the validation/approval gates.
-Phase 1 (import, declaration, approval, fake draft) is implemented; later phases are design.
+Phases 1-4 are implemented offline (see the status above); Phase 5 is design.
 
-Scope of the core design: drafts are produced only for approved synthetic counterparts of
-imported mail. Drafting replies to real incoming mail, projecting drafts into a real mailbox,
-and shadow/canary runs on live traffic require a separate future real-mail drafting design
-and are out of scope for phases 0-5.
+Scope of the core design. Two modes (owner decision 2026-12-05): **production drafting** may
+use the account's real imported mail directly with any configured model (local or hosted; this
+repository wires only the offline fake LM) and needs no extra consent step; drafts stay unsent
+and human-reviewed. **Learning** (training, optimization, evaluation, replay datasets,
+feedback) always goes through the default-real -> conversion -> approved-synthetic guardrails
+unless input is explicitly declared synthetic and approved, and nothing drafted from real mail
+(nor its revisions or corrections) is learning material. Projecting drafts into a real mailbox
+(a connector), shadow/canary runs on live traffic and any sending require a separate future
+design and are out of scope for phases 0-5.
 
 ## 1. What we reuse, and what is not already solved
 
@@ -37,7 +49,7 @@ that a new ReplyOps integration has passed tests.
 | [Tool guards](../../workshops/personal-agent-multilora/hermes_plugin/tools.py) | Handler-side authorization and hook checks only | Not reused: truncation that returns `ok: true` plus a preview (`tools.py:61-66`), exception-text errors (`tools.py:87`), and body-returning tools (`pd_read_fixture`, `pd_draft_reply`, `mail_get*`); ReplyOps profiles must not be granted them. Exact ReplyOps grants and structured redacted receipts; `extra_allowed_tools` is plugin-wide (every bound profile), so never add ReplyOps tools to it; no generic shell bypass |
 | [Store](../../workshops/personal-agent-multilora/hermes_plugin/store.py) | Profile-scoped `plugin_db("personadesk")`, durable jobs/drafts/reviews, native Hermes session references | Versioned source-reference and dataset/job migrations; preserve legacy fixture jobs and drafts |
 | [Feedback](../../workshops/personal-agent-multilora/hermes_plugin/feedback.py) | Explicit learning consent, development-only selection, rejected-without-edit exclusion | Do not use the existing export output (raw body/target to `artifacts/feedback/`, `feedback.py:47-49`); raw corrections go only to the private conversion store, and split eligibility comes from the source-family split manifest, not the fixture `split` field |
-| [Releases](../../workshops/personal-agent-multilora/hermes_plugin/releases.py) | Immutable component/report hashes, creator/approver check, active pointer, rollback; a filesystem registry (`artifacts/releases`) separate from the job/draft/review store | Current component kinds are memory/skills/adapter, not DSPy programs; add explicit versioned prompt-program support and synthetic lineage without disguising a prompt as a skill. The guard compares a caller-supplied `created_by` string with the OS user (`releases.py:136-137`) and no CLI creates candidates: bind `created_by` to the authenticated worker identity through a candidate-creation path the worker cannot spoof |
+| [Releases](../../workshops/personal-agent-multilora/hermes_plugin/releases.py) | Immutable component/report hashes, creator/approver check, active pointer, rollback; a filesystem registry (`artifacts/releases`) separate from the job/draft/review store | Current component kinds are memory/skills/adapter, not DSPy programs; add explicit versioned prompt-program support and synthetic lineage without disguising a prompt as a skill. The guard compares a caller-supplied `created_by` string with the OS user (`releases.py:136-137`) and no CLI creates candidates: bind `created_by` to the authenticated worker identity through a candidate-creation path the worker cannot spoof. Phase 4 (offline): an explicit `dspy_program` kind with an independent-evaluation check (`program_release_checks.py`), write-once revocation that rollback and promotion skip, an `AUDIT.jsonl` of promote/rollback/revoke, and ReplyOps binds `created_by` to the optimization job's recorded operator (OS-account identity, not a per-operator credential) |
 | [PersonaDesk Portal](../persona-portal/README.md) | Single-profile read-only sidecar and Hermes WebUI Workbench extension | Extension code lives in the hermes-webui fork (branch `personadesk-portal`); pin and verify the branch/commit before Phase 5. Add synthetic/replay/learning read views first; existing UI does not approve or edit |
 | [Simulated-corporation loop](../personal-agent-multilora/SIMULATED_CORP_GUIDE.md#5-the-hill-climbing-loop) | Baseline, one-variable change, replay, review, rollback | Replace direct learning from real corrections with mandatory synthetic-first preparation |
 
@@ -76,8 +88,10 @@ Default Hermes controller context contains opaque handles and status only. Raw e
 raw corrections, source mappings and conversion-review content are not returned by tools.
 The trusted operator CLI/local conversion view can inspect source material under explicit
 authority; it must not echo it through Hermes chat or model history.
-Drafting/review/evaluation downstream uses approved synthetic counterparts only.
-Local inference is not an exception, and consent alone cannot bypass conversion.
+Replay, feedback, optimization and evaluation use approved synthetic counterparts only;
+local inference is not an exception, and consent alone cannot bypass conversion. Production
+drafting (operator CLI) may read a real import of the account directly; its drafts and their
+corrections never enter a learning path.
 
 Keep the DSPy/GEPA dependency environment separate from the existing Hermes environment.
 Handlers dispatch only fixed, typed operations to local workers, with validated handles,

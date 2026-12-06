@@ -51,7 +51,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .drafter import job_snapshot_id, owned_job, scrub_revoked_drafts
+from .drafter import SOURCE_TYPE_REAL, job_snapshot_id, owned_job, scrub_revoked_drafts
 from .errors import ReplyOpsError
 from .records import canonical_json, digest_json, normalize_text, sha256_bytes
 from .registry import Workspace, atomic_write, now
@@ -96,6 +96,10 @@ def submit_correction(
         return ReplyOpsError(code, message)
 
     declared = parse_declaration(declare)
+    if declared == "synthetic" and job.get("source_type") == SOURCE_TYPE_REAL:
+        raise deny("REAL_DRAFT_CORRECTION",
+                   "A correction of a production draft of real mail is real: it is quarantined "
+                   "and can reach learning only through conversion (convert-correction).")
     if reason_code not in REASON_CODES:
         raise deny("UNKNOWN_REASON_CODE", f"reason_code must be one of {list(REASON_CODES)}.")
     if not any(d["artifact_hash"] == draft_hash for d in store.drafts(job_id)):
@@ -339,6 +343,8 @@ def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
             raise deny("PURGE_UNCONFIRMED", "Purge must confirm the import's file digest.")
         targets = [ws.private_records_path(account_id, handle).parent]
         statements = _derived_import_statements(ws, account_id, handle, targets)
+        # Production drafts of this real import (source_ref "<import>#...") are blanked too.
+        statements.append(_revoke_statement(account_id, handle))
         if item["class_source"] == "converted":  # a withdrawn converted dataset
             statements += _converted_output_statements(ws, account_id, handle, targets)
         statements += [(f"DELETE FROM {table} WHERE import_id = ?", (handle,))

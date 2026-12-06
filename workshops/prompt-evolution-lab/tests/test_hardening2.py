@@ -544,7 +544,7 @@ def test_withdrawn_synthetic_import_leaves_drafting_and_joins_real_history(ws, s
     with pytest.raises(ReplyOpsError) as err:
         drafter.draft_thread(ws, store, principal="alice", account_id=DEMO,
                              dataset_id=approved["dataset_id"], thread_id=THREAD_ROOT)
-    assert err.value.code == "REAL_INPUT_QUARANTINED"
+    assert err.value.code == "SOURCE_WITHDRAWN"  # was REAL_INPUT_QUARANTINED (two modes)
     receipt = drafter.job_receipt(store, store.get_job(job["job_id"]), ws)
     assert receipt["snapshot_integrity"] == "SNAPSHOT_MISSING"
     refused_as_overlap(ws, csv_bytes(_variant("trailing-space")))

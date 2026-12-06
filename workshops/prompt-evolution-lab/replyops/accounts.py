@@ -34,6 +34,10 @@ class Account:
     # fictional repository fixtures. Only such accounts may convert real/default input until
     # per-operator credentials exist (owner decision 2026-12-05). Part of the pinned config.
     fictional_demo: bool = False
+    # ``"learning_consent": true`` in accounts.json: the account owner agreed that approved
+    # synthetic learning material may be used to optimize and release a drafting program
+    # (Phase 4). Absent or false refuses every learning command. Part of the pinned config.
+    learning_consent: bool = False
 
 
 @dataclass(frozen=True)
@@ -99,7 +103,10 @@ def accounts_from_raw(raw: Any) -> Accounts:
         demo = item.get("fictional_demo", False)
         if not isinstance(demo, bool):
             raise ValueError(f"fictional_demo for {account_id} must be true or false.")
-        accounts[account_id] = Account(account_id, profile, owned, tools, demo)
+        consent = item.get("learning_consent", False)
+        if not isinstance(consent, bool):
+            raise ValueError(f"learning_consent for {account_id} must be true or false.")
+        accounts[account_id] = Account(account_id, profile, owned, tools, demo, consent)
     return Accounts(version=str(raw["version"]), accounts=accounts,
                     named_profiles=frozenset(named))
 

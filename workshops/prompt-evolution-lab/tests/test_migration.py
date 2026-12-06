@@ -59,7 +59,7 @@ def test_migration_runs_once_and_is_recorded(tmp_path):
     open_store(path).conn.close()
     store = open_store(path)
     rows = store.conn.execute("SELECT version, description FROM schema_migrations").fetchall()
-    assert [r[0] for r in rows] == [1]
+    assert [r[0] for r in rows] == [1, 2]  # 2: ReplyOps production drafts of real imports
     store.conn.close()
 
 

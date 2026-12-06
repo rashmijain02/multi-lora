@@ -12,6 +12,10 @@ concurrent openers serialize and a failed step leaves the previous version intac
 Version 1 makes a job's source explicit. Legacy jobs keep ``fixture_id`` and become
 ``source_type = 'fixture'``; ReplyOps jobs reference an approved synthetic snapshot through
 ``source_ref``/``source_digest`` with ``fixture_id`` NULL (no invented fixture IDs).
+
+Version 2 adds ``source_type = 'replyops_real_import'``: a ReplyOps production draft of a real
+import (owner decision 2026-12-05: production drafting may use real mail; learning paths stay
+synthetic-guarded). Same shape as a snapshot job; legacy fixture jobs are copied unchanged.
 """
 
 from __future__ import annotations
@@ -22,7 +26,9 @@ from datetime import UTC, datetime
 
 SOURCE_FIXTURE = "fixture"
 SOURCE_REPLYOPS_SNAPSHOT = "replyops_snapshot"
-SOURCE_TYPES = (SOURCE_FIXTURE, SOURCE_REPLYOPS_SNAPSHOT)
+SOURCE_REPLYOPS_REAL = "replyops_real_import"
+REPLYOPS_SOURCES = (SOURCE_REPLYOPS_SNAPSHOT, SOURCE_REPLYOPS_REAL)
+SOURCE_TYPES = (SOURCE_FIXTURE, *REPLYOPS_SOURCES)
 
 _HISTORY = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -66,6 +72,19 @@ CREATE TABLE jobs_v1 (
 """
 
 
+_JOBS_V2 = _JOBS_V1.replace("jobs_v1", "jobs_v2").replace(
+    f"OR (source_type = '{SOURCE_REPLYOPS_SNAPSHOT}' AND",
+    f"OR (source_type IN ('{SOURCE_REPLYOPS_SNAPSHOT}', '{SOURCE_REPLYOPS_REAL}') AND")
+_V1_COLUMNS = _LEGACY_JOB_COLUMNS + ", source_type, source_ref, source_digest"
+
+
+def _v2_real_import_jobs(conn: sqlite3.Connection) -> None:
+    conn.execute(_JOBS_V2)
+    conn.execute(f"INSERT INTO jobs_v2 ({_V1_COLUMNS}) SELECT {_V1_COLUMNS} FROM jobs")
+    conn.execute("DROP TABLE jobs")
+    conn.execute("ALTER TABLE jobs_v2 RENAME TO jobs")
+
+
 def _v1_job_source_reference(conn: sqlite3.Connection) -> None:
     conn.execute(_JOBS_V1)
     conn.execute(
@@ -79,6 +98,8 @@ def _v1_job_source_reference(conn: sqlite3.Connection) -> None:
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "jobs.source_type/source_ref/source_digest; fixture_id nullable for snapshot jobs",
      _v1_job_source_reference),
+    (2, "jobs.source_type 'replyops_real_import' for ReplyOps production drafts of real mail",
+     _v2_real_import_jobs),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
