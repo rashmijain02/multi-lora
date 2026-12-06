@@ -584,3 +584,51 @@ def test_triage_eval_view_with_and_without_labels(ws, store, home, tmp_path):
         srv2.shutdown()
         srv2.server_close()
 
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_conversion_detail_shows_spec_fictional_gates_and_source_and_blocks_sealed(
+        home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+        convs = {
+            r["scope"]: r["conversion_id"]
+            for r in lws.conn.execute("SELECT conversion_id, scope FROM conversions").fetchall()
+        }
+    finally:
+        lws.close()
+    sealed_bodies = [
+        json.loads(x)["body_text"]
+        for p in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/messages.jsonl")
+        for x in p.read_text(encoding="utf-8").splitlines() if x
+    ]
+    assert sealed_bodies
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        before = snapshot_files(home)
+        status, dev_view, headers, _ = call(
+            srv, f"/v1/learning/conversions/{convs['development']}")
+        assert status == 200 and headers["Cache-Control"] == "no-store"
+        assert dev_view["available"] is True and dev_view["scope"] == "development"
+        assert dev_view["cases"]
+        c0 = dev_view["cases"][0]
+        assert c0["spec"] and c0["fictional_thread"] and c0["gate_outcome"] == "accepted"
+        assert c0["source_thread"] and c0["source_thread"][0]["body"]
+        assert snapshot_files(home) == before  # strictly read-only
+
+        status, sealed_view, _, raw = call(
+            srv, f"/v1/learning/conversions/{convs['sealed_test']}")
+        assert status == 200 and sealed_view["available"] is False
+        assert sealed_view["code"] == "SEALED_TEST_RESTRICTED"
+        text = raw.decode("utf-8")
+        for needle in sealed_bodies:
+            assert needle not in text
+        assert call(srv, "/v1/learning/conversions/conv-000000000000")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+

@@ -77,6 +77,7 @@ JOB_ID_RE = re.compile(r"^job-[0-9a-f]{12}$")
 IMPORT_ID_RE = re.compile(r"^imp-[0-9a-f]{12}$")
 SNAPSHOT_ID_RE = re.compile(r"^snap-[0-9a-f]{12}$")
 REPLAY_ID_RE = re.compile(r"^rpl-[0-9a-f]{12}$")
+CONVERSION_ID_RE = re.compile(r"^conv-[0-9a-f]{12}$")
 PREVIEW_CHARS = 140
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 8767  # must match the replyops origin in the WebUI manifests
@@ -548,6 +549,132 @@ class ReplyOpsData:
             " conversion_id LIMIT ?", (self.account_id, LIST_LIMIT)).fetchall()
         return [conversion_view(self.ws, dict(r)) for r in rows]  # codes and counts only
 
+    def conversion_detail(self, conversion_id: str) -> dict[str, Any]:
+        """Per-case conversion view: abstract spec, generated fictional thread, gate results,
+        and (read-only, same account, owner's own real import only) the real source thread.
+        Sealed-test conversions are always refused."""
+        from . import conversion as conv_mod
+        from .drafter import resolve_snapshot, sealed_test_import
+        from .records import digest_json
+        from .splits import LEARNING_SPLITS, family_handle, group_families
+
+        if not CONVERSION_ID_RE.match(conversion_id):
+            raise NotFound("unknown conversion")
+        row = self.ws.conn.execute(
+            "SELECT * FROM conversions WHERE conversion_id = ? AND account_id = ?",
+            (conversion_id, self.account_id)).fetchone()
+        if row is None:
+            raise NotFound("unknown conversion")
+        row = dict(row)
+        out_id = row.get("output_import_id")
+        if row["scope"] != "development" or (out_id and sealed_test_import(self.ws, out_id)):
+            return {"conversion_id": conversion_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        if not row.get("report"):
+            return {"conversion_id": conversion_id, "available": False, "code": "REPORT_MISSING"}
+        try:
+            report = json.loads(row["report"])
+        except ValueError:
+            return {"conversion_id": conversion_id, "available": False,
+                    "code": "REPORT_INTEGRITY_FAILED"}
+        if row.get("report_digest") and digest_json(report) != row["report_digest"]:
+            return {"conversion_id": conversion_id, "available": False,
+                    "code": "REPORT_INTEGRITY_FAILED"}
+
+        # Load generated fictional messages and case records (approved snapshot or candidate)
+        gen_records: list[Any] = []
+        case_meta: dict[str, dict[str, Any]] = {}
+        if out_id:
+            try:
+                if row["status"] == "approved":
+                    snap = resolve_snapshot(self.ws, self.account_id, out_id, allow_sealed=False)
+                    gen_records = list(snap.records)
+                    raw_cases = conv_mod.load_snapshot_extra(
+                        self.ws, snap, "cases.jsonl", "cases_digest")
+                    for line in raw_cases.decode("utf-8").splitlines():
+                        if line.strip():
+                            c = json.loads(line)
+                            case_meta[c["case_id"]] = c
+                else:
+                    out_item = self.ws.get_import(out_id, self.account_id)
+                    gen_records = list(self.ws.read_private_records(out_item))
+                    cpath = self.ws.private_import_file(self.account_id, out_id, "cases.jsonl")
+                    if cpath.is_file():
+                        for line in cpath.read_text(encoding="utf-8").splitlines():
+                            if line.strip():
+                                c = json.loads(line)
+                                case_meta[c["case_id"]] = c
+            except (ReplyOpsError, OSError, ValueError):
+                gen_records = []
+
+        gen_by_thread: dict[str, list[dict[str, Any]]] = {}
+        for m in sorted(gen_records, key=lambda r: (r.sent_at, r.message_id)):
+            gen_by_thread.setdefault(m.thread_id, []).append({
+                "message_id": m.message_id, "sent_at": m.sent_at, "direction": m.direction,
+                "from": m.from_addr, "to": list(m.to), "cc": list(m.cc),
+                "subject": m.subject, "body": m.body_text,
+            })
+
+        # Optional read-only real source thread (owner's own real import in same account)
+        source_by_family: dict[str, list[dict[str, Any]]] = {}
+        src_id = row.get("source_import_id")
+        if src_id:
+            try:
+                src_item = self.ws.get_import(src_id, self.account_id)
+                key_path = self.ws.private_import_file(self.account_id, "keys", "family.key")
+                can_read_key = (
+                    conv_mod.account_secret is not conv_mod.stored_account_secret
+                    or key_path.is_file()
+                )
+                if src_item.get("input_class") == "real" and can_read_key:
+                    src_records = self.ws.read_private_records(src_item)
+                    fkey = conv_mod.family_key(self.ws, self.account_id,
+                                               src_item["records_digest"])
+                    by_tid: dict[str, list[Any]] = {}
+                    for m in src_records:
+                        by_tid.setdefault(m.thread_id, []).append(m)
+                    for thread_ids in group_families(src_records):
+                        fmsgs = [m for tid in thread_ids for m in by_tid.get(tid, ())]
+                        fmsgs.sort(key=lambda r: (r.sent_at, r.message_id))
+                        source_by_family[family_handle(fkey, thread_ids)] = [{
+                            "message_id": m.message_id, "sent_at": m.sent_at,
+                            "direction": m.direction, "from": m.from_addr,
+                            "to": list(m.to), "cc": list(m.cc),
+                            "subject": m.subject, "body": m.body_text,
+                        } for m in fmsgs]
+            except (ReplyOpsError, OSError, ValueError):
+                source_by_family = {}
+
+        outcomes = {f["family"]: f for f in report.get("family_outcomes") or []}
+        cases_out = []
+        for entry in report.get("cases") or []:
+            if entry.get("split") not in LEARNING_SPLITS:
+                continue
+            fam_id = entry["family"]
+            full = case_meta.get(entry["case_id"]) or {}
+            tid = full.get("thread_id")
+            fo = outcomes.get(fam_id) or {}
+            cases_out.append({
+                "case_id": entry["case_id"], "family": fam_id, "split": entry["split"],
+                "attempt": entry.get("attempt"),
+                "spec": entry.get("scenario") or full.get("scenario") or {},
+                "gate_outcome": fo.get("outcome", "accepted"),
+                "gate_attempts": fo.get("attempts", entry.get("attempt")),
+                "gate_codes": list(fo.get("codes") or []),
+                "fictional_thread": gen_by_thread.get(tid, []) if tid else [],
+                "source_thread": source_by_family.get(fam_id),
+            })
+        return {
+            "conversion_id": conversion_id, "available": True, "scope": row["scope"],
+            "status": row["status"], "source_dataset_id": src_id,
+            "output_dataset_id": out_id, "gates": report.get("gates"),
+            "budget": report.get("budget"), "complete": bool(report.get("complete")),
+            "source_available": bool(source_by_family), "cases": cases_out,
+            "note": "Read-only conversion view. Real source threads appear only for the "
+                    "owner's own real imports in this account; sealed-test conversions stay "
+                    "hidden.",
+        }
+
     def snapshots(self) -> list[dict[str, Any]]:
         from .conversion import learning_eligible_snapshot
         from .drafter import sealed_test_import
@@ -874,6 +1001,7 @@ JOB_ROUTE = re.compile(r"^/v1/jobs/([^/]+)(/context)?$")
 IMPORT_MESSAGES_ROUTE = re.compile(r"^/v1/imports/([^/]+)/messages$")
 SNAPSHOT_MESSAGES_ROUTE = re.compile(r"^/v1/learning/snapshots/([^/]+)/messages$")
 REPLAY_DETAIL_ROUTE = re.compile(r"^/v1/learning/replays/([^/]+)$")
+CONVERSION_DETAIL_ROUTE = re.compile(r"^/v1/learning/conversions/([^/]+)$")
 
 
 class SidecarHandler(BaseHTTPRequestHandler):
@@ -953,7 +1081,9 @@ class SidecarHandler(BaseHTTPRequestHandler):
         imp_match = IMPORT_MESSAGES_ROUTE.match(path)
         snap_match = SNAPSHOT_MESSAGES_ROUTE.match(path)
         rpl_match = REPLAY_DETAIL_ROUTE.match(path)
-        if path not in ROUTES and not (job_match or imp_match or snap_match or rpl_match):
+        conv_match = CONVERSION_DETAIL_ROUTE.match(path)
+        if path not in ROUTES and not (job_match or imp_match or snap_match or rpl_match
+                                       or conv_match):
             return HTTPStatus.NOT_FOUND, {"error": "unknown route"}
         with self._data() as data:
             base = {"account_id": data.account_id, "read_only": True}
@@ -967,6 +1097,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
                 return HTTPStatus.OK, {**base, **data.snapshot_messages(snap_match.group(1))}
             if rpl_match:
                 return HTTPStatus.OK, {**base, **data.replay_detail(rpl_match.group(1))}
+            if conv_match:
+                return HTTPStatus.OK, {**base, **data.conversion_detail(conv_match.group(1))}
             key, route = ROUTES[path]
             return HTTPStatus.OK, {**base, key: route(data)}
 
