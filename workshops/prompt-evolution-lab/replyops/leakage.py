@@ -18,14 +18,21 @@ records it was derived from and return reason codes and counts only, never the m
 * **Distinctiveness**: a source token that is neither common English/email vocabulary nor part
   of the original template vocabulary must not reappear (``RARE_SOURCE_TOKEN``).
 
-All of this is heuristic string matching, not an anonymity guarantee: a unique paraphrase can
-evade it, which is why every converted case also needs operator review and approval.
-Standard library only.
+Before any comparison, source and output text are put in one canonical form
+(:func:`canonical_text`): NFKC (fullwidth and other compatibility forms), default-ignorable
+characters removed (zero-width spaces and joiners, soft hyphens, variation selectors), accents
+folded (NFKD without combining marks) and a small map of common Cyrillic/Greek homoglyphs
+replaced by their Latin look-alikes. Tokens are then casefolded.
+
+All of this is heuristic string matching, not an anonymity guarantee: a unique paraphrase (or
+a homoglyph outside the small map) can evade it, which is why every converted case also needs
+operator review and approval. Standard library only.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -80,8 +87,48 @@ office week month year hour hours minute minutes number date dates price prices 
 """.split())
 
 
+# Common Cyrillic and Greek letters that look like Latin ones (not the full Unicode
+# confusables table; see the module docstring).
+CONFUSABLES = str.maketrans({
+    "\u0430": "a", "\u0432": "b", "\u0435": "e", "\u0456": "i", "\u0458": "j",
+    "\u043a": "k", "\u043c": "m", "\u043d": "h", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x", "\u0455": "s",
+    "\u04bb": "h", "\u0501": "d", "\u051b": "q", "\u051d": "w",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u0406": "I", "\u0408": "J",
+    "\u041a": "K", "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+    "\u0421": "C", "\u0422": "T", "\u0423": "Y", "\u0425": "X", "\u0405": "S",
+    "\u03b1": "a", "\u03b2": "b", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+    "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u",
+    "\u03c7": "x", "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z",
+    "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N",
+    "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+})
+# Default-ignorable code points that are not format characters (category Cf is dropped too).
+_IGNORABLE_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+                     (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0),
+                     (0xE0000, 0xE0FFF))
+
+
+def _ignorable(char: str) -> bool:
+    if unicodedata.category(char) == "Cf":
+        return True
+    point = ord(char)
+    return any(low <= point <= high for low, high in _IGNORABLE_RANGES)
+
+
+def canonical_text(text: str) -> str:
+    """The comparison form of a text (case preserved): NFKC, default-ignorable characters
+    removed, accents folded, common Cyrillic/Greek homoglyphs mapped to Latin."""
+    if text.isascii():
+        return text
+    text = unicodedata.normalize("NFKC", text)
+    text = "".join(c for c in unicodedata.normalize("NFKD", text)
+                   if not unicodedata.combining(c) and not _ignorable(c))
+    return unicodedata.normalize("NFKC", text.translate(CONFUSABLES))
+
+
 def tokens(text: str) -> list[str]:
-    return TOKEN.findall(text.casefold())
+    return TOKEN.findall(canonical_text(text).casefold())
 
 
 def _shingles(seq: list[str], n: int) -> set[tuple[str, ...]]:
@@ -121,6 +168,7 @@ class SourceIndex:
 
 
 def _add_protected(index: SourceIndex, value: str, vocabulary: frozenset[str]) -> None:
+    value = canonical_text(value)
     words = tokens(value)
     if not words:
         return
@@ -168,6 +216,7 @@ def _signoff_names(text: str) -> Iterable[str]:
 
 
 def _index_text(index: SourceIndex, text: str, vocabulary: frozenset[str]) -> None:
+    text = canonical_text(text)
     normalized = _strip_boilerplate(text)
     seq = normalized.split()
     if seq:
@@ -231,6 +280,7 @@ def leakage_codes(texts: list[str], index: SourceIndex) -> dict[str, int]:
         codes[code] = codes.get(code, 0) + 1
 
     for text in texts:
+        text = canonical_text(text)
         normalized = " ".join(tokens(text))
         seq = normalized.split()
         if not seq:

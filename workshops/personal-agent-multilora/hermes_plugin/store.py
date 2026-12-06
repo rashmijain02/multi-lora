@@ -376,6 +376,42 @@ class Store:
         return dict(self.conn.execute(
             "SELECT * FROM reviews WHERE review_id = ?", (review_id,)).fetchone())
 
+    def revoke_snapshot_drafts(self, *, client_id: str, snapshot_id: str) -> int:
+        """Blank every draft of the snapshot jobs drafted from ``snapshot_id`` (its source was
+        purged or withdrawn in ReplyOps): bodies, evidence, uncertainties and writer records
+        are emptied, review reasons cleared, and the job is ``cancelled`` with error
+        ``SOURCE_REVOKED``. Revision rows and hashes stay as an audit trail. Only ReplyOps
+        snapshot jobs of ``client_id`` are selected; a legacy fixture job is refused, never
+        changed. Returns the number of jobs revoked."""
+        if not snapshot_id or "#" in snapshot_id:
+            raise ValueError("snapshot_id must be a ReplyOps snapshot handle.")
+        self.conn.commit()
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self.conn.execute(
+                "SELECT job_id, source_type FROM jobs WHERE client_id = ?"
+                " AND substr(source_ref, 1, ?) = ?",
+                (client_id, len(snapshot_id) + 1, snapshot_id + "#")).fetchall()
+            if any(r["source_type"] != SOURCE_REPLYOPS_SNAPSHOT for r in rows):
+                raise PermissionError("Only ReplyOps snapshot jobs can be revoked.")
+            stamp = _now()
+            for row in rows:
+                job_id = row["job_id"]
+                self.conn.execute(
+                    "UPDATE drafts SET body = '', evidence = '[]', uncertainties = '[]',"
+                    " writer = ? WHERE job_id = ?",
+                    (json.dumps({"revoked": "SOURCE_REVOKED"}), job_id))
+                self.conn.execute("UPDATE reviews SET reason = NULL, edited_text = NULL"
+                                  " WHERE job_id = ?", (job_id,))
+                self.conn.execute(
+                    "UPDATE jobs SET status = 'cancelled', error = 'SOURCE_REVOKED',"
+                    " updated_at = ? WHERE job_id = ?", (stamp, job_id))
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return len(rows)
+
 
 def open_store(db_path: Path | None = None) -> Store:
     """Open the job store: explicit path, ``PERSONADESK_STATE_DB``, else Hermes plugin_db."""

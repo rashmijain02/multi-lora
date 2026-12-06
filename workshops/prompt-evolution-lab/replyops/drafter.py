@@ -4,8 +4,10 @@
 
 Phase 1 drafts only threads inside an approved synthetic snapshot. A dataset that is real,
 quarantined, pending approval, or whose snapshot changed after approval is refused with an
-explicit code. The drafter makes no model or network call and nothing is ever sent: the result
-is an unsent draft awaiting operator review.
+explicit code. A sealed-test converted snapshot is refused too (``SEALED_TEST_RESTRICTED``):
+it is read only by ``replay --sealed-evaluation``, which records the exposure. The drafter
+makes no model or network call and nothing is ever sent: the result is an unsent draft
+awaiting operator review.
 
 ``store`` is PersonaDesk's ``hermes_plugin.store.Store`` (passed in, so this module does not
 import the plugin). Jobs use ``source_type='replyops_snapshot'`` with ``fixture_id`` NULL.
@@ -19,7 +21,7 @@ from typing import Any
 
 from .errors import PermissionDenied, ReplyOpsError
 from .records import EmailMessage, canonical_json, digest_json, sha256_bytes
-from .registry import Snapshot, Workspace
+from .registry import Snapshot, Workspace, now
 
 SOURCE_TYPE = "replyops_snapshot"
 TASK = "draft_reply"
@@ -27,8 +29,21 @@ WRITER = {"backend": "replyops-fake", "version": "1", "model": None, "network": 
 BLOCKED_ACTIONS = ["send_email"]
 
 
-def resolve_snapshot(ws: Workspace, account_id: str, dataset_id: str) -> Snapshot:
-    """Map a dataset handle to its approved snapshot, refusing everything else explicitly."""
+def sealed_test_import(ws: Workspace, import_id: str | None) -> bool:
+    """Whether a dataset is the output of a sealed-test conversion."""
+    return import_id is not None and ws.conn.execute(
+        "SELECT 1 FROM conversions WHERE output_import_id = ? AND scope = 'sealed_test'",
+        (import_id,)).fetchone() is not None
+
+
+SEALED_MESSAGE = ("Sealed test data is used only by replay --sealed-evaluation (which records "
+                  "the exposure); it cannot be drafted, shown or revised.")
+
+
+def resolve_snapshot(ws: Workspace, account_id: str, dataset_id: str, *,
+                     allow_sealed: bool = False) -> Snapshot:
+    """Map a dataset handle to its approved snapshot, refusing everything else explicitly.
+    Only the sealed-evaluation replay passes ``allow_sealed``."""
     item = ws.get_import(dataset_id, account_id)
     if item["input_class"] != "synthetic":
         raise ReplyOpsError("REAL_INPUT_QUARANTINED",
@@ -37,6 +52,8 @@ def resolve_snapshot(ws: Workspace, account_id: str, dataset_id: str) -> Snapsho
     if item["stage"] != "approved" or snapshot is None:
         raise ReplyOpsError("SYNTHETIC_DATA_NOT_READY",
                             "Dataset has no approved synthetic snapshot yet.")
+    if not allow_sealed and sealed_test_import(ws, dataset_id):
+        raise ReplyOpsError("SEALED_TEST_RESTRICTED", SEALED_MESSAGE)
     return ws.load_snapshot(account_id, snapshot["snapshot_id"])
 
 
@@ -123,7 +140,7 @@ WRITER_RECEIPT_FIELDS = ("backend", "version", "model", "program", "program_vers
 
 def job_snapshot_problem(ws: Workspace, job: dict[str, Any]) -> str | None:
     """Integrity of the snapshot a job was drafted from (``None`` when still as approved)."""
-    snapshot_id = str(job.get("source_ref") or "").split("#", 1)[0]
+    snapshot_id = job_snapshot_id(job)
     row = ws.conn.execute("SELECT * FROM snapshots WHERE snapshot_id = ? AND account_id = ?",
                           (snapshot_id, job["client_id"])).fetchone()
     if row is None:
@@ -189,11 +206,45 @@ def job_receipt(store: Any, job: dict[str, Any], ws: Workspace | None = None) ->
     return receipt
 
 
-def owned_job(store: Any, job_id: str, account_id: str) -> dict[str, Any]:
+def job_snapshot_id(job: dict[str, Any]) -> str:
+    return str(job.get("source_ref") or "").split("#", 1)[0]
+
+
+def scrub_revoked_drafts(ws: Workspace, store: Any, account_id: str) -> int:
+    """Blank the PersonaDesk drafts of every snapshot of ``account_id`` revoked by a purge or
+    withdrawal that this job ledger has not scrubbed yet (snapshot jobs only; legacy fixture
+    jobs are never touched). Returns the number of jobs scrubbed."""
+    rows = ws.conn.execute(
+        "SELECT snapshot_id FROM revoked_snapshots WHERE account_id = ? AND scrubbed_at IS NULL",
+        (account_id,)).fetchall()
+    total = 0
+    for row in rows:
+        total += store.revoke_snapshot_drafts(client_id=account_id,
+                                              snapshot_id=row["snapshot_id"])
+        ws.conn.execute("UPDATE revoked_snapshots SET scrubbed_at = ? WHERE snapshot_id = ?",
+                        (now(), row["snapshot_id"]))
+        ws.conn.commit()
+    return total
+
+
+def owned_job(store: Any, job_id: str, account_id: str, ws: Workspace | None = None,
+              principal: str | None = None) -> dict[str, Any]:
+    """A ReplyOps job of this account. With ``ws`` (operator paths: show, revise, review,
+    history, correct) pending draft revocations are applied first, and a job drafted from a
+    sealed-test snapshot is refused (``SEALED_TEST_RESTRICTED``)."""
+    if ws is not None:
+        scrub_revoked_drafts(ws, store, account_id)
     try:
         job = store.get_job(job_id)
     except KeyError:
         raise ReplyOpsError("UNKNOWN_HANDLE", "No such job for this account.") from None
     if job.get("source_type") != SOURCE_TYPE or job["client_id"] != account_id:
         raise PermissionDenied("UNKNOWN_HANDLE", "No such job for this account.")
+    if ws is not None:
+        row = ws.conn.execute("SELECT import_id FROM snapshots WHERE snapshot_id = ?",
+                              (job_snapshot_id(job),)).fetchone()
+        if row is not None and sealed_test_import(ws, row["import_id"]):
+            ws.audit(principal or "unknown", account_id, "job", job_id, "denied",
+                     "SEALED_TEST_RESTRICTED")
+            raise ReplyOpsError("SEALED_TEST_RESTRICTED", SEALED_MESSAGE)
     return job

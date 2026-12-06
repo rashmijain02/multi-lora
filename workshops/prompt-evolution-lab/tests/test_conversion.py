@@ -388,10 +388,18 @@ def test_sealed_test_families_are_converted_in_isolation(ws, monkeypatch):
     assert sealed["splits"] == {"test": 1}
     dev_families = {c["family"] for c in conversion.conversion_status(
         ws, principal="alice", account_id=DEMO, conversion_id=dev["conversion_id"])["cases"]}
+    # Hardening round 3: the development converter (alice) sees sealed counts only and may
+    # not approve the sealed conversion; bob (sealed converter) reads it, dave approves it.
+    restricted = conversion.conversion_status(
+        ws, principal="alice", account_id=DEMO, conversion_id=sealed["conversion_id"])
+    assert restricted["restricted"] == "SEALED_TEST_RESTRICTED" and "cases" not in restricted
     sealed_cases = conversion.conversion_status(
-        ws, principal="alice", account_id=DEMO, conversion_id=sealed["conversion_id"])["cases"]
+        ws, principal="bob", account_id=DEMO, conversion_id=sealed["conversion_id"])["cases"]
     assert {c["family"] for c in sealed_cases}.isdisjoint(dev_families)
-    approved = approve(ws, sealed, principal="alice")
+    with pytest.raises(ReplyOpsError) as err:
+        approve(ws, sealed, principal="alice")
+    assert err.value.code == "SEALED_CONVERSION_NOT_ISOLATED"
+    approved = approve(ws, sealed, principal="dave")
     manifest = json.loads((ws.snapshot_dir(DEMO, approved["snapshot"]["snapshot_id"])
                            / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["learning_eligible"] is False and manifest["splits"] == {"test": 1}
@@ -684,11 +692,14 @@ def test_flipping_fictional_demo_needs_a_re_pin(home, config):
     with pytest.raises(ReplyOpsError) as err:
         Workspace.open(home, config)
     assert err.value.code == "CONFIG_CHANGED"
-    unpinned = Workspace.open(home, config, verify_config=False)
-    try:
-        unpinned.repin_config("alice", unpinned.config_digest)
-    finally:
-        unpinned.close()
+    # Hardening round 3: a fictional_demo flip needs two pinned operators of the account
+    # (alice proposes, carol confirms); a single operator's re-pin does not pin it.
+    for principal in ("alice", "carol"):
+        unpinned = Workspace.open(home, config, verify_config=False)
+        try:
+            unpinned.repin_config(principal, unpinned.config_digest)
+        finally:
+            unpinned.close()
     ws = Workspace.open(home, config)
     try:
         out = conversion.assign_split(ws, principal="alice", account_id=OTHER,

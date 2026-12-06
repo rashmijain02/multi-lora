@@ -372,11 +372,15 @@ the learning sequence.
 
 Implemented in `workshops/prompt-evolution-lab/replyops` (`splits`, `synthesis`, `leakage`,
 `pii`, `conversion`, `replay`), offline, with tests in `tests/test_conversion.py`,
-`tests/test_leakage.py` and `tests/test_replay.py`:
+`tests/test_leakage.py`, `tests/test_replay.py` and `tests/test_hardening3.py`:
 
 - Steps 1-2: default-real import and quarantine (Phase 1); an immutable source-family split
-  manifest (time-ordered, near-duplicate threads merged, boundary-spanning families
-  quarantined, opaque HMAC handles, recipe digest frozen) before any abstraction.
+  manifest (time-ordered; threads sharing a non-boilerplate 12-token span, identical or
+  near-identical bodies, or a 3+ word subject merged; boundary-spanning families quarantined;
+  opaque HMAC handles; recipe digest frozen) before any abstraction. An account-level lineage
+  index (keyed HMACs of thread IDs, Message-IDs and record overlap digests) makes a thread
+  keep its split across imports, or quarantines it on conflict; operator separation, replay
+  contamination checks and learning reads apply across every import sharing a thread.
 - Steps 3-4: keyword abstraction into allowlisted enum specs; unsupported language and
   unresolved intent are excluded. Specs are reviewed as part of the conversion report; there is
   no separate per-spec approval step yet.
@@ -384,15 +388,30 @@ Implemented in `workshops/prompt-evolution-lab/replyops` (`splits`, `synthesis`,
 - Step 8: identifier/secret detectors, Presidio high-risk entities, protected source strings,
   copying (12-token span, 5-shingle Jaccard 0.30, exact duplicates) and distinctiveness gates
   inside the private boundary, codes and counts only; planted-leak tests for each.
+  Text is canonicalized first (NFKC, default-ignorable characters removed, accents folded,
+  a small Cyrillic/Greek homoglyph map).
 - Steps 9-10: second-operator approval of the exact records digest after re-running every
-  gate; snapshots carry cases and hidden reference replies; drafting and replay read only
-  approved snapshots.
-- Section 6: two attempts per scenario, `ceil(N/0.8)` total, a per-attempt ledger, zero LM
-  calls, incomplete datasets need explicit acceptance.
+  gate against every in-scope source family; snapshots carry cases and hidden reference
+  replies; drafting and replay read only approved snapshots. Sealed-test snapshots are read
+  only by an explicit sealed evaluation, whose exposure is recorded before the first LM call;
+  the development converter cannot approve the sealed conversion, and development operators
+  see sealed conversions as counts only. Learning material is read only through
+  `learning_cases` (approved development train/validation cases) and `synthetic_feedback`
+  (corrections on drafts of learning-eligible snapshots), enforcing `learning_eligible`.
+- Section 6: two attempts per scenario, `ceil(N/0.8)` total, a per-attempt ledger (outcomes
+  only for rejected attempts; codes are aggregated per gate), zero LM calls, incomplete
+  datasets need explicit acceptance. Generator seeds mix in a private per-account key.
+- Revocation: purge or withdrawal revokes derived snapshots, blanks the PersonaDesk drafts
+  made from them, and marks a withdrawn conversion `withdrawn` (its scope may be converted
+  again).
 
 Not implemented: the optional DSPy/local-model scenario generator, multiple variants per
 family, a separate scenario-spec approval step, consent records beyond the operator allowlist,
 non-English recognizers, and per-operator credentials (four-eyes rests on OS accounts).
+Known limits of the hardening: lineage matching needs a shared normalized thread ID,
+Message-ID or record; a fully rewritten copy of a thread is a new thread. The homoglyph map is
+small, not the Unicode confusables table. Draft revocation scrubs the job ledger the command
+uses, not copies or backups.
 Because of that last gap, converting real input is **locked** (`REAL_CONVERSION_LOCKED`) for
 every account not marked `"fictional_demo": true` in the pinned `accounts.json` (owner decision,
 2026-12-05); only fixture accounts convert today.

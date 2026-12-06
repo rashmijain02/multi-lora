@@ -295,10 +295,12 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                             sealed_evaluation=args.sealed_evaluation)
         elif command == "purge":
             result = corrections.purge(ws, principal=cc.principal, account_id=account_id,
-                                       handle=args.handle, confirm_digest=args.confirm_digest)
+                                       handle=args.handle, confirm_digest=args.confirm_digest,
+                                       store=cc.store_factory())
         elif command == "withdraw":
             result = corrections.withdraw(ws, principal=cc.principal, account_id=account_id,
-                                          handle=args.handle, confirm_digest=args.confirm_digest)
+                                          handle=args.handle, confirm_digest=args.confirm_digest,
+                                          store=cc.store_factory())
         else:
             ws.authorize(cc.principal, account_id, command, getattr(args, "job", None))
             store = cc.store_factory()
@@ -307,7 +309,7 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                     ws, store, principal=cc.principal, account_id=account_id,
                     dataset_id=args.dataset, thread_id=args.thread)
             elif command == "show":
-                job = drafter.owned_job(store, args.job, account_id)
+                job = drafter.owned_job(store, args.job, account_id, ws, cc.principal)
                 draft = store.latest_draft(job["job_id"])
                 result = {"job": drafter.job_receipt(store, job, ws),
                           "draft": None if draft is None else {

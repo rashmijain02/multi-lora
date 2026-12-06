@@ -258,15 +258,18 @@ Phase 3 adds, still offline (no LM in conversion; the fake LM in replay):
   reports, dataset receipts and snapshot manifests record `fictional_demo`. A registry pinned
   before this flag existed reports `CONFIG_CHANGED` once and needs one re-pin.
 - **Split before generation** (`split <dataset>`): a quarantined real import's threads are
-  grouped into source families (threads sharing a normalized 12-token span are merged; very
-  common spans count as boilerplate) and assigned by first-message time to train, validation
-  and sealed test (default 60/20/20). A family still active when a later partition starts is
-  `quarantined` and never converted. Families get opaque `fam-<hmac>` handles; the key and
+  grouped into source families (threads sharing a normalized 12-token span, near-identical
+  bodies or a 3+ word subject are merged; very common spans count as boilerplate only while
+  they are a small part of each message) and assigned by first-message time to train,
+  validation and sealed test (default 60/20/20). A thread already split in another import of
+  the account keeps that split (or is quarantined on conflict). A family still active when a
+  later partition starts is `quarantined` and never converted. Families get opaque `fam-<hmac>` handles; the key and
   the family-to-thread lineage stay in the private store. The manifest (handles, splits,
   counts) is immutable, its digest is stored, and it freezes the generator recipe digest.
 - **Convert** (`convert <dataset> --scope development|sealed_test`): reads only the scope's
   source families (development = train + validation; `sealed_test` = test families only, in a
-  separate run that the development converter may not perform). Each family is abstracted into
+  separate run that the development converter, of this or any import sharing a thread, may
+  not perform). Each family is abstracted into
   a scenario spec made of allowlisted enum values only (intent, actions, tone, turns, length,
   missing-detail, follow-up, language); unsupported language or an unresolved intent excludes
   the family. A template + Faker generator (no LM) builds a fictional world (seeded Faker
@@ -283,34 +286,40 @@ Phase 3 adds, still offline (no LM in conversion; the fake LM in replay):
   a `pending_approval` candidate (`class_source: converted`), never approved automatically.
 - **Budget ledger**: at most two attempts per scenario and `ceil(N/0.8)` attempts in total for
   N in-scope families (`--attempt-cap` may lower it); every attempt is recorded with its
-  outcome codes and `lm_calls: 0`. Families that fail or run out of budget make the dataset
+  outcome and `lm_calls: 0` (rejected attempts carry no per-attempt codes; codes are counted
+  per gate). Families that fail or run out of budget make the dataset
   incomplete. A run left `running` by a crash is never approvable and is marked `ABANDONED`.
 - **Gate report** (`conversion-status <conv>`, alias `gates`): counts and reason codes per gate,
   per-family outcomes by handle, the enum scenario specs for review, the budget ledger and the
-  detector versions; never source or generated text.
+  detector versions; never source or generated text. For a sealed-test conversion, operators
+  who ran or approved a development conversion of a related import get counts only.
 - **Approve** (`approve-conversion <conv> --confirm-digest <records_digest>`): a different
   authorized operator; every file digest, the split manifest, the frozen recipe and all gates
   are checked again against the source, then an immutable snapshot is written
   (`messages.jsonl`, `cases.jsonl`, and the hidden `references.jsonl`, all digest-bound by the
   manifest). An incomplete dataset needs `--accept-incomplete`. `approve` and `declare` refuse
-  converted datasets. Phase 2 `draft` works on the approved converted snapshot unchanged.
+  converted datasets. The development converter may not approve the sealed-test conversion.
+  Phase 2 `draft` works on an approved development snapshot unchanged; a sealed-test snapshot
+  is refused (`SEALED_TEST_RESTRICTED`).
 - **Replay** (`replay <dataset> [--split ...] [--sealed-evaluation]`): for each case the
   context is the target message and earlier messages of its own thread
   (`historical_fidelity`); the DSPy program runs with a fresh fake LM; only then is the
   hidden reference read, the prompts the LM received are checked for the reference and for
   every message at or after the cutoff (`HINDSIGHT_LEAK` otherwise), and the draft is scored
   (token F1, length ratio, prohibited claims). Cases must match their family's split and no
-  family may appear in another conversion of the source. Sealed test cases replay only with
-  `--sealed-evaluation`, and the exposure is recorded. The report has handles, digests,
-  counts and numbers only.
+  family may appear in another conversion of the source (nor, through the lineage index, carry
+  another split or scope in another import). Sealed test cases replay only with
+  `--sealed-evaluation`, and the exposure is recorded before the first LM call. The report has
+  handles, digests, counts and numbers only.
 - **Corrections** (`convert-correction <cor>`): a quarantined real correction becomes a
   generic correction for its reason code (original templates), gated against the source text;
   it is `pending_approval` until a different operator runs `approve-correction`.
 - **Revocation**: purging a real import also deletes its split manifest, conversions, budget
   ledger, converted datasets, snapshots and replay reports; purging a real correction deletes
   its converted corrections. This cascade is intended (owner decision): PersonaDesk jobs drafted
-  from a deleted snapshot stay in the ledger but report `snapshot_integrity:
-  SNAPSHOT_MISSING`, so their approval is no longer valid.
+  from a deleted snapshot are cancelled (`SOURCE_REVOKED`) with their draft bodies, evidence
+  and writer records blanked, and report `snapshot_integrity: SNAPSHOT_MISSING`. Withdrawing a
+  converted dataset marks its conversion `withdrawn` and deletes its replay runs.
 
 Hands-on: [WALKTHROUGH.md](WALKTHROUGH.md) runs all of the above as `replyops demo`, a
 scripted single-user walkthrough in a fresh, git-ignored demo home (`artifacts/demo/`) with a
@@ -386,8 +395,12 @@ recognizers, which can fetch a public-suffix list, are not registered).
   pinned operator of that account; and the principal may not grant themselves any account
   (`SELF_GRANT`; another pinned operator of that account must make the change). A brand-new
   account has no pinned operators, so it cannot be added to an existing registry by re-pin:
-  start a new `REPLYOPS_HOME` (a separate, empty registry). One person able to act as two
-  pinned OS users can still combine their rights (see Operator identity).
+  start a new `REPLYOPS_HOME` (a separate, empty registry). Setting or clearing an account's
+  `fictional_demo` flag (which unlocks real-input conversion) needs two distinct pinned
+  operators of that account: the first `config-pin` records a proposal for that exact digest
+  (`pinned: false`), a different one confirms it (`SECOND_OPERATOR_REQUIRED` otherwise).
+  Approving a converted correction checks the same conversion lock. One person able to act as
+  two pinned OS users can still combine their rights (see Operator identity).
 - **Disabled and removed accounts.** A profile named anywhere in `accounts.json` (enabled or
   not), or in any configuration ever pinned to the registry, stays ReplyOps-bound: the guard
   blocks every tool not granted to an *enabled* account, so a disabled or deleted account's
@@ -447,18 +460,63 @@ recognizers, which can fetch a public-suffix list, are not registered).
   model cannot see every paraphrase, quasi-identifier combination or unusual event; a passing
   report is not proof of anonymity, and the approver is the human review. Short source words
   that are common English or appear in the original templates are deliberately not protected.
-  The abstraction is keyword-based: it is coarse and may misclassify intent. Presidio is
-  required for conversion (no regex-only fallback).
+  Source and output are compared after NFKC, removal of zero-width and other
+  default-ignorable characters, accent folding and a small Cyrillic/Greek homoglyph map;
+  homoglyphs outside that map (and other scripts' look-alikes) still evade the string gates.
+  The approval re-gate indexes every in-scope family of the manifest, not only the accepted
+  ones. Converted records are also checked against the normalized overlap index of real
+  input. The abstraction is keyword-based: it is coarse and may misclassify intent. Presidio
+  is required for conversion (no regex-only fallback).
+- **Families and splits across imports.** Within an import, threads sharing a 12-token span,
+  identical or near-identical bodies (12+ tokens, 5-shingle Jaccard >= 0.8) or the same
+  subject of 3+ words (after `Re:`/`Fwd:`) form one family; a span in more than a fifth of
+  the threads counts as boilerplate only while such spans cover at most 30% of every message
+  containing it. Across imports, an account-level lineage index (keyed HMACs of normalized
+  thread IDs, Message-IDs and record overlap digests; no content) remembers each thread's
+  split: a later import inherits it, or quarantines the family when inherited splits
+  disagree or break time order, and newer families are never placed before an older
+  inherited test family. The development/sealed operator separation, replay's contamination
+  check and `learning_cases` apply across every import sharing a thread. A thread whose IDs
+  and every record were rewritten (new IDs, reworded bodies) is not recognized as the same
+  thread; registries split before this index are indexed on the next split/convert/approval
+  (replay refuses with `LINEAGE_INDEX_REQUIRED` until then). Merging by subject can make
+  large families of recurring subjects, which are then often quarantined (less data, not a
+  leak).
+- **Sealed test data.** A sealed-test snapshot is never drafted, shown, revised, reviewed or
+  corrected (`SEALED_TEST_RESTRICTED`, also for jobs created before this rule); only
+  `replay --sealed-evaluation` reads it, and it writes a `sealed_exposures` row (and audit
+  entry) *before* the first sealed case reaches the LM, finalized as `completed`,
+  `hindsight_leak` or `aborted`. Operators who ran or approved a development conversion of
+  an import sharing a thread see only counts for the sealed conversion, and the development
+  converter cannot approve it. Learning material has one read path each:
+  `conversion.learning_cases` (train/validation cases of approved, non-withdrawn development
+  conversions) and `corrections.synthetic_feedback` (approved synthetic corrections whose
+  job was drafted from an approved declared dataset or development conversion). Corrections
+  stored before this rule have no recorded snapshot and are excluded. All of this rests on
+  the OS-account identity (see Operator identity).
+- **Revocation.** Purging a source or withdrawing a dataset revokes every snapshot it
+  deletes: PersonaDesk drafts made from it are blanked (body, evidence, writer record,
+  review reasons) and their jobs cancelled with `SOURCE_REVOKED`, immediately when the
+  command has the job ledger (the CLI does), otherwise on the next operator job command for
+  that account. Only that ledger is scrubbed; copies elsewhere (another `--state-db`,
+  backups) are not, and revision hashes remain. Withdrawing a converted dataset marks its
+  conversion `withdrawn` (the scope can be converted again, with a new seed generation) and
+  deletes its replay runs and reports; a withdrawn converted dataset is never a conversion
+  source (`NOT_REAL_QUARANTINED`).
 - **Synthetic-only evidence.** Replay and every score on converted data describe fictional
   threads generated from coarse specs, scored against a fake LM's placeholder drafts. They
   are pipeline checks, not draft quality and not evidence about real mail. Synthetic siblings
   do not add independent samples: one canonical case per source family is generated.
 - **Lineage, seeds and determinism.** Family handles are HMACs keyed per import from a
-  random per-account secret created once in the private store (`private/<account>/keys`);
-  the key and lineage stay private. Generator seeds derive from the handle and attempt, so the
-  same import, recipe and registry always give the same candidates (no regenerate-until-pass);
-  a new registry has a new secret and therefore different fictional worlds. A seed is not a
-  privacy control.
+  random per-account secret created once in the private store (`private/<account>/keys`,
+  published with an atomic link so concurrent first use keeps one key); the key and lineage
+  stay private. Generator seeds derive from the handle, the attempt and a private key derived
+  from that secret, so the same import, recipe and registry always give the same candidates
+  (no regenerate-until-pass), while a handle seen in a report cannot regenerate a candidate
+  outside the registry. Reports and the budget ledger keep per-code counts only: rejected
+  attempts carry no per-attempt codes, and source-index sizes are bucketed. Split assignment
+  also depends on earlier splits of the same account (lineage index). A new registry has a
+  new secret and therefore different fictional worlds.
 
 Not yet implemented: any real or hosted model call (including the Phase 2 approved-model
 smoke), the optional DSPy/local-model scenario generator, multiple variants per family,

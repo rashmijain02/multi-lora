@@ -128,7 +128,8 @@ CREATE TABLE IF NOT EXISTS corrections (
     store_digest TEXT NOT NULL,
     approver TEXT,
     approved_at TEXT,
-    derived_from TEXT
+    derived_from TEXT,
+    snapshot_id TEXT
 );
 CREATE TABLE IF NOT EXISTS audit (
     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -175,7 +176,8 @@ CREATE TABLE IF NOT EXISTS conversions (
     converter TEXT NOT NULL,
     started_at TEXT NOT NULL,
     finished_at TEXT,
-    status TEXT NOT NULL CHECK (status IN ('running', 'candidate', 'failed', 'approved')),
+    status TEXT NOT NULL CHECK (status IN ('running', 'candidate', 'failed', 'approved',
+                                           'withdrawn')),
     recipe_digest TEXT NOT NULL,
     manifest_digest TEXT NOT NULL,
     report_digest TEXT,
@@ -260,6 +262,50 @@ CREATE TABLE IF NOT EXISTS demo_registry (
     simulated_principals TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+-- Hardening round 3. Account-level lineage index: keyed HMACs (conversion.lineage_keys) of
+-- normalized thread IDs, Message-IDs and record overlap digests, mapped to the family and
+-- split they were assigned in each split import. A thread already assigned in another import
+-- of the same account inherits that split (or is quarantined).
+CREATE TABLE IF NOT EXISTS split_lineage (
+    account_id TEXT NOT NULL,
+    lineage_key TEXT NOT NULL,
+    import_id TEXT NOT NULL,
+    family TEXT NOT NULL,
+    split TEXT NOT NULL,
+    PRIMARY KEY (account_id, lineage_key, import_id, family)
+);
+CREATE INDEX IF NOT EXISTS split_lineage_by_family ON split_lineage (import_id, family);
+CREATE TABLE IF NOT EXISTS lineage_indexed_imports (
+    import_id TEXT PRIMARY KEY
+);
+-- Snapshots revoked by a purge or withdrawal; PersonaDesk drafts made from them are scrubbed
+-- (scrubbed_at set) as soon as a job ledger is available.
+CREATE TABLE IF NOT EXISTS revoked_snapshots (
+    snapshot_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    revoked_at TEXT NOT NULL,
+    scrubbed_at TEXT
+);
+-- Sealed-test exposure: a row is written before any sealed case reaches the LM.
+CREATE TABLE IF NOT EXISTS sealed_exposures (
+    exposure_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL CHECK (status IN ('started', 'completed', 'aborted',
+                                           'hindsight_leak')),
+    replay_id TEXT
+);
+-- A re-pin that changes an account's fictional_demo flag is proposed by one pinned operator
+-- of that account and confirmed by a different one.
+CREATE TABLE IF NOT EXISTS config_pin_proposals (
+    digest TEXT PRIMARY KEY,
+    proposed_by TEXT NOT NULL,
+    proposed_at TEXT NOT NULL
+);
 """
 HANDLE_KEY_FILE = "handle.key"
 CONFIG_PIN = "authorization"
@@ -338,6 +384,18 @@ def changed_accounts(old: dict[str, Any], new: dict[str, Any]) -> set[str]:
     changed |= {a for a in set(old_ops) | set(new_ops)
                 if old_ops.get(a, set()) != new_ops.get(a, set())}
     return changed
+
+
+def demo_flag_changes(old: dict[str, Any], new: dict[str, Any]) -> set[str]:
+    """Accounts in both config documents whose ``fictional_demo`` flag differs (removing an
+    account is not a flag change; a re-pin cannot add one)."""
+    def flags(document: dict[str, Any]) -> dict[str, bool]:
+        accounts = (document.get("accounts") or {}).get("accounts", {})
+        return {a: item.get("fictional_demo") is True for a, item in accounts.items()
+                if isinstance(item, dict)}
+
+    before, after = flags(old), flags(new)
+    return {a for a in set(before) & set(after) if before[a] != after[a]}
 
 
 @dataclass(frozen=True)
@@ -474,6 +532,14 @@ class Workspace:
             self.conn.executescript(SCHEMA)
             self.conn.execute(f"INSERT INTO corrections ({old}) SELECT {old} FROM corrections_v0")
             self.conn.execute("DROP TABLE corrections_v0")
+        if "snapshot_id" not in self._columns("corrections"):  # before hardening round 3
+            # Old corrections get NULL: they are not learning material (fail closed).
+            self.conn.execute("ALTER TABLE corrections ADD COLUMN snapshot_id TEXT")
+        if "'withdrawn'" not in self._table_sql("conversions"):  # before hardening round 3
+            self.conn.execute("ALTER TABLE conversions RENAME TO conversions_v0")
+            self.conn.executescript(SCHEMA)
+            self.conn.execute("INSERT INTO conversions SELECT * FROM conversions_v0")
+            self.conn.execute("DROP TABLE conversions_v0")
         if "'converted'" not in self._table_sql("imports"):
             # Rebuild ``imports`` to allow class_source 'converted' (SQLite cannot alter a
             # CHECK). Other tables reference it by name, so foreign keys are off for the swap.
@@ -518,8 +584,12 @@ class Workspace:
         must be one of that account's pinned operators (so a brand-new account, which has no
         pinned operators, cannot be added by a re-pin of an existing registry); and the
         principal may not gain access to any account they were not already pinned for
-        (self-grants are refused outright, ``SELF_GRANT``). The stored content and digest come
-        from the same single read the authorization check used.
+        (self-grants are refused outright, ``SELF_GRANT``). A change to an account's
+        ``fictional_demo`` flag (which unlocks real-input conversion) needs two distinct pinned
+        operators of that account: the first call records a proposal for this exact digest
+        (``pinned: false``), a different one confirms it (``SECOND_OPERATOR_REQUIRED``
+        otherwise). The stored content and digest come from the same single read the
+        authorization check used.
         """
         pinned = json.loads(self.pinned["content"])
         operators = operators_from_raw(pinned.get("operators"))
@@ -545,12 +615,38 @@ class Workspace:
         if changed_accounts(pinned, document) - mine:
             raise deny("PERMISSION_DENIED", "Only a pinned operator of every changed account "
                        "may re-pin this change.")
+        flipped = demo_flag_changes(pinned, document)
+        if flipped:
+            # The fictional_demo flag unlocks real-input conversion: two distinct pinned
+            # operators of every such account must agree (one proposes, another confirms).
+            proposal = self.conn.execute(
+                "SELECT * FROM config_pin_proposals WHERE digest = ?",
+                (self.config_digest,)).fetchone()
+            if proposal is None:
+                self.conn.execute(
+                    "INSERT INTO config_pin_proposals (digest, proposed_by, proposed_at)"
+                    " VALUES (?, ?, ?)", (self.config_digest, principal, now()))
+                self.conn.commit()
+                self.audit(principal, None, "config_pin", None, "proposed",
+                           "SECOND_OPERATOR_REQUIRED")
+                return {"ok": True, "pinned": False, "pending_confirmation": True,
+                        "previous_digest": self.pinned["digest"],
+                        "config_digest": self.config_digest,
+                        "note": "This change sets or clears fictional_demo; a different pinned "
+                                "operator of the account must confirm the same digest."}
+            account_ops = _account_operators(pinned)
+            if proposal["proposed_by"] == principal or any(
+                    proposal["proposed_by"] not in account_ops.get(a, set()) for a in flipped):
+                raise deny("SECOND_OPERATOR_REQUIRED",
+                           "A fictional_demo change must be confirmed by a different pinned "
+                           "operator of the account than the one who proposed it.")
         previous = self.pinned["digest"]
         self.conn.execute(
             "UPDATE config_pins SET digest = ?, content = ?, pinned_at = ?, pinned_by = ?"
             " WHERE name = ? AND digest = ?",
             (self.config_digest, canonical_json(document), now(), principal, CONFIG_PIN,
              previous))
+        self.conn.execute("DELETE FROM config_pin_proposals")
         self.conn.commit()
         self.pinned = self._pin({})
         self._record_bound_profiles(document)

@@ -142,7 +142,7 @@ def test_sealed_test_replay_needs_explicit_evaluation_and_is_recorded(ws):
     split_and_convert(ws, dataset)
     sealed = conversion.convert(ws, principal="bob", account_id=DEMO, import_id=dataset,
                                 scope="sealed_test")
-    approved = approve(ws, sealed, principal="alice")
+    approved = approve(ws, sealed, principal="dave")  # alice ran the development conversion
     with pytest.raises(ReplyOpsError) as err:
         replay.replay(ws, principal="alice", account_id=DEMO, dataset_id=approved["dataset_id"])
     assert err.value.code == "SEALED_TEST_REPLAY_REFUSED"

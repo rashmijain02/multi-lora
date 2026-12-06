@@ -25,6 +25,8 @@ prohibited claims. Labels come from the fictional world, not from the reply's ow
 from __future__ import annotations
 
 import functools
+import hashlib
+import hmac
 import random
 import re
 from dataclasses import dataclass, field
@@ -301,8 +303,13 @@ def _letters(hex_digest: str) -> str:
     return "".join(chr(ord("a") + int(c, 16)) for c in hex_digest)
 
 
-def case_seed(family: str, variant: int, attempt: int) -> int:
+def case_seed(family: str, variant: int, attempt: int, key: bytes = b"") -> int:
+    """Generator seed. Conversion passes a private per-account ``key``
+    (:func:`replyops.conversion.case_seed_key`), so a family handle alone (it appears in
+    reports) cannot regenerate a candidate; without a key (tests, tools) the seed is public."""
     material = digest_json([RECIPE_ID, RECIPE_VERSION, family, variant, attempt])
+    if key:
+        material = hmac.new(key, material.encode("ascii"), hashlib.sha256).hexdigest()
     return int(material[:16], 16)
 
 
@@ -313,9 +320,9 @@ def _slot(rng: random.Random) -> str:
 
 def generate_case(spec: dict[str, Any], *, family: str, split: str, attempt: int,
                   dataset_id: str, account_id: str, imported_at: str, variant: int = 0,
-                  names: Any = None) -> GeneratedCase:
+                  names: Any = None, seed_key: bytes = b"") -> GeneratedCase:
     """Render one fictional case. ``names`` (tests only) may replace the Faker name source."""
-    seed = case_seed(family, variant, attempt)
+    seed = case_seed(family, variant, attempt, seed_key)
     rng = random.Random(seed)
     fake = _faker(seed)
     names = names or fake

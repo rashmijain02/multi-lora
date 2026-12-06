@@ -31,7 +31,16 @@ this near-duplicate check (documented limitation).
 
 Withdraw (``withdraw``) takes back a pending/approved synthetic import or correction: it is
 re-classified real and quarantined (``WITHDRAWN``), its snapshot/feedback files are deleted,
-and its digests count as real history from then on.
+and its digests count as real history from then on. Withdrawing (or later purging) a converted
+dataset marks its conversion ``withdrawn`` (so the scope may be converted again) and deletes
+its replay runs and reports. Purge and withdraw revoke every snapshot they delete: the
+PersonaDesk drafts made from it are blanked (``Store.revoke_snapshot_drafts``, snapshot jobs
+only) immediately when a job ledger is passed, otherwise on the next operator job command.
+
+Learning material: :func:`synthetic_feedback` returns only approved synthetic corrections
+whose job was drafted from a learning-eligible snapshot (an approved declared synthetic
+dataset, or an approved development conversion); corrections on sealed-test or revoked
+snapshots, and older corrections without a recorded snapshot, are never returned.
 """
 
 from __future__ import annotations
@@ -42,7 +51,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .drafter import owned_job
+from .drafter import job_snapshot_id, owned_job, scrub_revoked_drafts
 from .errors import ReplyOpsError
 from .records import canonical_json, digest_json, normalize_text, sha256_bytes
 from .registry import Workspace, atomic_write, now
@@ -79,7 +88,8 @@ def submit_correction(
     confirm_digest: str | None = None, provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ws.authorize(principal, account_id, "correct", job_id)
-    owned_job(store, job_id, account_id)
+    job = owned_job(store, job_id, account_id, ws, principal)
+    snapshot_id = job_snapshot_id(job)
 
     def deny(code: str, message: str) -> ReplyOpsError:
         ws.audit(principal, account_id, "correct", job_id, "denied", code)
@@ -133,11 +143,12 @@ def submit_correction(
         ws.conn.execute(
             "INSERT INTO corrections (correction_id, account_id, job_id, draft_hash, operator,"
             " submitted_at, reason_code, text_digest, input_class, class_source, stage,"
-            " blocking_codes, provenance_digest, report_digest, store_digest)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " blocking_codes, provenance_digest, report_digest, store_digest, snapshot_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (correction_id, account_id, job_id, draft_hash, principal, stamp, reason_code,
              text_digest, input_class, "default" if declared is None else "explicit", stage,
-             json.dumps(blocking), provenance_digest, report_digest, sha256_bytes(stored)))
+             json.dumps(blocking), provenance_digest, report_digest, sha256_bytes(stored),
+             snapshot_id))
         if input_class == "real":  # real, default, or a rejected synthetic declaration
             ws.index_correction_text(account_id, correction_id, text)
         ws.conn.commit()
@@ -176,6 +187,11 @@ def approve_correction(ws: Workspace, *, principal: str, account_id: str, correc
         raise deny("UNKNOWN_HANDLE", "No such correction for this account.")
     if row["input_class"] != "synthetic" or row["stage"] != "pending_approval":
         raise deny("NOT_PENDING_APPROVAL", "This correction is not awaiting approval.")
+    if row["class_source"] == "converted":
+        from .conversion import require_conversion_unlocked
+
+        require_conversion_unlocked(ws, principal, account_id, "approve_correction",
+                                    correction_id)
     if principal == row["operator"]:
         raise deny("SELF_APPROVAL", "The submitting operator cannot approve their correction.")
     if confirm_digest != row["text_digest"]:
@@ -215,13 +231,18 @@ def approve_correction(ws: Workspace, *, principal: str, account_id: str, correc
 
 
 def synthetic_feedback(ws: Workspace, account_id: str) -> list[dict[str, Any]]:
-    """The only read path for future learning: validated synthetic corrections only."""
+    """The only read path for future learning: validated synthetic corrections on drafts of
+    learning-eligible snapshots only (:func:`replyops.conversion.learning_eligible_snapshot`)."""
+    from .conversion import learning_eligible_snapshot
+
     rows = ws.conn.execute(
         "SELECT * FROM corrections WHERE account_id = ? AND input_class = 'synthetic'"
         " AND stage = 'synthetic_feedback' ORDER BY submitted_at, correction_id",
         (account_id,)).fetchall()
     out = []
     for row in rows:
+        if not learning_eligible_snapshot(ws, account_id, row["snapshot_id"]):
+            continue
         data = ws.feedback_path(account_id, row["correction_id"]).read_bytes()
         if sha256_bytes(data) != row["store_digest"]:
             raise ReplyOpsError("DIGEST_MISMATCH", "Feedback record changed after validation.")
@@ -244,6 +265,7 @@ def _derived_import_statements(ws: Workspace, account_id: str, handle: str,
             for snap in ws.conn.execute("SELECT snapshot_id FROM snapshots WHERE import_id = ?",
                                         (output,)).fetchall():
                 targets.append(ws.snapshot_dir(account_id, snap["snapshot_id"]))
+                statements.append(_revoke_statement(account_id, snap["snapshot_id"]))
             for run in ws.conn.execute("SELECT replay_id FROM replay_runs WHERE dataset_id = ?",
                                        (output,)).fetchall():
                 targets.append(ws.replay_report_path(account_id, run["replay_id"]))
@@ -258,9 +280,32 @@ def _derived_import_statements(ws: Workspace, account_id: str, handle: str,
     return statements
 
 
+def _revoke_statement(account_id: str, snapshot_id: str) -> tuple[str, tuple[Any, ...]]:
+    return ("INSERT OR IGNORE INTO revoked_snapshots (snapshot_id, account_id, revoked_at)"
+            " VALUES (?, ?, ?)", (snapshot_id, account_id, now()))
+
+
+def _converted_output_statements(ws: Workspace, account_id: str, handle: str,
+                                 targets: list[Any]) -> list[tuple[str, tuple[Any, ...]]]:
+    """A converted dataset leaving use (withdraw, or purge after a withdrawal): its conversion
+    is marked ``withdrawn`` (not a candidate/approved world, scope convertible again) and its
+    replay runs and reports are deleted."""
+    for run in ws.conn.execute("SELECT replay_id FROM replay_runs WHERE dataset_id = ?"
+                               " AND account_id = ?", (handle, account_id)).fetchall():
+        targets.append(ws.replay_report_path(account_id, run["replay_id"]))
+    return [("UPDATE conversions SET status = 'withdrawn', code = 'WITHDRAWN'"
+             " WHERE output_import_id = ? AND account_id = ? AND status != 'withdrawn'",
+             (handle, account_id)),
+            ("DELETE FROM replay_runs WHERE dataset_id = ? AND account_id = ?",
+             (handle, account_id))]
+
+
 def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
-          confirm_digest: str | None) -> dict[str, Any]:
-    """Delete a quarantined real import (``imp-``) or quarantined correction (``cor-``)."""
+          confirm_digest: str | None, store: Any = None) -> dict[str, Any]:
+    """Delete a quarantined real import (``imp-``) or quarantined correction (``cor-``).
+
+    ``store`` (the account's PersonaDesk job ledger) lets the purge blank the drafts made from
+    every revoked snapshot immediately."""
     ws.authorize(principal, account_id, "purge", handle)
 
     def deny(code: str, message: str) -> ReplyOpsError:
@@ -294,8 +339,11 @@ def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
             raise deny("PURGE_UNCONFIRMED", "Purge must confirm the import's file digest.")
         targets = [ws.private_records_path(account_id, handle).parent]
         statements = _derived_import_statements(ws, account_id, handle, targets)
+        if item["class_source"] == "converted":  # a withdrawn converted dataset
+            statements += _converted_output_statements(ws, account_id, handle, targets)
         statements += [(f"DELETE FROM {table} WHERE import_id = ?", (handle,))
-                       for table in ("split_manifests", "validations", "declarations",
+                       for table in ("split_manifests", "split_lineage",
+                                     "lineage_indexed_imports", "validations", "declarations",
                                      "snapshots", "imports")]
     # Move the private files aside first so a failed registry delete can be undone.
     moved = []
@@ -319,8 +367,11 @@ def purge(ws: Workspace, *, principal: str, account_id: str, handle: str,
         else:
             tomb.unlink()
     ws.audit(principal, account_id, "purge", handle, "purged")
-    return {"ok": True, "purged": handle,
-            "note": "Registry rows and private files were deleted; the audit keeps no content."}
+    out = {"ok": True, "purged": handle,
+           "note": "Registry rows and private files were deleted; the audit keeps no content."}
+    if store is not None:  # else drafts are blanked on the next operator job command
+        out["drafts_revoked"] = scrub_revoked_drafts(ws, store, account_id)
+    return out
 
 
 def _move_aside(paths: list[Path]) -> list[tuple[Path, Path]]:
@@ -334,7 +385,7 @@ def _move_aside(paths: list[Path]) -> list[tuple[Path, Path]]:
 
 
 def withdraw(ws: Workspace, *, principal: str, account_id: str, handle: str,
-             confirm_digest: str | None) -> dict[str, Any]:
+             confirm_digest: str | None, store: Any = None) -> dict[str, Any]:
     """Withdraw a pending/approved synthetic import (``imp-``) or correction (``cor-``).
 
     It is re-classified real and quarantined (blocking code ``WITHDRAWN``), so it leaves
@@ -396,10 +447,16 @@ def withdraw(ws: Workspace, *, principal: str, account_id: str, handle: str,
             raise deny("WITHDRAW_UNCONFIRMED", "Withdraw must confirm the import's file digest.")
         snapshot = ws.snapshot_for_import(handle)
         paths = [ws.private_records_path(account_id, handle).parent]
+        statements: list[tuple[str, tuple[Any, ...]]] = []
         if snapshot is not None:
             paths.append(ws.snapshot_dir(account_id, snapshot["snapshot_id"]))
+            statements.append(_revoke_statement(account_id, snapshot["snapshot_id"]))
+        if item["class_source"] == "converted":
+            statements += _converted_output_statements(ws, account_id, handle, paths)
         moved = _move_aside(paths)
         try:
+            for sql, params in statements:
+                ws.conn.execute(sql, params)
             ws.conn.execute("DELETE FROM snapshots WHERE import_id = ?", (handle,))
             cursor = ws.conn.execute(
                 "UPDATE imports SET input_class = 'real', stage = 'quarantined',"
@@ -419,6 +476,8 @@ def withdraw(ws: Workspace, *, principal: str, account_id: str, handle: str,
         else:
             tomb.unlink()
     ws.audit(principal, account_id, "withdraw", handle, "withdrawn")
-    return {"ok": True, "withdrawn": handle,
+    revoked = {} if store is None else {
+        "drafts_revoked": scrub_revoked_drafts(ws, store, account_id)}
+    return {"ok": True, "withdrawn": handle, **revoked,
             "note": "Re-classified real and quarantined; files deleted; its digests now count "
                     "as real history. The audit keeps no content."}
