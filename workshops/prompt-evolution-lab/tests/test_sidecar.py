@@ -37,7 +37,7 @@ from replyops.registry import Workspace
 TOKEN = "s" * 32
 REAL_CONNECT = socket.socket.connect
 PROFILE = "ro-demo"
-DATA_ROUTES = ("/v1/overview", "/v1/imports", "/v1/jobs", "/v1/corrections",
+DATA_ROUTES = ("/v1/overview", "/v1/imports", "/v1/jobs", "/v1/triage", "/v1/corrections",
                "/v1/learning/conversions", "/v1/learning/snapshots", "/v1/learning/splits",
                "/v1/learning/replays", "/v1/learning/optimizations",
                "/v1/learning/evaluations", "/v1/learning/releases", "/v1/audit")
@@ -80,13 +80,14 @@ def production(ws, store):
             "real_dataset": receipt["dataset_id"]}
 
 
-def start(home: Path, tmp_path: Path, *, principal="alice", state_db=None):
+def start(home: Path, tmp_path: Path, *, principal="alice", state_db=None, labels_file=None):
     token_file = tmp_path / "webui" / "sidecar-auth" / "replyops.token"
     token_file.parent.mkdir(parents=True, exist_ok=True)
     if not token_file.exists():
         token_file.write_text(TOKEN, encoding="utf-8")
     config = sidecar.SidecarConfig(profile=PROFILE, home=home, token_file=token_file,
-                                   principal=principal, state_db=state_db)
+                                   principal=principal, state_db=state_db,
+                                   labels_file=labels_file)
     server = sidecar.make_server(config, port=0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, token_file
@@ -495,4 +496,91 @@ def test_snapshot_messages_allows_dev_and_blocks_sealed(home, config, tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_replay_detail_shows_dev_draft_and_ref_and_hides_sealed(home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    from replyops import replay
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+        dev_rep = replay.replay(lws, principal="alice", account_id=DEMO, dataset_id=data.dev)
+        sealed_rep = replay.replay(lws, principal="bob", account_id=DEMO, dataset_id=data.sealed,
+                                   sealed_evaluation=True)
+    finally:
+        lws.close()
+    sealed_refs = [
+        json.loads(x)["message"]["body_text"]
+        for p in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/references.jsonl")
+        for x in p.read_text(encoding="utf-8").splitlines() if x
+    ]
+    assert sealed_refs
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        status, dev_view, _, _ = call(srv, f"/v1/learning/replays/{dev_rep['replay_id']}")
+        assert status == 200 and dev_view["available"] is True
+        assert dev_view["cases"]
+        assert all(c["split"] in ("train", "validation") for c in dev_view["cases"])
+        assert all(c["draft_body"] and c["reference_body"] for c in dev_view["cases"])
+        assert all("reference_token_f1" in c and "prohibited_claim_codes" in c
+                   for c in dev_view["cases"])
+
+        status, sealed_view, _, raw = call(srv, f"/v1/learning/replays/{sealed_rep['replay_id']}")
+        assert status == 200 and sealed_view["available"] is False
+        assert sealed_view["code"] == "SEALED_TEST_RESTRICTED"
+        text = raw.decode("utf-8")
+        for needle in sealed_refs:
+            assert needle not in text
+        assert call(srv, "/v1/learning/replays/rpl-000000000000")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_triage_eval_view_with_and_without_labels(ws, store, home, tmp_path):
+    _, receipt = import_csv(ws, rows_with_future_reply())
+    drafted = drafting.draft_reply(ws, store, principal="alice", account_id=DEMO,
+                                   dataset_id=receipt["dataset_id"], thread_id=THREAD_ROOT,
+                                   message_id=TARGET, program="triage_reply")
+    store.conn.close()
+    state_db = tmp_path / "state.db"
+    srv, _ = start(home.resolve(), tmp_path, state_db=state_db)
+    try:
+        status, body, _, _ = call(srv, "/v1/triage")
+        assert status == 200
+        t = body["triage"]
+        assert t["labels_configured"] is False and t["total_triage_jobs"] == 1
+        assert t["labeled_jobs"] == 0 and t["priority_accuracy"] is None
+        assert t["rows"][0]["job_id"] == drafted["job_id"]
+        assert t["rows"][0]["predicted_priority"] in ("low", "medium", "high")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    pred_p = drafted["draft"]["writer"]["priority"]
+    labels_path = tmp_path / "labels.json"
+    labels_path.write_text(json.dumps({
+        "schema": "replyops.helpdesk_labels/1",
+        "labels": {TARGET: {"priority": pred_p, "queue": "technical_support"}},
+    }), encoding="utf-8")
+    srv2, _ = start(home.resolve(), tmp_path, state_db=state_db, labels_file=labels_path)
+    try:
+        status, body, _, _ = call(srv2, "/v1/triage")
+        assert status == 200
+        t = body["triage"]
+        assert t["labels_configured"] is True and t["labels_loaded"] is True
+        assert t["labeled_jobs"] == 1 and t["priority_accuracy"] == 1.0
+        assert t["rows"][0]["gold_priority"] == pred_p
+        assert t["rows"][0]["gold_tag"] == "Technical Support"
+        assert t["priority_confusion"] == [
+            {"gold": pred_p, "predicted": pred_p, "count": 1, "correct": True}]
+        assert len(t["tag_confusion"]) == 1
+    finally:
+        srv2.shutdown()
+        srv2.server_close()
 

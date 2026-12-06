@@ -76,6 +76,7 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,256}$")
 JOB_ID_RE = re.compile(r"^job-[0-9a-f]{12}$")
 IMPORT_ID_RE = re.compile(r"^imp-[0-9a-f]{12}$")
 SNAPSHOT_ID_RE = re.compile(r"^snap-[0-9a-f]{12}$")
+REPLAY_ID_RE = re.compile(r"^rpl-[0-9a-f]{12}$")
 PREVIEW_CHARS = 140
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 8767  # must match the replyops origin in the WebUI manifests
@@ -230,6 +231,7 @@ class SidecarConfig:
     token_file: Path
     principal: str
     state_db: Path | None = None  # default: <home>/state/<profile>.db (the replyops CLI's)
+    labels_file: Path | None = None  # optional labels.json for read-only triage eval view
 
     @property
     def ledger(self) -> Path:
@@ -589,6 +591,163 @@ class ReplyOpsData:
                                       "operator", "ran_at", "report_digest")},
                  "summary": json.loads(r["summary"])} for r in rows]
 
+    def replay_detail(self, replay_id: str) -> dict[str, Any]:
+        """Per-case replay view for development splits (train/validation) only: draft, hidden
+        reference, token F1 and prohibited claims. Sealed-test replays are always refused."""
+        from . import dspy_program, metric, triage_reply
+        from .context import build_context
+        from .conversion import load_snapshot_extra
+        from .drafter import resolve_snapshot, sealed_test_import
+        from .records import EmailMessage, digest_json
+        from .splits import LEARNING_SPLITS
+
+        if not REPLAY_ID_RE.match(replay_id):
+            raise NotFound("unknown replay")
+        row = self.ws.conn.execute(
+            "SELECT * FROM replay_runs WHERE replay_id = ? AND account_id = ?",
+            (replay_id, self.account_id)).fetchone()
+        if row is None:
+            raise NotFound("unknown replay")
+        if sealed_test_import(self.ws, row["dataset_id"]):
+            return {"replay_id": replay_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        report_path = self.ws.replay_report_path(self.account_id, replay_id)
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"replay_id": replay_id, "available": False, "code": "REPORT_MISSING"}
+        if digest_json(report) != row["report_digest"]:
+            return {"replay_id": replay_id, "available": False, "code": "REPORT_INTEGRITY_FAILED"}
+        splits = list(report.get("splits") or [])
+        if report.get("sealed_test_exposure") or any(s not in LEARNING_SPLITS for s in splits):
+            return {"replay_id": replay_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        try:
+            snapshot = resolve_snapshot(self.ws, self.account_id, row["dataset_id"],
+                                        allow_sealed=False)
+            cases_map = {c["case_id"]: c for c in (json.loads(x) for x in load_snapshot_extra(
+                self.ws, snapshot, "cases.jsonl", "cases_digest"
+            ).decode("utf-8").splitlines() if x)}
+            refs_map = {r["reference_id"]: EmailMessage.from_dict(r["message"]) for r in (
+                json.loads(x) for x in load_snapshot_extra(
+                    self.ws, snapshot, "references.jsonl", "references_digest"
+                ).decode("utf-8").splitlines() if x)}
+        except ReplyOpsError as exc:
+            return {"replay_id": replay_id, "available": False, "code": exc.code}
+        prog = report.get("program") or {}
+        is_fake = prog.get("lm") == "fake"
+        is_triage = prog.get("id") == triage_reply.PROGRAM_ID
+        out_cases = []
+        for entry in report.get("cases") or []:
+            if entry.get("split") not in LEARNING_SPLITS:
+                continue  # defense in depth: never expose non-dev split rows
+            case = cases_map.get(entry["case_id"])
+            if case is None or case.get("split") not in LEARNING_SPLITS:
+                continue
+            ref = refs_map.get(case["reference_id"])
+            draft_body = None
+            if is_fake:
+                ctx = build_context(snapshot, case["thread_id"], case["target_message_id"])
+                try:
+                    if is_triage:
+                        draft_body = triage_reply.run_program(
+                            ctx, triage_reply.FakeTriageLM()).body
+                    else:
+                        draft_body = dspy_program.run_program(
+                            ctx, dspy_program.FakeReplyLM()).body
+                except ReplyOpsError:
+                    draft_body = None
+            prohibited_codes = (
+                [code for code, pat in metric.prohibited_claims(case["scenario"])
+                 if re.search(pat, draft_body, re.IGNORECASE)]
+                if isinstance(draft_body, str) else []
+            )
+            metrics = entry.get("metrics") or {}
+            out_cases.append({
+                "case_id": entry["case_id"], "family": entry["family"],
+                "split": entry["split"], "cutoff": entry["cutoff"],
+                "excluded_after_cutoff": entry.get("excluded_after_cutoff", 0),
+                "hidden_in_prompt": bool(entry.get("hidden_in_prompt")),
+                "reference_token_f1": metrics.get("reference_token_f1"),
+                "prohibited_claims": metrics.get("prohibited_claims", 0),
+                "prohibited_claim_codes": prohibited_codes,
+                "draft_body": draft_body,
+                "reference_body": ref.body_text if ref is not None else None,
+            })
+        return {
+            "replay_id": replay_id, "available": True, "dataset_id": row["dataset_id"],
+            "snapshot_id": row["snapshot_id"], "splits": splits, "program": prog,
+            "counts": report.get("counts"), "metrics": report.get("metrics"),
+            "leakage_free": bool(report.get("leakage_free")),
+            "ran_at": row["ran_at"], "cases": out_cases,
+            "note": "Development splits (train/validation) only. Sealed-test references and "
+                    "drafts stay hidden.",
+        }
+
+    def triage_evaluation(self) -> dict[str, Any]:
+        """Predicted versus dataset priority and tag per triage job, with confusion tables.
+        Dataset labels come only from the optional --labels file and never reach any prompt."""
+        from collections import Counter
+
+        from .triage_reply import TAG_FOR_QUEUE
+
+        labels = _load_labels(self.config.labels_file)
+        rows = []
+        p_conf: Counter[tuple[str, str]] = Counter()
+        t_conf: Counter[tuple[str, str]] = Counter()
+        p_ok = t_ok = labeled = 0
+        for job in self._job_rows():
+            drafts = self.store.drafts(job["job_id"])
+            if not drafts:
+                continue
+            latest = drafts[-1]
+            writer = latest["writer"]
+            if "priority" not in writer or "tag" not in writer or writer.get("revoked"):
+                continue
+            first = drafts[0]
+            cutoff = first["writer"].get("cutoff") or {}
+            target = cutoff.get("target_message_id") or next(
+                (e.get("message_id") for e in first["evidence"] if e.get("message_id")), None)
+            pred_p, pred_t = writer.get("priority"), writer.get("tag")
+            gold = labels.get(target) if (labels is not None and target) else None
+            gold_p = gold.get("priority") if isinstance(gold, dict) else None
+            gold_q = gold.get("queue") if isinstance(gold, dict) else None
+            gold_t = TAG_FOR_QUEUE.get(gold_q, gold_q) if gold_q is not None else None
+            p_match = (pred_p == gold_p) if gold_p is not None else None
+            t_match = (pred_t == gold_t) if gold_t is not None else None
+            if gold_p is not None and gold_t is not None:
+                labeled += 1
+                p_ok += int(bool(p_match))
+                t_ok += int(bool(t_match))
+                p_conf[(gold_p, str(pred_p))] += 1
+                t_conf[(gold_t, str(pred_t))] += 1
+            preview = self._target_preview(job)
+            rows.append({
+                "job_id": job["job_id"], "target_message_id": target,
+                "subject": preview["subject"] if preview else None,
+                "predicted_priority": pred_p, "gold_priority": gold_p,
+                "priority_correct": p_match,
+                "predicted_tag": pred_t, "gold_tag": gold_t, "tag_correct": t_match,
+            })
+        return {
+            "labels_configured": self.config.labels_file is not None,
+            "labels_loaded": labels is not None,
+            "total_triage_jobs": len(rows), "labeled_jobs": labeled,
+            "priority_accuracy": round(p_ok / labeled, 4) if labeled else None,
+            "tag_accuracy": round(t_ok / labeled, 4) if labeled else None,
+            "priority_confusion": [
+                {"gold": g, "predicted": p, "count": n, "correct": g == p}
+                for (g, p), n in sorted(p_conf.items())
+            ],
+            "tag_confusion": [
+                {"gold": g, "predicted": p, "count": n, "correct": g == p}
+                for (g, p), n in sorted(t_conf.items())
+            ],
+            "rows": rows,
+            "note": "Read-only sidecar evaluation view. Dataset labels are read only from "
+                    "--labels by the sidecar and never enter any prompt.",
+        }
+
     def optimizations(self) -> list[dict[str, Any]]:
         from .optimizer import job_view
 
@@ -653,6 +812,18 @@ class ReplyOpsData:
         return [{**dict(r), "simulated": bool(r["simulated"])} for r in rows]
 
 
+def _load_labels(path: Path | None) -> dict[str, dict[str, Any]] | None:
+    if path is None or not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(raw, dict) and isinstance(raw.get("labels"), dict):
+        return raw["labels"]
+    return raw if isinstance(raw, dict) else None
+
+
 def _body_preview(text: str, limit: int = PREVIEW_CHARS) -> str:
     collapsed = " ".join(str(text or "").split())
     if len(collapsed) <= limit:
@@ -688,6 +859,7 @@ ROUTES: dict[str, tuple[str, Route]] = {
     "/v1/overview": ("overview", ReplyOpsData.overview),
     "/v1/imports": ("imports", ReplyOpsData.imports),
     "/v1/jobs": ("jobs", ReplyOpsData.jobs),
+    "/v1/triage": ("triage", ReplyOpsData.triage_evaluation),
     "/v1/corrections": ("corrections", ReplyOpsData.corrections),
     "/v1/learning/conversions": ("conversions", ReplyOpsData.conversions),
     "/v1/learning/snapshots": ("snapshots", ReplyOpsData.snapshots),
@@ -701,6 +873,7 @@ ROUTES: dict[str, tuple[str, Route]] = {
 JOB_ROUTE = re.compile(r"^/v1/jobs/([^/]+)(/context)?$")
 IMPORT_MESSAGES_ROUTE = re.compile(r"^/v1/imports/([^/]+)/messages$")
 SNAPSHOT_MESSAGES_ROUTE = re.compile(r"^/v1/learning/snapshots/([^/]+)/messages$")
+REPLAY_DETAIL_ROUTE = re.compile(r"^/v1/learning/replays/([^/]+)$")
 
 
 class SidecarHandler(BaseHTTPRequestHandler):
@@ -779,7 +952,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
         job_match = JOB_ROUTE.match(path)
         imp_match = IMPORT_MESSAGES_ROUTE.match(path)
         snap_match = SNAPSHOT_MESSAGES_ROUTE.match(path)
-        if path not in ROUTES and not (job_match or imp_match or snap_match):
+        rpl_match = REPLAY_DETAIL_ROUTE.match(path)
+        if path not in ROUTES and not (job_match or imp_match or snap_match or rpl_match):
             return HTTPStatus.NOT_FOUND, {"error": "unknown route"}
         with self._data() as data:
             base = {"account_id": data.account_id, "read_only": True}
@@ -791,6 +965,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
                 return HTTPStatus.OK, {**base, **data.import_messages(imp_match.group(1))}
             if snap_match:
                 return HTTPStatus.OK, {**base, **data.snapshot_messages(snap_match.group(1))}
+            if rpl_match:
+                return HTTPStatus.OK, {**base, **data.replay_detail(rpl_match.group(1))}
             key, route = ROUTES[path]
             return HTTPStatus.OK, {**base, key: route(data)}
 
@@ -866,6 +1042,8 @@ def main(argv: list[str] | None = None) -> int:
                                        "lab's artifacts/replyops)")
     parser.add_argument("--state-db", default=os.environ.get("PERSONADESK_STATE_DB"),
                         help="Job ledger SQLite (default: <home>/state/<profile>.db)")
+    parser.add_argument("--labels", help="Optional labels.json for the read-only triage "
+                                         "evaluation view (never reaches any prompt)")
     parser.add_argument("--host", default=LOOPBACK, help="Must be 127.0.0.1")
     parser.add_argument("--port", type=int,
                         default=int(os.environ.get("REPLYOPS_SIDECAR_PORT", DEFAULT_PORT)))
@@ -877,6 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
         profile=require_id(args.profile, "profile"),
         home=(Path(args.home).expanduser() if args.home else default_home()).resolve(),
         state_db=Path(args.state_db).expanduser().resolve() if args.state_db else None,
+        labels_file=Path(args.labels).expanduser().resolve() if args.labels else None,
         token_file=resolve_token_file(), principal=os_principal())
     server = make_server(config, args.port, args.host)
     print(f"ReplyOps sidecar for profile {config.profile} on http://{LOOPBACK}:{args.port}"

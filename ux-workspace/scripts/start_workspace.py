@@ -140,7 +140,8 @@ def replyops_sidecar_env(sidecar_env: dict[str, str]) -> dict[str, str]:
 
 
 def replyops_sidecar_cmd(profile: str, *, home: str | None = None,
-                         state_db: str | None = None, lab: Path = RO_LAB) -> list[str]:
+                         state_db: str | None = None, labels: str | None = None,
+                         lab: Path = RO_LAB) -> list[str]:
     """The read-only ReplyOps sidecar, run with the workshop's own environment (it needs the
     PersonaDesk ledger package). Always on 127.0.0.1."""
     cmd = [str(venv_python(lab / ".venv")), "-m", "replyops.sidecar", "--profile", profile,
@@ -149,6 +150,8 @@ def replyops_sidecar_cmd(profile: str, *, home: str | None = None,
         cmd += ["--home", home]
     if state_db:
         cmd += ["--state-db", state_db]
+    if labels:
+        cmd += ["--labels", labels]
     return cmd
 
 
@@ -229,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="ReplyOps runtime home (default: REPLYOPS_HOME or the lab's artifacts/replyops)")
     parser.add_argument("--replyops-state-db", default=None,
                         help="ReplyOps job ledger (default: <home>/state/<profile>.db)")
+    parser.add_argument("--replyops-labels", default=None,
+                        help="Optional labels.json for the ReplyOps read-only triage eval view")
     args = parser.parse_args(argv)
 
     if args.setup:
@@ -271,7 +276,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.replyops_profile:
             procs.append(spawn(
                 replyops_sidecar_cmd(args.replyops_profile, home=args.replyops_home,
-                                     state_db=args.replyops_state_db),
+                                     state_db=args.replyops_state_db,
+                                     labels=args.replyops_labels),
                 cwd=RO_LAB, env=replyops_sidecar_env(sidecar_env)))
         procs.append(spawn(
             [str(webui_python), "server.py"], cwd=WEBUI_DIR,
