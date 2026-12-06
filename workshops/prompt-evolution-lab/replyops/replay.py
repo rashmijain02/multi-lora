@@ -15,9 +15,13 @@ For every selected case of an approved converted snapshot the runner:
 
 Mode is ``historical_fidelity`` over fictional history: the policy/profile are the program's
 fixed Phase 2 defaults (no later preference exists yet). Cases must belong to a family whose
-split matches the source manifest, and no family may appear in another conversion of the same
-source. Learning splits (train/validation) replay by default; the sealed test split replays
-only with an explicit ``sealed_evaluation`` and the exposure is recorded.
+split matches the source manifest, no family may appear in another conversion of the same
+source, and no thread it shares with another import of the account (lineage index) may carry
+another split or sit in a conversion of the other scope there. Learning splits
+(train/validation) replay by default; the sealed test split replays only with an explicit
+``sealed_evaluation``. Its exposure is recorded *before* the first sealed case reaches the LM
+(``sealed_exposures`` row ``started`` plus an audit entry), finalized as ``completed`` or
+``hindsight_leak``, and left as ``aborted`` if the run fails.
 
 The report holds handles, digests, counts and numbers only, never message or draft text. The
 fake LM makes every score a pipeline check, not a quality measurement, and every result is
@@ -33,7 +37,7 @@ from datetime import datetime
 from typing import Any
 
 from .context import build_context
-from .conversion import load_snapshot_extra, snapshot_manifest
+from .conversion import lineage_contamination, load_snapshot_extra, snapshot_manifest
 from .drafter import resolve_snapshot
 from .errors import ReplyOpsError
 from .leakage import tokens
@@ -77,9 +81,6 @@ def _leaks(prompts: list[str], hidden: list[EmailMessage]) -> list[str]:
 def replay(ws: Workspace, *, principal: str, account_id: str, dataset_id: str,
            split: str | None = None, sealed_evaluation: bool = False,
            lm_factory: Any = None) -> dict[str, Any]:
-    from . import dspy_program
-    from .synthesis import PROHIBITED
-
     ws.authorize(principal, account_id, "replay", dataset_id)
 
     def deny(code: str, message: str) -> ReplyOpsError:
@@ -87,7 +88,7 @@ def replay(ws: Workspace, *, principal: str, account_id: str, dataset_id: str,
         return ReplyOpsError(code, message)
 
     try:
-        snapshot = resolve_snapshot(ws, account_id, dataset_id)
+        snapshot = resolve_snapshot(ws, account_id, dataset_id, allow_sealed=True)
         manifest = snapshot_manifest(ws, snapshot)
         cases = [json.loads(x) for x in load_snapshot_extra(
             ws, snapshot, "cases.jsonl", "cases_digest").decode("utf-8").splitlines() if x]
@@ -122,6 +123,46 @@ def replay(ws: Workspace, *, principal: str, account_id: str, dataset_id: str,
             raise deny("SPLIT_CONTAMINATION", "A case's split differs from its family's split.")
         if case["family"] in foreign:
             raise deny("SPLIT_CONTAMINATION", "A source family appears in another conversion.")
+    problem = lineage_contamination(ws, account_id, conversion["source_import_id"],
+                                    manifest["scope"], {c["family"]: c["split"] for c in cases})
+    if problem is not None:
+        raise deny(problem, "A case's source thread has another split, or is in a conversion of "
+                   "the other scope, in another import of this account.")
+
+    exposure_id = None
+    if "test" in selected_splits:  # recorded before any sealed case reaches the LM
+        exposure_id = "exp-" + uuid.uuid4().hex[:12]
+        ws.conn.execute(
+            "INSERT INTO sealed_exposures (exposure_id, account_id, dataset_id, snapshot_id,"
+            " operator, started_at, status) VALUES (?, ?, ?, ?, ?, ?, 'started')",
+            (exposure_id, account_id, dataset_id, snapshot.snapshot_id, principal, now()))
+        ws.conn.commit()
+        ws.audit(principal, account_id, "sealed_exposure", exposure_id, "started")
+    try:
+        return _run(ws, principal=principal, account_id=account_id, dataset_id=dataset_id,
+                    snapshot=snapshot, manifest=manifest, cases=cases,
+                    selected_splits=selected_splits, lm_factory=lm_factory, deny=deny,
+                    exposure_id=exposure_id)
+    except BaseException as exc:
+        if exposure_id is not None:
+            status = ("hindsight_leak" if isinstance(exc, ReplyOpsError)
+                      and exc.code == "HINDSIGHT_LEAK" else "aborted")
+            ws.conn.rollback()
+            ws.conn.execute(
+                "UPDATE sealed_exposures SET status = ?, finished_at = ?,"
+                " replay_id = COALESCE(replay_id, ?) WHERE exposure_id = ? AND status = 'started'",
+                (status, now(), (exc.details or {}).get("replay_id")
+                 if isinstance(exc, ReplyOpsError) else None, exposure_id))
+            ws.conn.commit()
+            ws.audit(principal, account_id, "sealed_exposure", exposure_id, status)
+        raise
+
+
+def _run(ws: Workspace, *, principal: str, account_id: str, dataset_id: str, snapshot: Any,
+         manifest: dict[str, Any], cases: list[dict[str, Any]], selected_splits: list[str],
+         lm_factory: Any, deny: Any, exposure_id: str | None) -> dict[str, Any]:
+    from . import dspy_program
+    from .synthesis import PROHIBITED
 
     thread_case = {c["thread_id"]: c["case_id"] for c in cases}
     references: dict[str, EmailMessage] | None = None
@@ -192,7 +233,13 @@ def replay(ws: Workspace, *, principal: str, account_id: str, dataset_id: str,
         " operator, ran_at, report_digest, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (replay_id, account_id, dataset_id, snapshot.snapshot_id, ",".join(selected_splits),
          principal, report["ran_at"], digest_json(report), canonical_json(summary)))
+    if exposure_id is not None and leaks == 0:
+        ws.conn.execute(
+            "UPDATE sealed_exposures SET status = 'completed', finished_at = ?, replay_id = ?"
+            " WHERE exposure_id = ?", (now(), replay_id, exposure_id))
     ws.conn.commit()
+    if exposure_id is not None and leaks == 0:
+        ws.audit(principal, account_id, "sealed_exposure", exposure_id, "completed")
     ws.audit(principal, account_id, "replay", dataset_id,
              "completed" if leaks == 0 else "hindsight_leak")
     if leaks:

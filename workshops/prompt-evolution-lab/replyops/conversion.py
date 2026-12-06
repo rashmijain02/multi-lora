@@ -40,20 +40,25 @@ import hashlib
 import hmac
 import json
 import math
+import os
 import secrets
 import shutil
+import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from . import leakage, pii, splits, synthesis
 from .errors import ReplyOpsError
+from .paths import private_mkdir
 from .records import (
     EmailMessage,
     canonical_json,
     digest_json,
     dump_records,
+    fold_text,
     normalize_text,
     records_digest,
     sha256_bytes,
@@ -116,8 +121,14 @@ def require_conversion_unlocked(ws: Workspace, principal: str, account_id: str, 
 def _real_source(ws: Workspace, principal: str, account_id: str, action: str,
                  import_id: str) -> dict[str, Any]:
     require_conversion_unlocked(ws, principal, account_id, action, import_id)
-    item = ws.get_import(import_id, account_id)
-    if item["input_class"] != "real" or item["stage"] != "quarantined":
+    try:
+        item = ws.get_import(import_id, account_id)
+    except ReplyOpsError as exc:
+        raise _deny(ws, principal, account_id, action, import_id, exc.code, str(exc)) from None
+    # A withdrawn converted dataset is re-classified real, but it is not a source import: its
+    # private records are gone and it already derives from another import.
+    if (item["input_class"] != "real" or item["stage"] != "quarantined"
+            or item["class_source"] == "converted"):
         raise _deny(ws, principal, account_id, action, import_id, "NOT_REAL_QUARANTINED",
                     "Only a quarantined real import is split and converted.")
     return item
@@ -127,10 +138,19 @@ def stored_account_secret(ws: Workspace, account_id: str) -> bytes:
     """A random 32-byte secret per account, created once in the private store (owner-only)."""
     path = ws.private_import_file(account_id, "keys", "family.key")
     if not path.is_file():
+        # Published with an atomic link (like Workspace.handle_key): concurrent first users
+        # cannot replace each other's secret; the loser reads the winner's.
+        private_mkdir(path.parent, ws.home)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
         try:
-            atomic_write(path, secrets.token_bytes(32), base=ws.home)
-        except FileExistsError:  # pragma: no cover - concurrent creation
-            pass
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(secrets.token_bytes(32))
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                pass
+        finally:
+            Path(tmp).unlink(missing_ok=True)
     data = path.read_bytes()
     if len(data) != 32:
         raise ReplyOpsError("FAMILY_KEY_INVALID", "The private family key is damaged.")
@@ -149,21 +169,216 @@ def family_key(ws: Workspace, account_id: str, records_digest: str) -> bytes:
                     f"replyops.family-key/1:{records_digest}".encode(), hashlib.sha256).digest()
 
 
+def case_seed_key(ws: Workspace, account_id: str, generation: int = 0) -> bytes:
+    """Private per-account key mixed into every generator seed: a family handle (visible in
+    reports) is not enough to regenerate a candidate, so rejected attempts cannot be
+    regenerated outside the registry. Deterministic per registry (and per pinned secret).
+    ``generation`` counts withdrawn earlier conversions of the same source and scope, so a
+    re-conversion does not regenerate the withdrawn (now real-history) records."""
+    label = b"replyops.case-seed/1" + (f":{generation}".encode() if generation else b"")
+    return hmac.new(account_secret(ws, account_id), label, hashlib.sha256).digest()
+
+
+# ---- account-level lineage index -----------------------------------------------------------
+def _lineage_secret(ws: Workspace, account_id: str) -> bytes:
+    return hmac.new(account_secret(ws, account_id), b"replyops.lineage-key/1",
+                    hashlib.sha256).digest()
+
+
+def _normalized_id(value: str) -> str:
+    return fold_text(value).strip("<> ")
+
+
+def lineage_keys(ws: Workspace, account_id: str,
+                 records: Iterable[EmailMessage]) -> dict[str, set[str]]:
+    """``{thread_id: keys}``: keyed HMACs of the thread's normalized thread ID, every
+    normalized Message-ID in it and every record's overlap digest. Thread and Message-IDs share
+    one namespace, so a thread named by its root Message-ID in one export matches the same
+    message in another; the overlap digest matches a re-identified copy of a record."""
+    key = _lineage_secret(ws, account_id)
+
+    def mac(kind: str, value: str) -> str:
+        return hmac.new(key, f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()
+
+    out: dict[str, set[str]] = {}
+    for record in records:
+        keys = out.setdefault(record.thread_id, set())
+        keys.add(mac("id", _normalized_id(record.thread_id)))
+        keys.add(mac("id", _normalized_id(record.message_id)))
+        keys.add(mac("record", record.overlap_digest()))
+    return out
+
+
+def _chunks(values: Iterable[str], size: int = 500) -> Iterable[list[str]]:
+    unique = sorted(set(values))
+    for start in range(0, len(unique), size):
+        yield unique[start:start + size]
+
+
+def _marks(chunk: list[str]) -> str:
+    return ", ".join("?" * len(chunk))
+
+
+def _index_lineage(ws: Workspace, account_id: str, import_id: str, manifest: dict[str, Any],
+                   families: dict[str, list[str]], thread_keys: dict[str, set[str]]) -> None:
+    """Record every key of every family with its split (no commit)."""
+    split_of = splits.family_splits(manifest)
+    ws.conn.executemany(
+        "INSERT OR IGNORE INTO split_lineage (account_id, lineage_key, import_id, family, split)"
+        " VALUES (?, ?, ?, ?, ?)",
+        [(account_id, k, import_id, family, split_of[family])
+         for family, threads in families.items() for t in threads
+         for k in thread_keys.get(t, ())])
+    ws.conn.execute("INSERT OR IGNORE INTO lineage_indexed_imports (import_id) VALUES (?)",
+                    (import_id,))
+
+
+def ensure_lineage_index(ws: Workspace, account_id: str) -> None:
+    """Index split imports made before the lineage index existed (conversion boundary: reads
+    their private lineage and records). Fails closed with ``LINEAGE_UNAVAILABLE``."""
+    rows = ws.conn.execute(
+        "SELECT * FROM split_manifests WHERE account_id = ? AND import_id NOT IN"
+        " (SELECT import_id FROM lineage_indexed_imports)", (account_id,)).fetchall()
+    for row in rows:
+        try:
+            item = ws.get_import(row["import_id"], account_id)
+            lineage = _lineage(ws, account_id, row["import_id"], dict(row))
+            records = ws.read_private_records(item)
+        except (OSError, ValueError, ReplyOpsError):
+            raise ReplyOpsError("LINEAGE_UNAVAILABLE",
+                                "An earlier split import could not be indexed for lineage; "
+                                "restore or purge it first.") from None
+        _index_lineage(ws, account_id, row["import_id"], json.loads(row["manifest"]),
+                       lineage["families"], lineage_keys(ws, account_id, records))
+        ws.conn.commit()
+
+
+def lineage_indexed(ws: Workspace, account_id: str) -> bool:
+    """Whether every split import of the account is in the lineage index."""
+    return ws.conn.execute(
+        "SELECT 1 FROM split_manifests WHERE account_id = ? AND import_id NOT IN"
+        " (SELECT import_id FROM lineage_indexed_imports) LIMIT 1",
+        (account_id,)).fetchone() is None
+
+
+def _prior_splits(ws: Workspace, account_id: str, import_id: str,
+                  thread_keys: dict[str, set[str]]) -> dict[str, set[str]]:
+    """``{thread_id: splits}`` already assigned to any of the thread's keys in another
+    import of the same account."""
+    key_splits: dict[str, set[str]] = {}
+    for chunk in _chunks(k for keys in thread_keys.values() for k in keys):
+        for row in ws.conn.execute(
+                "SELECT lineage_key, split FROM split_lineage WHERE account_id = ?"
+                f" AND import_id != ? AND lineage_key IN ({_marks(chunk)})",
+                (account_id, import_id, *chunk)):
+            key_splits.setdefault(row["lineage_key"], set()).add(row["split"])
+    return {t: set().union(*(key_splits.get(k, set()) for k in keys))
+            for t, keys in thread_keys.items()}
+
+
+def related_imports(ws: Workspace, account_id: str, import_id: str) -> set[str]:
+    """Every split import of the account that shares a thread (transitively, through the
+    lineage index) with ``import_id``, including itself."""
+    seen = {import_id}
+    frontier = {import_id}
+    while frontier:
+        keys = [r["lineage_key"] for chunk in _chunks(frontier) for r in ws.conn.execute(
+            "SELECT DISTINCT lineage_key FROM split_lineage WHERE account_id = ?"
+            f" AND import_id IN ({_marks(chunk)})", (account_id, *chunk))]
+        found: set[str] = set()
+        for chunk in _chunks(keys):
+            found |= {r["import_id"] for r in ws.conn.execute(
+                "SELECT DISTINCT import_id FROM split_lineage WHERE account_id = ?"
+                f" AND lineage_key IN ({_marks(chunk)})", (account_id, *chunk))}
+        frontier = found - seen
+        seen |= found
+    return seen
+
+
+def related_conversions(ws: Workspace, account_id: str, import_id: str) -> list[dict]:
+    """Conversion runs (any status) of every import sharing a thread with ``import_id``."""
+    out: list[dict] = []
+    for chunk in _chunks(related_imports(ws, account_id, import_id)):
+        out += [dict(r) for r in ws.conn.execute(
+            "SELECT conversion_id, source_import_id, scope, converter, status FROM conversions"
+            f" WHERE account_id = ? AND source_import_id IN ({_marks(chunk)})",
+            (account_id, *chunk))]
+    return out
+
+
+def development_operators(ws: Workspace, account_id: str, import_id: str) -> set[str]:
+    """Who ran or approved a development conversion of any import sharing a thread with
+    ``import_id`` (they may not see sealed-test details)."""
+    dev = [c for c in related_conversions(ws, account_id, import_id)
+           if c["scope"] == "development"]
+    approvers = {r["actor"] for c in dev for r in ws.conn.execute(
+        "SELECT actor FROM audit WHERE action = 'approve_conversion' AND subject = ?"
+        " AND outcome = 'approved'", (c["conversion_id"],))}
+    return {c["converter"] for c in dev} | approvers
+
+
+def lineage_contamination(ws: Workspace, account_id: str, source_import_id: str, scope: str,
+                          families: dict[str, str]) -> str | None:
+    """Cross-import contamination check over the lineage index (no source content is read).
+
+    ``families`` maps each case family of ``source_import_id`` to its split. A family is
+    contaminated when a thread it shares with another import was assigned a different
+    (non-quarantined) split there, or its family there is in a conversion of another scope.
+    Returns a reason code or ``None``."""
+    if not lineage_indexed(ws, account_id):
+        return "LINEAGE_INDEX_REQUIRED"
+    other_scope: dict[str, set[str]] = {}
+    for conv in ws.conn.execute(
+            "SELECT source_import_id, report FROM conversions WHERE account_id = ? AND scope != ?"
+            " AND report IS NOT NULL AND status IN ('candidate', 'approved')",
+            (account_id, scope)):
+        other_scope.setdefault(conv["source_import_id"], set()).update(
+            c["family"] for c in json.loads(conv["report"]).get("cases", []))
+    for family, split in families.items():
+        keys = [r["lineage_key"] for r in ws.conn.execute(
+            "SELECT lineage_key FROM split_lineage WHERE import_id = ? AND family = ?",
+            (source_import_id, family))]
+        for chunk in _chunks(keys):
+            for row in ws.conn.execute(
+                    "SELECT DISTINCT import_id, family, split FROM split_lineage WHERE"
+                    f" account_id = ? AND import_id != ? AND lineage_key IN ({_marks(chunk)})",
+                    (account_id, source_import_id, *chunk)):
+                if row["split"] not in (split, "quarantined"):
+                    return "SPLIT_CONTAMINATION"
+                if row["family"] in other_scope.get(row["import_id"], set()):
+                    return "SPLIT_CONTAMINATION"
+    return None
+
+
 def assign_split(ws: Workspace, *, principal: str, account_id: str, import_id: str,
                  fractions: tuple[float, float, float] | None = None) -> dict[str, Any]:
+    """Assign the split of one import. Threads already assigned in another import of the same
+    account (matched through the lineage index) inherit that split, or are quarantined when
+    the inherited splits disagree or conflict with time order (:func:`splits.assign_splits`).
+    """
     ws.authorize(principal, account_id, "split", import_id)
     item = _real_source(ws, principal, account_id, "split", import_id)
     if split_row(ws, import_id) is not None:
         raise _deny(ws, principal, account_id, "split", import_id, "SPLIT_ALREADY_ASSIGNED",
                     "This import already has a split manifest; it is immutable.")
-    records = ws.read_private_records(item)
-    manifest, lineage = splits.assign_splits(
-        records, fractions or splits.DEFAULT_FRACTIONS, synthesis.recipe_digest(), import_id,
-        family_key(ws, account_id, item["records_digest"]))
-    lineage_bytes = canonical_json(lineage).encode("utf-8")
-    path = ws.private_import_file(account_id, import_id, "lineage.json")
-    atomic_write(path, lineage_bytes, base=ws.home)
     try:
+        ensure_lineage_index(ws, account_id)
+    except ReplyOpsError as exc:
+        raise _deny(ws, principal, account_id, "split", import_id, exc.code, str(exc)) from None
+    records = ws.read_private_records(item)
+    thread_keys = lineage_keys(ws, account_id, records)
+    key = family_key(ws, account_id, item["records_digest"])
+    path = ws.private_import_file(account_id, import_id, "lineage.json")
+    # One write transaction from reading earlier assignments to indexing this one, so two
+    # imports of the same thread split concurrently cannot both miss each other.
+    ws.conn.commit()
+    ws.conn.execute("BEGIN IMMEDIATE")
+    try:
+        manifest, lineage = splits.assign_splits(
+            records, fractions or splits.DEFAULT_FRACTIONS, synthesis.recipe_digest(),
+            import_id, key, prior=_prior_splits(ws, account_id, import_id, thread_keys))
+        lineage_bytes = canonical_json(lineage).encode("utf-8")
+        atomic_write(path, lineage_bytes, base=ws.home)
         ws.conn.execute(
             "INSERT INTO split_manifests (import_id, account_id, created_by, created_at,"
             " recipe_digest, manifest_digest, manifest, lineage_digest)"
@@ -171,6 +386,7 @@ def assign_split(ws: Workspace, *, principal: str, account_id: str, import_id: s
             (import_id, account_id, principal, now(), manifest["recipe_digest"],
              splits.manifest_digest(manifest), canonical_json(manifest),
              sha256_bytes(lineage_bytes)))
+        _index_lineage(ws, account_id, import_id, manifest, lineage["families"], thread_keys)
         ws.conn.commit()
     except BaseException:
         ws.conn.rollback()
@@ -254,6 +470,14 @@ def _split_codes(generated: synthesis.GeneratedCase, family_split: str, scope: s
     return codes
 
 
+def _bucketed(counts: dict[str, int]) -> dict[str, str]:
+    """Coarse buckets instead of exact source-index sizes (they describe the source)."""
+    def bucket(n: int) -> str:
+        return "0" if n == 0 else "1-9" if n < 10 else "10-99" if n < 100 else "100+"
+
+    return {k: bucket(v) for k, v in counts.items()}
+
+
 def _failed(result: dict[str, dict[str, int]]) -> list[str]:
     return sorted({code for codes in result.values() for code in codes})
 
@@ -317,6 +541,11 @@ def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, s
         raise _deny(ws, principal, account_id, "convert", import_id, "INVALID_SCOPE",
                     f"scope must be one of {sorted(SCOPES)}.")
     item = _real_source(ws, principal, account_id, "convert", import_id)
+    try:
+        ensure_lineage_index(ws, account_id)
+    except ReplyOpsError as exc:
+        raise _deny(ws, principal, account_id, "convert", import_id, exc.code,
+                    str(exc)) from None
     for check in (pii.require, synthesis.require_faker):
         try:
             check()
@@ -333,8 +562,10 @@ def convert(ws: Workspace, *, principal: str, account_id: str, import_id: str, s
     if any(e["scope"] == scope and e["status"] in ("candidate", "approved") for e in existing):
         raise _deny(ws, principal, account_id, "convert", import_id, "CONVERSION_EXISTS",
                     "This scope already has a candidate or approved conversion.")
-    # Any earlier run of the other scope (even a failed one) read those sources.
-    if any(e["scope"] != scope and e["converter"] == principal for e in existing):
+    # Any earlier run of the other scope (even a failed one) read those sources; that holds
+    # for every import sharing a thread with this one (account-level lineage index).
+    if any(e["scope"] != scope and e["converter"] == principal
+           for e in related_conversions(ws, account_id, import_id)):
         raise _deny(ws, principal, account_id, "convert", import_id,
                     "SEALED_CONVERSION_NOT_ISOLATED",
                     "The development and sealed-test conversions must be run by different "
@@ -406,6 +637,9 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
     grouped = read_source_records(ws, item, row, families)
     index = _source_index(grouped)
     stamp = now()
+    seed_key = case_seed_key(ws, account_id, ws.conn.execute(
+        "SELECT COUNT(*) FROM conversions WHERE source_import_id = ? AND scope = ?"
+        " AND status = 'withdrawn'", (item["import_id"], scope)).fetchone()[0])
     worlds = _other_worlds(ws, item["import_id"], conversion_id)
     gate_totals = {g: {"checked": 0, "failed": 0, "codes": {}} for g in GATES}
     outcomes: list[dict[str, Any]] = []
@@ -441,7 +675,7 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
             attempts = attempt
             generated = generator(spec, family=family, split=family_split[family],
                                   attempt=attempt, dataset_id=output_id, account_id=account_id,
-                                  imported_at=stamp)
+                                  imported_at=stamp, seed_key=seed_key)
             result = gate_case(generated, index)
             result["splits"] = _split_codes(generated, family_split[family], scope, worlds)
             for gate, found in result.items():
@@ -452,7 +686,9 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
                     gate_totals[gate]["codes"][code] = gate_totals[gate]["codes"].get(
                         code, 0) + count
             codes = _failed(result)
-            ledger(family, attempt, "accepted" if not codes else "rejected", codes)
+            # Per-attempt codes of a rejected attempt are a membership signal (which source
+            # string a generated value hit); only the aggregate gate counts are kept.
+            ledger(family, attempt, "accepted" if not codes else "rejected", [])
             if not codes:
                 generated.case["world"] = {k: list(v) for k, v in generated.entities.items()}
                 accepted.append(generated)
@@ -460,7 +696,7 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
                 outcome = "accepted"
                 break
         outcomes.append({"family": family, "split": family_split[family], "outcome": outcome,
-                         "attempts": attempts, "codes": codes})
+                         "attempts": attempts, "codes": []})
 
     counts = {k: sum(1 for o in outcomes if o["outcome"] == k)
               for k in ("accepted", "rejected", "excluded", "budget_exhausted")}
@@ -479,7 +715,7 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
                    "attempt_budget": budget, "max_attempts_per_scenario":
                    MAX_ATTEMPTS_PER_SCENARIO, "attempts_used": used,
                    "generator_lm_calls": 0, "verification_lm_calls": 0},
-        "gates": gate_totals, "source_index": index.counts,
+        "gates": gate_totals, "source_index": _bucketed(index.counts),
         "family_outcomes": outcomes, "complete": counts["accepted"] == len(families),
         "note": NOTE,
     }
@@ -493,7 +729,8 @@ def _run(ws: Workspace, *, conversion_id: str, item: dict[str, Any], row: dict[s
     cases = [g.case for g in accepted]
     references = [{"reference_id": g.reference.message_id, "case_id": g.case["case_id"],
                    "message": g.reference.to_dict()} for g in accepted]
-    if ws.overlaps_real_input(account_id, [r.content_digest for r in records]):
+    if ws.overlaps_real_input(account_id, [r.content_digest for r in records],
+                              overlap_digests=[r.overlap_digest() for r in records]):
         raise ReplyOpsError("EXACT_DUPLICATE", "A generated record equals real input.",
                             {"report": report})
     stored, case_bytes, ref_bytes = dump_records(records), _jsonl(cases), _jsonl(references)
@@ -564,11 +801,25 @@ def conversion_view(ws: Workspace, row: dict[str, Any], *, detail: bool = False)
 
 def conversion_status(ws: Workspace, *, principal: str, account_id: str,
                       conversion_id: str) -> dict[str, Any]:
+    """Conversion metadata. A sealed-test conversion shows counts only (no family handles,
+    scenario specs or ledger entries) to anyone who ran or approved a development conversion
+    of an import sharing a thread with its source."""
     ws.authorize(principal, account_id, "conversion_status", conversion_id)
     row = conversion_row(ws, conversion_id, account_id)
     ledger = ws.conn.execute(
         "SELECT family, attempt, lm_calls, outcome, codes FROM budget_ledger"
         " WHERE conversion_id = ? ORDER BY entry_id", (conversion_id,)).fetchall()
+    if row["scope"] == "sealed_test" and principal in development_operators(
+            ws, account_id, row["source_import_id"]):
+        outcomes: dict[str, int] = {}
+        for entry in ledger:
+            outcomes[entry["outcome"]] = outcomes.get(entry["outcome"], 0) + 1
+        ws.audit(principal, account_id, "conversion_status", conversion_id, "restricted",
+                 "SEALED_TEST_RESTRICTED")
+        return {"ok": True, **conversion_view(ws, row), "restricted": "SEALED_TEST_RESTRICTED",
+                "budget_ledger_counts": {"entries": len(ledger), "outcomes": outcomes},
+                "note": "Sealed-test details are hidden from operators of the development "
+                        "conversion; counts only."}
     return {"ok": True, **conversion_view(ws, row, detail=True),
             "budget_ledger": [{**dict(e), "codes": json.loads(e["codes"])} for e in ledger]}
 
@@ -637,6 +888,12 @@ def approve_conversion(ws: Workspace, *, principal: str, account_id: str, conver
         raise deny("NOT_PENDING_APPROVAL", "The converted dataset is not awaiting approval.")
     if principal in (row["converter"], item["importer"]):
         raise deny("SELF_APPROVAL", "The converting operator cannot approve the conversion.")
+    if row["scope"] == "sealed_test" and any(
+            c["scope"] == "development" and c["converter"] == principal
+            for c in related_conversions(ws, account_id, row["source_import_id"])):
+        raise deny("SEALED_CONVERSION_NOT_ISOLATED",
+                   "The operator who ran a development conversion of this source cannot "
+                   "approve its sealed-test conversion.")
     if confirm_digest != item["records_digest"]:
         raise deny("APPROVAL_UNCONFIRMED", "Approval must confirm the records digest.")
     if not row["complete"] and not accept_incomplete:
@@ -659,8 +916,19 @@ def approve_conversion(ws: Workspace, *, principal: str, account_id: str, conver
     except ReplyOpsError as exc:
         raise deny(exc.code, str(exc)) from None
     family_split = splits.family_splits(manifest)
-    grouped = read_source_records(ws, source, split, sorted({g.case["family"]
-                                                              for g in generated}))
+    try:
+        ensure_lineage_index(ws, account_id)
+    except ReplyOpsError as exc:
+        raise deny(exc.code, str(exc)) from None
+    problem = lineage_contamination(ws, account_id, source["import_id"], row["scope"],
+                                    {g.case["family"]: g.case["split"] for g in generated})
+    if problem is not None:
+        raise deny(problem, "A case's source thread has another split, or is in a conversion "
+                   "of the other scope, in another import of this account.")
+    # Re-gate against every in-scope family of the manifest (accepted, excluded or rejected),
+    # not only the accepted ones: a case may not copy a sibling family's source either.
+    grouped = read_source_records(ws, source, split, sorted(
+        f["family"] for f in manifest["families"] if f["split"] in SCOPES[row["scope"]]))
     index = _source_index(grouped)
     worlds = _other_worlds(ws, source["import_id"], conversion_id)
     failures: dict[str, int] = {}
@@ -679,7 +947,8 @@ def approve_conversion(ws: Workspace, *, principal: str, account_id: str, conver
         raise deny("VALIDATION_CHANGED", "The candidate no longer passes every gate.",
                    {"codes": failures})
     if ws.overlaps_real_input(account_id, [r.content_digest for r in records],
-                              exclude_import_id=item["import_id"]):
+                              exclude_import_id=item["import_id"],
+                              overlap_digests=[r.overlap_digest() for r in records]):
         raise deny("OVERLAPS_REAL_INPUT", "A converted record equals real input.")
     from .service import create_snapshot
 
@@ -806,12 +1075,13 @@ def convert_correction(ws: Workspace, *, principal: str, account_id: str,
         ws.conn.execute(
             "INSERT INTO corrections (correction_id, account_id, job_id, draft_hash, operator,"
             " submitted_at, reason_code, text_digest, input_class, class_source, stage,"
-            " blocking_codes, report_digest, store_digest, derived_from)"
+            " blocking_codes, report_digest, store_digest, derived_from, snapshot_id)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'synthetic', 'converted', 'pending_approval',"
-            " ?, ?, ?, ?)",
+            " ?, ?, ?, ?, ?)",
             (new_id, account_id, row["job_id"], row["draft_hash"], principal, now(),
              row["reason_code"], sha256_bytes(data), json.dumps(["APPROVAL_REQUIRED"]),
-             digest_json({"codes": []}), sha256_bytes(stored), correction_id))
+             digest_json({"codes": []}), sha256_bytes(stored), correction_id,
+             row["snapshot_id"]))
         ws.conn.commit()
     except BaseException:
         ws.conn.rollback()
@@ -834,6 +1104,59 @@ def verify_converted_correction(ws: Workspace, row: dict[str, Any],
     except (OSError, ReplyOpsError):
         return ["SOURCE_UNAVAILABLE"]
     return sorted(_correction_gates(record.get("text", ""), source_text))
+
+
+# ---- learning material ----------------------------------------------------------------------
+def learning_eligible_snapshot(ws: Workspace, account_id: str, snapshot_id: str | None) -> bool:
+    """Whether material drafted from ``snapshot_id`` may feed learning: an intact approved
+    snapshot of an approved declared synthetic dataset, or of an approved *development*
+    conversion whose manifest says ``learning_eligible``. Sealed-test, candidate, withdrawn,
+    purged or unknown snapshots are not (fail closed)."""
+    if not snapshot_id:
+        return False
+    row = ws.conn.execute(
+        "SELECT s.*, i.input_class, i.stage, i.class_source FROM snapshots s"
+        " JOIN imports i ON i.import_id = s.import_id"
+        " WHERE s.snapshot_id = ? AND s.account_id = ?", (snapshot_id, account_id)).fetchone()
+    if row is None or row["input_class"] != "synthetic" or row["stage"] != "approved":
+        return False
+    if ws.snapshot_problem(dict(row)) is not None:
+        return False
+    if row["class_source"] != "converted":
+        return row["class_source"] == "explicit"
+    conversion = ws.conn.execute("SELECT scope, status FROM conversions WHERE"
+                                 " output_import_id = ?", (row["import_id"],)).fetchone()
+    if conversion is None or (conversion["scope"], conversion["status"]) != (
+            "development", "approved"):
+        return False
+    directory = ws.snapshot_dir(account_id, snapshot_id)
+    return json.loads((directory / "manifest.json").read_bytes()).get("learning_eligible") is True
+
+
+def learning_cases(ws: Workspace, account_id: str) -> list[dict[str, Any]]:
+    """The single read path for converted learning cases (what Phase 4 may optimize on):
+    train/validation cases of approved, non-withdrawn development conversions with an intact,
+    learning-eligible snapshot, after the cross-import lineage contamination check. Sealed
+    test cases never appear here."""
+    out: list[dict[str, Any]] = []
+    for conv in ws.conn.execute(
+            "SELECT * FROM conversions WHERE account_id = ? AND scope = 'development'"
+            " AND status = 'approved' ORDER BY conversion_id", (account_id,)).fetchall():
+        snapshot_row = ws.snapshot_for_import(conv["output_import_id"])
+        if snapshot_row is None or not learning_eligible_snapshot(
+                ws, account_id, snapshot_row["snapshot_id"]):
+            continue
+        snapshot = ws.load_snapshot(account_id, snapshot_row["snapshot_id"])
+        cases = [json.loads(x) for x in load_snapshot_extra(
+            ws, snapshot, "cases.jsonl", "cases_digest").decode("utf-8").splitlines() if x]
+        cases = [c for c in cases if c["split"] in splits.LEARNING_SPLITS]
+        problem = lineage_contamination(ws, account_id, conv["source_import_id"], "development",
+                                        {c["family"]: c["split"] for c in cases})
+        if problem is not None:
+            raise ReplyOpsError(problem, "A learning case's source thread is assigned to "
+                                "another split elsewhere; nothing is returned.")
+        out += cases
+    return out
 
 
 def load_snapshot_extra(ws: Workspace, snapshot: Any, name: str, digest_key: str) -> bytes:

@@ -170,7 +170,7 @@ def revise_draft(
     expected_hash: str, body: str, reason: str | None = None,
 ) -> dict[str, Any]:
     ws.authorize(principal, account_id, "revise", job_id)
-    owned_job(store, job_id, account_id)
+    owned_job(store, job_id, account_id, ws, principal)
     if not isinstance(body, str) or not body.strip():
         raise ReplyOpsError("EMPTY_REVISION", "A revision needs a non-empty body.")
     body = normalize_text(body)
@@ -204,7 +204,7 @@ def review_draft(
     presented_hash: str, decision: str, reason: str | None = None,
 ) -> dict[str, Any]:
     ws.authorize(principal, account_id, "review", job_id)
-    job = owned_job(store, job_id, account_id)
+    job = owned_job(store, job_id, account_id, ws, principal)
     problem = job_snapshot_problem(ws, job)
     if decision == "approve" and problem is not None:
         ws.audit(principal, account_id, "review", job_id, "denied", "SNAPSHOT_INTEGRITY_FAILED")
@@ -242,7 +242,7 @@ def draft_history(ws: Workspace, store: Any, *, principal: str, account_id: str,
                   job_id: str) -> dict[str, Any]:
     """Every revision, review, and correction of one job: metadata only, no bodies."""
     ws.authorize(principal, account_id, "history", job_id)
-    job = owned_job(store, job_id, account_id)
+    job = owned_job(store, job_id, account_id, ws, principal)
     revisions = [{"revision": d["revision"], "draft_id": d["draft_id"],
                   "artifact_hash": d["artifact_hash"], "created_at": d["created_at"],
                   "backend": d["writer"].get("backend"), "author": d["writer"].get("author"),

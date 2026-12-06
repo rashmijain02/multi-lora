@@ -70,7 +70,8 @@ def fixed_family_secret(monkeypatch):
 
 @pytest.fixture
 def config(tmp_path, monkeypatch) -> Path:
-    """Accounts from the lab config plus a second account; alice and bob operate the demo."""
+    """Accounts from the lab config plus a second account; alice, bob and dave operate the
+    demo (dave is the independent approver for sealed-test conversions)."""
     directory = tmp_path / "config"
     directory.mkdir()
     accounts = json.loads((LAB / "config" / "accounts.json").read_text(encoding="utf-8"))
@@ -81,7 +82,7 @@ def config(tmp_path, monkeypatch) -> Path:
     }
     (directory / "accounts.json").write_text(json.dumps(accounts), encoding="utf-8")
     (directory / "operators.json").write_text(json.dumps({"operators": {
-        "alice": [DEMO, OTHER], "bob": [DEMO], "carol": [OTHER], "mallory": [],
+        "alice": [DEMO, OTHER], "bob": [DEMO], "carol": [OTHER], "dave": [DEMO], "mallory": [],
     }}), encoding="utf-8")
     # Explicit test seam (there is no environment override for the authorization config).
     monkeypatch.setattr("replyops.paths.DEFAULT_CONFIG", directory)
