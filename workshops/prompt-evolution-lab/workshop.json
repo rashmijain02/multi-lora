@@ -4,7 +4,7 @@
   "order": 11,
   "label": "Theme G (provisional)",
   "title": "ReplyOps: Personal Email Drafting and Continuous Improvement",
-  "summary": "Production drafting may use real imported mail (unsent, human-reviewed); every learning path uses converted, approved synthetic data only. Offline today: import, synthetic validation, DSPy drafting (fake LM), gated conversion with second-operator approval, replay, and Phase 4 bounded GEPA, independent evaluation and program releases (fakes: no quality claim). No sending.",
+  "summary": "Production drafting may use real imported mail (unsent, human-reviewed); every learning path uses converted, approved synthetic data only. Offline today: import, synthetic validation, DSPy drafting (fake LM), gated conversion with second-operator approval, replay, Phase 4 GEPA, evaluation and releases (fakes: no quality claim), Phase 5 read-only WebUI panels. No sending.",
   "status": "partial",
   "optional": true,
   "hardware": "CPU only for phases 1-4 (import, conversion with Faker and a small spaCy model, fake drafts, replay, offline GEPA and evaluation); approved model endpoints later",
@@ -34,6 +34,10 @@
       "title": "Hermes-first phased integration on PersonaDesk"
     },
     {
+      "path": "WORKBENCH.md",
+      "title": "Phase 5: read-only ReplyOps panels in Hermes WebUI"
+    },
+    {
       "path": "evidence/phase-0.md",
       "title": "Phase 0/1 evidence: baseline and real Hermes registration"
     }
@@ -50,6 +54,10 @@
     {
       "label": "Operator allowlist (copy config/operators.example.json)",
       "path": "workshops/prompt-evolution-lab/config/operators.json"
+    },
+    {
+      "label": "ReplyOps WebUI panel (external/hermes-webui submodule)",
+      "path": "external/hermes-webui/extensions/replyops/manifest.json"
     }
   ],
   "commands": [
@@ -170,6 +178,26 @@
     },
     {
       "kind": "check",
+      "label": "Read-only sidecar tests (loopback, token, GET only, no-store, read-only registry)",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run pytest tests/test_sidecar.py -q"
+    },
+    {
+      "kind": "try",
+      "label": "Read-only ReplyOps sidecar for the WebUI panel",
+      "cwd": "workshops/prompt-evolution-lab",
+      "run": "uv run replyops-sidecar --profile ro-demo",
+      "note": "127.0.0.1:8767 only, GET only, token-v1 from WebUI. Add --home <replyops-home> (or set REPLYOPS_HOME) for your own registry and --state-db if the job ledger is not <home>/state/<profile>.db. Set HERMES_WEBUI_STATE_DIR to the WebUI state folder so it finds the proxy token. See WORKBENCH.md."
+    },
+    {
+      "kind": "try",
+      "label": "Open Hermes WebUI with the ReplyOps panel",
+      "cwd": ".",
+      "run": "python ux-workspace/scripts/start_workspace.py --replyops-profile ro-demo --grant-consent",
+      "note": "Starts WebUI, the hub sidecar and the ReplyOps sidecar (all loopback). Needs ux-workspace/scripts/start_workspace.py --setup once and uv sync in this workshop. Click ReplyOps (top right). Drafts are unsent; review stays on the CLI."
+    },
+    {
+      "kind": "check",
       "label": "Validate Workshop Hub manifests",
       "cwd": ".",
       "run": "python ux-workspace\\hub\\hub_sidecar.py --check",
@@ -182,5 +210,7 @@
       "prompt": "Use docs/prompt-evolution-lab/PROPOSAL.md and SYNTHETIC_DATA.md to plan ReplyOps for an authorized CSV/JSON/JSONL email export through Hermes/PersonaDesk from phase 1 (see HERMES_INTEGRATION.md). Keep the two modes apart: production drafting may use the real imported mail with the configured model, while every learning path (replay datasets, feedback, optimization, evaluation) treats input as real unless the authorized operator explicitly declares it synthetic: map fields, keep real mail local, synthesize fictional threads with approved permissively licensed tools, pass privacy/quality/license gates, then run synthetic-only DSPy/GEPA. Preserve replay cutoffs, consent, owner approval, and rollback. Never treat synthetic data as automatically anonymous or openly licensed, inspect private data, send mail, or claim unimplemented commands work."
     }
   ],
-  "extensions": []
+  "extensions": [
+    "replyops"
+  ]
 }

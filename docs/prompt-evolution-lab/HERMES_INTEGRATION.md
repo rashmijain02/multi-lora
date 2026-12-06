@@ -14,7 +14,10 @@ program LM and a fake reflection proposer: its exit evidence is offline tests of
 (consent, budget, crash, one component, evaluator separation, exposure before LM calls, the
 decision rule both ways, creator cannot approve, evaluation digest bound to promotion, rollback
 and revocation, legacy releases unchanged); it proves the machinery only, no quality claim, and
-the commands were not run through a real Hermes install. Phase 5 below remains design.
+the commands were not run through a real Hermes install. Phase 5's read-only Workbench (a
+loopback, token-v1, GET-only ReplyOps sidecar over a read-only registry and ledger, and a
+ReplyOps extension in the WebUI fork) is implemented offline ([WORKBENCH.md](WORKBENCH.md));
+Phase 5 scheduling and revocation/restart/rollback drills remain design.
 **Decision:** Hermes is the agent harness from the first vertical slice. Extend PersonaDesk,
 not a standalone ReplyOps orchestrator that acquires a Hermes adapter at the end.
 DSPy is the typed model program and GEPA is a bounded optimizer behind trusted tools;
@@ -25,7 +28,8 @@ be one of the workshop's fictional personas or run a mail server. The library la
 directly testable without an agent; that does not make Hermes optional in the delivered workflow.
 All inputs default to real and must be converted before any learning use. Only an authorized
 explicit "already synthetic" declaration skips regeneration, never the validation/approval gates.
-Phases 1-4 are implemented offline (see the status above); Phase 5 is design.
+Phases 1-4 are implemented offline (see the status above); Phase 5's read-only panels are
+implemented offline and the rest of Phase 5 is design.
 
 Scope of the core design. Two modes (owner decision 2026-12-05): **production drafting** may
 use the account's real imported mail directly with any configured model (local or hosted; this

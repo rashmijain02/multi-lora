@@ -1,0 +1,394 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+"""Phase 5 read-only sidecar: loopback only, token-v1, GET only, no-store, read-only registry
+and ledger, production draft text only in the detail/context views, no sealed or hidden
+content.
+
+The HTTP tests talk to a real ``ThreadingHTTPServer`` on 127.0.0.1. The conftest blocks
+outbound ``socket.connect`` (and name resolution) for every test, so :func:`call` opens its
+loopback socket with the original ``connect`` and hands it to ``http.client``.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import socket
+import sqlite3
+import threading
+from pathlib import Path
+
+import pytest
+from conftest import (
+    DEMO,
+    FUTURE,
+    FUTURE_BODY,
+    TARGET,
+    THREAD_ROOT,
+    approved_dataset,
+    import_csv,
+    rows_with_future_reply,
+)
+
+from replyops import drafting, pii, sidecar
+from replyops.errors import ReplyOpsError
+from replyops.registry import Workspace
+
+TOKEN = "s" * 32
+REAL_CONNECT = socket.socket.connect
+PROFILE = "ro-demo"
+DATA_ROUTES = ("/v1/overview", "/v1/imports", "/v1/jobs", "/v1/corrections",
+               "/v1/learning/conversions", "/v1/learning/snapshots", "/v1/learning/splits",
+               "/v1/learning/replays", "/v1/learning/optimizations",
+               "/v1/learning/evaluations", "/v1/learning/releases", "/v1/audit")
+
+
+def call(server, path, method="GET", token=TOKEN):
+    host, port = server.server_address[:2]
+    assert host == "127.0.0.1"
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(10)
+    REAL_CONNECT(sock, (host, port))  # loopback test client only
+    conn = http.client.HTTPConnection(host, port, timeout=10)
+    conn.sock = sock
+    headers = {sidecar.TOKEN_HEADER: token} if token is not None else {}
+    conn.request(method, path, headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read()
+    conn.close()
+    return resp.status, (json.loads(raw) if raw else None), resp.headers, raw
+
+
+@pytest.fixture
+def production(ws, store):
+    """A production draft of real mail: r1 approved, then revised (r2), so the approval is
+    stale; plus a synthetic draft of an approved declared dataset."""
+    synthetic = approved_dataset(ws)  # first: real input may not later be declared synthetic
+    _, receipt = import_csv(ws, rows_with_future_reply())
+    drafted = drafting.draft_reply(ws, store, principal="alice", account_id=DEMO,
+                                   dataset_id=receipt["dataset_id"], thread_id=THREAD_ROOT,
+                                   message_id=TARGET)
+    job_id, r1 = drafted["job_id"], drafted["draft"]["artifact_hash"]
+    drafting.review_draft(ws, store, principal="alice", account_id=DEMO, job_id=job_id,
+                          presented_hash=r1, decision="approve")
+    drafting.revise_draft(ws, store, principal="alice", account_id=DEMO, job_id=job_id,
+                          expected_hash=r1, body="Edited production reply.")
+    synth = drafting.draft_reply(ws, store, principal="alice", account_id=DEMO,
+                                 dataset_id=synthetic["dataset_id"], thread_id=THREAD_ROOT)
+    store.conn.close()
+    return {"real_job": job_id, "r1": r1, "synthetic_job": synth["job_id"],
+            "real_dataset": receipt["dataset_id"]}
+
+
+def start(home: Path, tmp_path: Path, *, principal="alice", state_db=None):
+    token_file = tmp_path / "webui" / "sidecar-auth" / "replyops.token"
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    if not token_file.exists():
+        token_file.write_text(TOKEN, encoding="utf-8")
+    config = sidecar.SidecarConfig(profile=PROFILE, home=home, token_file=token_file,
+                                   principal=principal, state_db=state_db)
+    server = sidecar.make_server(config, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, token_file
+
+
+@pytest.fixture
+def server(home, tmp_path, production):
+    ws_home = home.resolve()
+    srv, token_file = start(ws_home, tmp_path, state_db=tmp_path / "state.db")
+    yield srv, production, token_file
+    srv.shutdown()
+    srv.server_close()
+
+
+def snapshot_files(*roots: Path) -> dict[str, bytes]:
+    return {str(p): p.read_bytes() for root in roots for p in sorted(root.rglob("*"))
+            if p.is_file()}
+
+
+# ---- transport rules ---------------------------------------------------------------------
+@pytest.mark.parametrize("host", ["0.0.0.0", "", "::", "192.168.1.10", "localhost"])
+def test_non_loopback_bind_is_refused(tmp_path, host):
+    config = sidecar.SidecarConfig(PROFILE, tmp_path, tmp_path / "t", "alice")
+    with pytest.raises(ValueError):
+        sidecar.make_server(config, port=0, host=host)
+    assert sidecar.main(["--profile", PROFILE, "--home", str(tmp_path), "--host", host]) == 2
+
+
+def test_binds_to_loopback_and_health_is_data_free(server):
+    srv, *_ = server
+    assert srv.server_address[0] == "127.0.0.1"
+    status, body, headers, _ = call(srv, "/health", token=None)
+    assert (status, body) == (200, {"ok": True, "extension": "replyops"})
+    assert headers["Access-Control-Allow-Origin"] == "*"
+
+
+@pytest.mark.parametrize("token", [None, "", "wrong-token-wrong-token", TOKEN + "x"])
+def test_token_is_required(server, token):
+    srv, *_ = server
+    for path in DATA_ROUTES:
+        assert call(srv, path, token=token)[0] == 401
+
+
+def test_absent_token_file_is_503_and_rotation_is_picked_up(server):
+    srv, _, token_file = server
+    token_file.unlink()
+    assert call(srv, "/v1/overview")[0] == 503
+    token_file.write_text("r" * 32, encoding="utf-8")
+    assert call(srv, "/v1/overview")[0] == 401
+    assert call(srv, "/v1/overview", token="r" * 32)[0] == 200
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD",
+                                    "TRACE"])
+def test_write_methods_are_refused(server, method):
+    srv, production, _ = server
+    for path in ("/v1/jobs", f"/v1/jobs/{production['real_job']}", "/health"):
+        status, _, headers, _ = call(srv, path, method=method)
+        assert status == 405 and headers["Allow"] == "GET"
+
+
+def test_every_response_is_no_store(server):
+    srv, production, _ = server
+    paths = (*DATA_ROUTES, "/health", "/v1/nope", f"/v1/jobs/{production['real_job']}",
+             f"/v1/jobs/{production['real_job']}/context")
+    for path in paths:
+        status, _, headers, _ = call(srv, path)
+        assert headers["Cache-Control"] == "no-store", path
+        assert headers["X-Content-Type-Options"] == "nosniff"
+        assert headers["Content-Security-Policy"].startswith("default-src 'none'")
+    for token in (None, "x" * 20):
+        assert call(srv, "/v1/jobs", token=token)[2]["Cache-Control"] == "no-store"
+    assert call(srv, "/v1/jobs", method="POST")[2]["Cache-Control"] == "no-store"
+
+
+def test_unknown_routes_and_foreign_jobs_are_404(server, store):
+    srv, *_ = server
+    assert call(srv, "/v1/approve")[0] == 404
+    assert call(srv, "/v1/jobs/../../registry.db")[0] == 404
+    assert call(srv, "/v1/jobs/job-000000000000")[0] == 404
+    assert call(srv, "/v1/jobs/not-a-job/context")[0] == 404
+
+
+def test_operator_outside_the_pinned_allowlist_is_403(home, tmp_path, production):
+    srv, _ = start(home.resolve(), tmp_path, principal="mallory", state_db=tmp_path / "state.db")
+    try:
+        assert call(srv, "/v1/overview")[0] == 403
+        assert call(srv, "/health")[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_missing_registry_is_503_and_nothing_is_created(tmp_path):
+    empty = tmp_path / "no-home"
+    srv, _ = start(empty, tmp_path)
+    try:
+        assert call(srv, "/v1/overview")[0] == 503
+        assert not empty.exists()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# ---- read-only -----------------------------------------------------------------------------
+def test_registry_and_ledger_are_opened_read_only(server, home, tmp_path):
+    srv, production, _ = server
+    before = snapshot_files(home)
+    ledger = (tmp_path / "state.db").read_bytes()
+    paths = (*DATA_ROUTES, f"/v1/jobs/{production['real_job']}",
+             f"/v1/jobs/{production['real_job']}/context",
+             f"/v1/jobs/{production['synthetic_job']}/context")
+    for path in paths:
+        assert call(srv, path)[0] == 200, path
+    assert snapshot_files(home) == before  # no file created, changed or removed
+    assert (tmp_path / "state.db").read_bytes() == ledger
+
+
+def test_read_only_workspace_refuses_writes(ws, home):
+    conn = sidecar.connect_read_only(home / "registry.db")
+    try:
+        ro = sidecar.ReadOnlyWorkspace(home, conn)
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("INSERT INTO audit (at, actor, action, outcome) VALUES"
+                         " ('t', 'x', 'y', 'z')")
+        for call_ in (lambda: ro.audit("x", DEMO, "y", None, "z"), ro.handle_key,
+                      lambda: ro.authorize("alice", DEMO, "list"),
+                      lambda: ro.repin_config("alice", "d")):
+            with pytest.raises(ReplyOpsError) as err:
+                call_()
+            assert err.value.code == "SIDECAR_READ_ONLY"
+    finally:
+        conn.close()
+    with pytest.raises(sidecar.Unavailable):
+        sidecar.connect_read_only(home / "absent.db")
+    assert not (home / "absent.db").exists()
+
+
+# ---- production drafting views -----------------------------------------------------------
+SOURCE_TEXT = ("Any update?", "Could you confirm the delivery window", "Checking with the "
+               "warehouse now.", "Dana Lee", "dana.lee@", "Delivery window", FUTURE_BODY)
+
+
+def test_lists_never_carry_source_or_draft_text(server):
+    srv, production, _ = server
+    for path in DATA_ROUTES:
+        _, body, _, raw = call(srv, path)
+        text = raw.decode("utf-8")
+        for needle in (*SOURCE_TEXT, "Edited production reply."):
+            assert needle not in text, (path, needle)
+    _, jobs, _, _ = call(srv, "/v1/jobs")
+    by_id = {j["job_id"]: j for j in jobs["jobs"]}
+    real = by_id[production["real_job"]]
+    assert (real["mode"], real["input_class"]) == ("production", "real")
+    assert real["approval_state"] == "STALE_REVISION" and real["revisions"] == 2
+    assert real["snapshot_integrity"] == "verified" and real["approval_valid"] is False
+    assert "body" not in json.dumps(real) and "evidence" not in real
+    synth = by_id[production["synthetic_job"]]
+    assert synth["mode"] == "synthetic" and synth["approval_state"] == "AWAITING_REVIEW"
+
+
+def test_job_detail_has_revision_chain_reviews_and_draft_text(server):
+    srv, production, _ = server
+    status, detail, _, raw = call(srv, f"/v1/jobs/{production['real_job']}")
+    assert status == 200 and detail["read_only"] is True and detail["send_blocked"] is True
+    assert detail["approval_state"] == "STALE_REVISION"
+    r1, r2 = detail["revisions"]
+    assert r1["artifact_hash"] == production["r1"] and not r1["latest"] and r2["latest"]
+    assert r2["writer"]["parent_hash"] == production["r1"]
+    assert r2["body"] == "Edited production reply." and r1["body"]
+    (review,) = r1["reviews"]
+    assert review["decision"] == "approve" and review["binding_valid"] is True
+    assert review["applies_to_latest"] is False and r2["reviews"] == []
+    assert r1["writer"]["network"] is False and "plan" in r1["writer"]
+    assert r1["writer"]["input_class"] == "real" and r1["blocked_actions"] == ["send_email"]
+    # The detail view carries the draft, never the source message bodies.
+    assert "Any update?" not in raw.decode("utf-8")
+    assert FUTURE_BODY not in raw.decode("utf-8")
+
+
+def test_context_view_is_point_in_time(server):
+    srv, production, _ = server
+    _, ctx, _, raw = call(srv, f"/v1/jobs/{production['real_job']}/context")
+    assert ctx["available"] is True and ctx["mode"] == "production"
+    assert ctx["matches_draft"] is True and ctx["excluded_later_messages"] == 1
+    bodies = [m["body"] for m in ctx["messages"]]
+    assert any("Any update?" in b for b in bodies) and ctx["messages"][-1]["target"] is True
+    text = raw.decode("utf-8")
+    assert FUTURE_BODY not in text and FUTURE not in text  # the later reply stays hidden
+    assert all(m["sent_at"] <= ctx["cutoff"] for m in ctx["messages"])
+    _, synth, _, _ = call(srv, f"/v1/jobs/{production['synthetic_job']}/context")
+    assert synth["available"] is True and synth["mode"] == "synthetic"
+
+
+def test_context_of_a_changed_source_is_refused(server, home):
+    srv, production, _ = server
+    records = next(home.rglob(f"private/{DEMO}/{production['real_dataset']}/records.jsonl"))
+    records.write_bytes(records.read_bytes() + b"\n")
+    _, ctx, _, raw = call(srv, f"/v1/jobs/{production['real_job']}/context")
+    assert ctx["available"] is False and ctx["code"] == "SOURCE_CONTENT_CHANGED"
+    assert "Any update?" not in raw.decode("utf-8")
+    _, jobs, _, _ = call(srv, "/v1/jobs")
+    real = next(j for j in jobs["jobs"] if j["job_id"] == production["real_job"])
+    assert real["snapshot_integrity"] == "SOURCE_CONTENT_CHANGED"
+
+
+def test_imports_are_metadata_only(server):
+    srv, production, _ = server
+    _, body, _, _ = call(srv, "/v1/imports")
+    real = next(i for i in body["imports"] if i["dataset_id"] == production["real_dataset"])
+    assert (real["input_class"], real["stage"], real["class_source"]) == (
+        "real", "quarantined", "default")
+    assert real["blocking_codes"] == ["REAL_INPUT_QUARANTINED"]
+    assert {"record_count", "records_digest", "file_digest"} <= set(real)
+    _, overview, _, _ = call(srv, "/v1/overview")
+    assert overview["overview"]["account"]["account_id"] == DEMO
+    assert overview["overview"]["counts"]["jobs"]["production/awaiting_review"] == 1
+    assert overview["overview"]["baseline_active"] is True
+
+
+# ---- learning views: no sealed or hidden content -----------------------------------------
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_learning_views_expose_no_sealed_or_hidden_content(home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    from replyops import evaluation, optimizer, replay
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+        replay.replay(lws, principal="alice", account_id=DEMO, dataset_id=data.dev)
+        job = optimizer.optimize(lws, principal="alice", account_id=DEMO)
+        report = evaluation.evaluate(lws, principal="bob", account_id=DEMO,
+                                     job_id=job["job_id"], dataset_id=data.sealed)
+        key = lws.handle_key().hex()
+    finally:
+        lws.close()
+    hidden = []
+    for name in ("references.jsonl", "cases.jsonl", "messages.jsonl"):
+        for path in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/{name}"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                item = json.loads(line)
+                message = item.get("message", item)
+                if isinstance(message, dict) and message.get("body_text"):
+                    hidden.append(message["body_text"])
+    for path in home.rglob(f"synthetic/{DEMO}/{data.dev_snapshot}/references.jsonl"):
+        hidden += [json.loads(x)["message"]["body_text"]
+                   for x in path.read_text(encoding="utf-8").splitlines() if x]
+    assert hidden
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        before = snapshot_files(home)
+        out = {}
+        for path in DATA_ROUTES:
+            status, body, _, raw = call(srv, path)
+            assert status == 200, path
+            out[path] = body
+            text = raw.decode("utf-8")
+            assert key not in text
+            for body_text in hidden:
+                assert body_text not in text, path
+        assert snapshot_files(home) == before
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    (ev,) = out["/v1/learning/evaluations"]["evaluations"]
+    assert ev["evaluation_id"] == report["evaluation_id"] and ev["decision"] == "reject"
+    assert ev["report_integrity"] == "verified" and ev["report"]["ci95"] == report["ci95"]
+    assert "cases" not in ev["report"]
+    snaps = {s["dataset_id"]: s for s in out["/v1/learning/snapshots"]["snapshots"]}
+    assert snaps[data.sealed]["sealed_test"] is True
+    assert snaps[data.dev]["learning_eligible"] is True
+    assert snaps[data.sealed]["learning_eligible"] is False
+    conversions = out["/v1/learning/conversions"]["conversions"]
+    assert {c["scope"] for c in conversions} == {"development", "sealed_test"}
+    assert all("family_outcomes" not in c and "cases" not in c for c in conversions)
+    (split,) = out["/v1/learning/splits"]["splits"]
+    assert all(f["family"].startswith("fam-") for f in split["families"])
+    (rpl,) = out["/v1/learning/replays"]["replays"]
+    assert rpl["summary"]["leakage_free"] is True
+    (opt,) = out["/v1/learning/optimizations"]["optimizations"]
+    assert opt["job_id"] == job["job_id"] and opt["status"] == "completed"
+    releases = out["/v1/learning/releases"]["releases"]
+    assert releases["baseline_active"] is True and releases["releases"] == []
+    audit = out["/v1/audit"]["audit"]
+    assert audit and set(audit[0]) == {"event_id", "at", "actor", "action", "subject",
+                                       "outcome", "code", "simulated"}
+
+
+def test_token_file_lookup_order(tmp_path):
+    explicit = tmp_path / "x.token"
+    assert sidecar.resolve_token_file({"HERMES_EXT_SIDECAR_TOKEN_FILE": str(explicit),
+                                       "HERMES_WEBUI_STATE_DIR": "s"}) == explicit
+    assert sidecar.resolve_token_file({"HERMES_WEBUI_STATE_DIR": str(tmp_path)}) == (
+        tmp_path / "sidecar-auth" / "replyops.token")
+    assert sidecar.resolve_token_file({"HERMES_HOME": str(tmp_path)}) == (
+        tmp_path / "webui" / "sidecar-auth" / "replyops.token")
+
+
+def test_default_home_does_not_create_anything(tmp_path):
+    target = tmp_path / "not-yet"
+    assert sidecar.default_home({"REPLYOPS_HOME": str(target)}) == target
+    assert not target.exists()
