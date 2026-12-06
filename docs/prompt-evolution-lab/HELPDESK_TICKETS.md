@@ -39,7 +39,9 @@ round uses English rows only.
 2. **Production drafting on raw tickets**, after a program is released. The owner imports the
    prepared CSV (it stays real) and runs `draft <dataset> --thread <thread-id> --lm <name>` in
    production mode. This already works and needs no new code. Drafts stay unsent and
-   human-reviewed, and are never used as learning material.
+   human-reviewed, and are never used as learning material. The
+   [baseline triage prompt](#baseline-triage-prompt---program-triage_reply) adds
+   `--program triage_reply`, which also predicts the queue and priority.
 
 ## The adapter (`scripts/prepare_hf_tickets.py`)
 
@@ -252,6 +254,75 @@ commit it. `--accept-incomplete` is needed only when some families were rejected
 the same commands run as `hermes -p ro-helpdesk replyops <command>`. Production drafting on the
 raw tickets (after a release) is `RO draft <imported-dataset> --thread <thread-id> --lm
 litellm/<model>` on the real import.
+
+## Baseline triage prompt (`--program triage_reply`)
+
+**Status:** implemented offline (fake triage LM in the tests). No real-LM run has been done
+yet, so no accuracy claim is made here.
+
+A deliberately basic first reply prompt, as a baseline next to the default `plan_write`
+program. Program `replyops.triage_reply` 1.0.0 (`replyops/triage_reply.py`) makes **one LM
+call** whose single user message is the prompt file
+`workshops/prompt-evolution-lab/prompts/triage_reply_v1.md` (its leading comment block is not
+sent) filled with the two enum lists and the point-in-time thread: the target message and the
+earlier messages of its thread (sent time, direction, from, subject, body), nothing after the
+cutoff. The instructions are in the user message because Copilot-backed LiteLLM models drop
+the system message. No label, spec, reference or later message is ever part of the prompt.
+
+The model must answer with **strict JSON and nothing else**:
+
+```json
+{"priority": "high", "tag": "Technical Support", "body": "Hello, ..."}
+```
+
+- exactly the keys `priority`, `tag` and `body`;
+- `priority`: one of `low`, `medium`, `high`;
+- `tag`: exactly one of the 10 queue names in `replyops.helpdesk.QUEUES` ("Technical
+  Support", "Product Support", "Customer Service", "IT Support", "Billing and Payments",
+  "Returns and Exchanges", "Service Outages and Maintenance", "Sales and Pre-Sales",
+  "Human Resources", "General Inquiry");
+- `body`: a non-empty string (the reply).
+
+Parsing is strict `json.loads` of the whole output. Code fences, prose before or after the
+object, trailing text, a missing, extra or duplicate key, a wrong enum spelling or an empty
+body are refused with `INVALID_PROGRAM_OUTPUT`, and no draft is saved. A failed call is
+`LM_CALL_FAILED`. Nothing is repaired or retried.
+
+The **program digest** covers the program ID and version, the output contract and the SHA-256
+of the prompt file (line endings normalized), so editing the prompt changes the digest that
+every draft and replay report records. Drafts record `program`, `program_version`,
+`program_digest`, `prompt_digest`, `lm`, `network` and the predicted `priority` and `tag` in
+the writer record; `show`, `history`, `review` receipts and the sidecar job view show them, and
+an operator revision keeps them. The plan_write program releases do not apply to this program
+(its jobs record `program_release: null`). Sending stays disabled.
+
+Commands (from `workshops/prompt-evolution-lab`, `RO` as in the runbook above):
+
+```powershell
+RO draft <dataset> --thread <thread-id> --program triage_reply                    # offline fake LM
+RO draft <imported-dataset> --thread <thread-id> --program triage_reply --lm litellm/<model>
+RO replay <converted-dataset> --program triage_reply                              # offline only
+uv run python scripts/triage_tickets.py --profile ro-helpdesk --home artifacts/replyops-helpdesk `
+    --dataset <imported-dataset> --labels artifacts/hf-helpdesk/labels.json --limit 20 `
+    --program triage_reply --lm litellm/<model>
+```
+
+- **Replay** (`--program triage_reply`) runs the program with a fresh offline fake LM per case
+  and, after the call, adds per case `priority_correct` and `tag_correct` against the helpdesk
+  spec's gold priority and queue plus the frozen reply rubric (`replyops.metric.score_draft`)
+  on the body. The report aggregates `priority_accuracy`, `tag_accuracy`, `labeled_cases`,
+  `invalid_outputs` and `mean_rubric_score`; a contract violation is recorded per case and
+  scored 0. `leakage_free` is checked as before.
+- **The raw-ticket runner** (`scripts/triage_tickets.py`) drafts the first N threads of the
+  **real import** of the prepared tickets in production mode, with the same guards as `draft`.
+  Only after every model call does it compare each draft's labels with the adapter's
+  `labels.json`. It writes `artifacts/hf-helpdesk/triage-report.json` and `.csv` (git-ignored,
+  `--out` to change): message IDs, job IDs, enum labels, booleans and error codes only, no text.
+  Re-running reuses each ticket's draft job (same program digest, LM and target).
+- **GEPA** cannot target this program yet. It would need: a program artifact kind for a prompt
+  file (instead of plan/write instructions) with its own compatibility check and release
+  component, an optimizer metric that combines label accuracy with the rubric, and a reflection
+  proposer that edits the prompt text while keeping the JSON contract fixed.
 
 ## Smoke run (not part of the tests)
 

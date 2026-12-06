@@ -4,7 +4,9 @@
 
 All records live in PersonaDesk's job/draft/review ledger (one approval authority):
 
-* ``draft_reply`` runs the two-stage program (:mod:`replyops.dspy_program`) on the
+* ``draft_reply`` runs the two-stage program (:mod:`replyops.dspy_program`), or with
+  ``program="triage_reply"`` the one-call baseline (:mod:`replyops.triage_reply`, strict JSON
+  priority/tag/body; the labels are stored in the draft's writer record), on the
   point-in-time context of one approved synthetic snapshot thread and saves revision 1;
 * ``revise_draft`` appends revision n+1 only if the operator presents the latest revision's
   hash (optimistic concurrency); a stale hash is rejected, never merged. Any new revision
@@ -38,6 +40,7 @@ from .records import normalize_text
 from .registry import Workspace, now
 
 MAX_REVISION_CHARS = 20000
+PROGRAMS = ("plan_write", "triage_reply")  # drafting programs selectable by name
 # A draft job left ``running`` longer than this (or one this process started and is no longer
 # running) is recovered on the next ``draft`` call. A live run of the offline program takes
 # seconds; the threshold keeps recovery from racing a slow live run in another process.
@@ -84,11 +87,17 @@ def _ledger_error(exc: Exception) -> ReplyOpsError:
 def draft_reply(
     ws: Workspace, store: Any, *, principal: str, account_id: str, dataset_id: str,
     thread_id: str, message_id: str | None = None, lm: Any = None,
+    program: str = "plan_write",
 ) -> dict[str, Any]:
-    """Run the DSPy planner -> writer program (fake LM by default) and save revision 1."""
-    from . import dspy_program, programs
+    """Run the DSPy planner -> writer program, or ``program="triage_reply"`` (fake LM by
+    default), and save revision 1."""
+    from . import dspy_program, programs, triage_reply
 
     ws.authorize(principal, account_id, "draft", dataset_id)
+    if program not in PROGRAMS:
+        ws.audit(principal, account_id, "draft", dataset_id, "denied", "PROGRAM_NOT_CONFIGURED")
+        raise ReplyOpsError("PROGRAM_NOT_CONFIGURED",
+                            "No drafting program is configured under that name.")
     account = ws.accounts.get(account_id)
     try:
         source = resolve_draft_source(ws, account_id, dataset_id)
@@ -97,23 +106,32 @@ def draft_reply(
     except ReplyOpsError as exc:
         ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
         raise
-    try:
-        program = programs.active_program(ws, account_id)  # released program or baseline
-    except ReplyOpsError as exc:
-        ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
-        raise
-    lm = lm if lm is not None else dspy_program.FakeReplyLM()
+    triage = program == "triage_reply"
+    if triage:  # releases hold plan_write artifacts only; the triage baseline is unreleased
+        active = None
+        # the digest too: an edited prompt file is a new job, never a reused draft
+        program_key = (f"{triage_reply.PROGRAM_ID}@{triage_reply.PROGRAM_VERSION}"
+                       f"#{triage_reply.program_digest()[:16]}")
+        lm = lm if lm is not None else triage_reply.FakeTriageLM()
+    else:
+        try:
+            active = programs.active_program(ws, account_id)  # released program or baseline
+        except ReplyOpsError as exc:
+            ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
+            raise
+        program_key = f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}"
+        lm = lm if lm is not None else dspy_program.FakeReplyLM()
+    release_id = active.release_id if active is not None else None
     lm_id = getattr(lm, "lm_id", "custom")
-    release_key = f":{program.release_id}" if program.release_id else ""
+    release_key = f":{release_id}" if release_id else ""
     key = ws.handle_key()
     source_ref = (f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id, key=key)}"
                   f"@{opaque_handle('msg', snapshot, context.target.message_id, key=key)}")
     job, created = store.create_job(
-        source_key=(f"replyops:{account_id}:{source_ref}:{TASK}:"
-                    f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}:{lm_id}"
+        source_key=(f"replyops:{account_id}:{source_ref}:{TASK}:{program_key}:{lm_id}"
                     f"{release_key}"),
         principal=principal, client_id=account_id, profile=account.hermes_profile, task=TASK,
-        release_id=program.release_id, source_type=source.source_type, source_ref=source_ref,
+        release_id=release_id, source_type=source.source_type, source_ref=source_ref,
         source_digest=snapshot.snapshot_digest)
     if job["status"] == "running":  # a crashed or stale earlier attempt
         job = _recover_running(store, job)
@@ -126,7 +144,7 @@ def draft_reply(
         try:
             job = _run_and_save(ws, store, job, source, context, lm, thread_id,
                                 principal=principal, account_id=account_id,
-                                dataset_id=dataset_id, program=program)
+                                dataset_id=dataset_id, program=active, triage=triage)
         finally:
             _ACTIVE.discard(job["job_id"])
     ws.audit(principal, account_id, "draft", dataset_id, job["status"])
@@ -138,13 +156,16 @@ def draft_reply(
 
 def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], source: Any, context: Any,
                   lm: Any, thread_id: str, *, principal: str, account_id: str,
-                  dataset_id: str, program: Any) -> dict[str, Any]:
-    from . import dspy_program
+                  dataset_id: str, program: Any, triage: bool = False) -> dict[str, Any]:
+    from . import dspy_program, triage_reply
 
     try:
-        result = dspy_program.run_program(
-            context, lm, instructions=program.artifact["instructions"] if program.release_id
-            else None, program_meta=program.meta)
+        if triage:
+            result = triage_reply.run_program(context, lm)
+        else:
+            result = dspy_program.run_program(
+                context, lm, instructions=program.artifact["instructions"]
+                if program.release_id else None, program_meta=program.meta)
     except ReplyOpsError as exc:
         store.transition(job["job_id"], "failed", error=exc.code)
         ws.audit(principal, account_id, "draft", dataset_id, "failed", exc.code)
@@ -170,10 +191,12 @@ def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], source: Any, c
                          "excluded_later_messages": context.excluded_count},
               "subject": result.subject, "plan": result.plan,
               "reason_codes": result.reason_codes, "input_class": source.input_class,
-              "mode": source.mode}
+              "mode": source.mode,
+              **({"priority": result.priority, "tag": result.tag} if triage else {})}
     store.save_draft(
         job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
-        uncertainties=[*dict.fromkeys([*result.plan["unresolved_questions"], *result.unresolved]),
+        uncertainties=[*dict.fromkeys([*(result.plan or {}).get("unresolved_questions", []),
+                                       *result.unresolved]),
                        *(["Offline fake LM output: placeholder text, not a quality claim."]
                          if result.writer.get("lm") == dspy_program.FAKE_LM_ID else [])],
         blocked_actions=list(BLOCKED_ACTIONS), writer=writer)
@@ -199,7 +222,9 @@ def revise_draft(
     writer = {"backend": "operator-edit", "author": principal,
               "parent_revision": parent["revision"], "parent_hash": expected_hash,
               "reason": reason, "input_class": "real", "learning_eligible": False,
-              "network": False}
+              "network": False,
+              # triage labels of the model draft stay visible on the edited revision
+              **{k: parent["writer"][k] for k in ("priority", "tag") if k in parent["writer"]}}
     try:
         draft = store.revise_snapshot_draft(
             job_id=job_id, client_id=account_id, expected_hash=expected_hash, body=body,
@@ -262,6 +287,7 @@ def draft_history(ws: Workspace, store: Any, *, principal: str, account_id: str,
                   "artifact_hash": d["artifact_hash"], "created_at": d["created_at"],
                   "backend": d["writer"].get("backend"), "author": d["writer"].get("author"),
                   "parent_hash": d["writer"].get("parent_hash"),
+                  "priority": d["writer"].get("priority"), "tag": d["writer"].get("tag"),
                   "cited_message_ids": [e.get("message_id") for e in d["evidence"]]}
                  for d in store.drafts(job_id)]
     reviews = [{k: r[k] for k in ("review_id", "draft_hash", "reviewer", "decision",

@@ -9,9 +9,10 @@ variable) listed in ``config/operators.json``. The standalone console
 script ``replyops --profile <profile> <command>`` runs the same handlers for tests and labs.
 
 Commands: ``digest``, ``import``, ``declare``, ``approve``, ``list``, ``status``,
-``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer; offline fake LM
-by default), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-correction``,
-``purge``, ``withdraw``, ``config-pin``, and Phase 3 ``split``, ``convert``,
+``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer, or
+``--program triage_reply``; offline fake LM by default), ``revise``, ``review``, ``show``,
+``history``, ``correct``, ``approve-correction``, ``purge``, ``withdraw``, ``config-pin``,
+and Phase 3 ``split``, ``convert``,
 ``conversion-status`` (alias ``gates``), ``approve-conversion``, ``convert-correction`` and
 ``replay``, and Phase 4 ``optimize``, ``opt-status``, ``evaluate``, ``release-candidate``,
 ``promote``, ``rollback``, ``revoke-release`` and ``releases``. Nothing here sends mail. Only
@@ -93,6 +94,10 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                      help="Drafting LM: 'fake' (offline, default) or 'litellm/<model>' (a model "
                           "on the LiteLLM proxy at REPLYOPS_LITELLM_BASE, key from "
                           "LITELLM_MASTER_KEY; networked, production drafting only)")
+    dsp.add_argument("--program", choices=list(drafting.PROGRAMS), default="plan_write",
+                     help="plan_write (DSPy planner -> writer, default; uses an active release) "
+                          "or triage_reply (one call, strict JSON priority/tag/body baseline "
+                          "from prompts/triage_reply_v1.md)")
 
     show = subs.add_parser("show", help="Show a ReplyOps job's draft for operator review")
     show.add_argument("job")
@@ -184,6 +189,9 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     rpl.add_argument("--split", choices=list(splits.SPLITS))
     rpl.add_argument("--sealed-evaluation", action="store_true",
                      help="Required to replay sealed test cases; the exposure is recorded")
+    rpl.add_argument("--program", choices=list(drafting.PROGRAMS), default="plan_write",
+                     help="triage_reply also scores priority/tag accuracy against the helpdesk "
+                          "spec and the reply rubric on the body")
 
     opt = subs.add_parser("optimize", help="Phase 4: bounded GEPA job on the writer "
                           "instructions (approved synthetic learning cases only; offline fake "
@@ -357,7 +365,7 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
 
             result = replay(ws, principal=cc.principal, account_id=account_id,
                             dataset_id=args.dataset, split=args.split,
-                            sealed_evaluation=args.sealed_evaluation)
+                            sealed_evaluation=args.sealed_evaluation, program=args.program)
         elif command == "optimize":
             from .optimizer import optimize
 
@@ -418,11 +426,13 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                                                     "writer", "artifact_hash")}}
             elif command == "draft":
                 from .dspy_program import production_lm
+                from .triage_reply import resolve_lm
 
                 result = drafting.draft_reply(
                     ws, store, principal=cc.principal, account_id=account_id,
                     dataset_id=args.dataset, thread_id=args.thread, message_id=args.message,
-                    lm=production_lm(args.lm))
+                    lm=resolve_lm(args.lm) if args.program == "triage_reply"
+                    else production_lm(args.lm), program=args.program)
             elif command == "revise":
                 result = drafting.revise_draft(
                     ws, store, principal=cc.principal, account_id=account_id, job_id=args.job,

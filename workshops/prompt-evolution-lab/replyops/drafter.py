@@ -187,10 +187,11 @@ def draft_thread(
 
 
 # Writer fields safe for receipts. Plans, subjects, edit reasons and authors stay in the
-# operator review view.
+# operator review view. ``priority`` and ``tag`` are the triage_reply program's enum labels.
 WRITER_RECEIPT_FIELDS = ("backend", "version", "model", "program", "program_version", "lm",
                          "lm_version", "dspy", "network", "lm_endpoint", "input_snapshot_digest",
-                         "context_digest", "program_digest", "program_release")
+                         "context_digest", "program_digest", "program_release", "prompt_digest",
+                         "priority", "tag")
 
 
 def job_snapshot_problem(ws: Workspace, job: dict[str, Any]) -> str | None:

@@ -718,6 +718,11 @@ source text reaches the prompt, and every gate, the budget, second-operator appr
 release needs nothing new. Provenance, the rubric, the legitimate unlock route and the exact
 commands: [HELPDESK_TICKETS.md](HELPDESK_TICKETS.md). Offline only so far (fake generator LM);
 a real generator LM uses the `litellm/<model>` factory. The shipped `ro-helpdesk-owner` account starts locked (`fictional_demo: false`).
+A baseline one-call program, `draft|replay --program triage_reply`
+(`prompts/triage_reply_v1.md`, strict JSON `priority`/`tag`/`body`), and
+`scripts/triage_tickets.py` (predicted vs dataset queue and priority on the raw tickets)
+are described in [HELPDESK_TICKETS.md](HELPDESK_TICKETS.md#baseline-triage-prompt---program-triage_reply);
+offline only so far.
 
 ## Registration check
 

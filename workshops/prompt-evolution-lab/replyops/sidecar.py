@@ -366,8 +366,10 @@ class ReplyOpsData:
                     if r["decision"] == "approve" else None,
                 } for r in reviews if r["draft_hash"] == draft["artifact_hash"]],
             })
+        labels = None if latest is None or "priority" not in latest["writer"] else {
+            k: latest["writer"].get(k) for k in ("priority", "tag")}
         return {"job": receipt, "approval_state": approval_state(job, receipt, reviews),
-                "revisions": revisions,
+                "triage": labels, "revisions": revisions,
                 "corrections": corrections_for_job(self.ws, self.account_id, job_id),
                 "send_blocked": True,
                 "note": "Unsent draft for human review. Approve, reject, revise or correct it "
