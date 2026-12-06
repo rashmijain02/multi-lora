@@ -204,6 +204,8 @@ def make_handlers(rt: Runtime) -> dict[str, Callable[..., str]]:
 
     def _draft_for_job(grant, args, store, job_id):
         job = store.get_job(job_id)
+        if job.get("source_type", "fixture") != "fixture":  # ReplyOps addition (MIT)
+            raise PermissionDenied("Draft request does not match the bound job.")
         fixture = load_fixture(rt.root, grant, args.get("fixture_id"))
         if job["status"] != "running" or job["client_id"] != grant.client_id \
                 or job["fixture_id"] != fixture.id:

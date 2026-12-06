@@ -1,1 +1,3 @@
 workshops/email-multilora/data/manual_full_response/*.csv text eol=lf linguist-generated=true whitespace=-trailing-space
+# ReplyOps demo fixtures are pinned by SHA-256 (replyops/demo.py); keep their bytes identical.
+workshops/prompt-evolution-lab/fixtures/** text eol=lf

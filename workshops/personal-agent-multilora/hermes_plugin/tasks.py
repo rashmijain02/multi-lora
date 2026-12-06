@@ -203,6 +203,8 @@ def run_job(
 ) -> dict[str, Any]:
     """Execute a queued job synchronously and return the final job record."""
     job_id = job["job_id"]
+    if job.get("source_type", "fixture") != "fixture":
+        raise WorkerFailed(f"{job_id} is not a fixture job; the Hermes worker cannot run it.")
     with global_lock(lock_dir):
         store.transition(job_id, "running")
         token = secrets.token_urlsafe(24)
@@ -243,6 +245,10 @@ def run_job(
 def reconcile(store: Store, job_id: str, lock_dir: Path) -> dict[str, Any]:
     """Resolve a job left ``running`` by a crash, using its persisted artifacts."""
     job = store.get_job(job_id)
+    if job.get("source_type", "fixture") != "fixture":
+        # ReplyOps addition (MIT): snapshot jobs never hold the PersonaDesk worker lock, so
+        # its absence says nothing about them; ReplyOps recovers its own stale jobs.
+        raise WorkerFailed(f"{job_id} is not a fixture job; recover it with ReplyOps draft.")
     if job["status"] != "running":
         return job
     if (lock_dir / LOCK_NAME).exists():

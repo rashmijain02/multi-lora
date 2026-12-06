@@ -1,0 +1,14 @@
+{
+  "format": "csv",
+  "fields": {
+    "message_id": "Message-ID",
+    "in_reply_to": "In-Reply-To",
+    "from": "From",
+    "to": "To",
+    "cc": "Cc",
+    "sent_at": "Date",
+    "subject": "Subject",
+    "body": "Body"
+  },
+  "encoding": "utf-8"
+}

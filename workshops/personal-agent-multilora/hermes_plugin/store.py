@@ -17,6 +17,11 @@ from pathlib import Path
 from typing import Any
 
 from .evidence import content_hash
+from .migrations import (
+    REPLYOPS_SOURCES,
+    SOURCE_FIXTURE,
+    migrate,
+)
 
 STATE_DB_ENV = "PERSONADESK_STATE_DB"
 SCHEMA = """
@@ -78,6 +83,14 @@ class InvalidTransition(Exception):
     pass
 
 
+class StaleRevision(InvalidTransition):
+    """A ReplyOps revision/review named a draft hash that is no longer the latest."""
+
+
+# ReplyOps snapshot jobs may gain a new revision after a review; legacy jobs may not.
+REVISABLE = ("awaiting_review", "approved", "rejected")
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -99,6 +112,7 @@ class Store:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
         self.conn.commit()
+        migrate(self.conn)  # versioned steps on top of the original (version 0) schema
 
     @property
     def path(self) -> str | None:
@@ -109,25 +123,42 @@ class Store:
     # ---- jobs -------------------------------------------------------------------------
     def create_job(
         self, *, source_key: str, principal: str, client_id: str, profile: str,
-        fixture_id: str, task: str, release_id: str | None,
+        fixture_id: str | None = None, task: str, release_id: str | None,
+        source_type: str = SOURCE_FIXTURE, source_ref: str | None = None,
+        source_digest: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        """Return ``(job, created)``. A repeated source key returns the existing job."""
+        """Return ``(job, created)``. A repeated source key returns the existing job.
+
+        A job's source is either a legacy fixture (``fixture_id``) or, for ReplyOps, an
+        approved snapshot reference (``source_ref`` plus its ``source_digest``).
+        """
+        if source_type == SOURCE_FIXTURE:
+            if not fixture_id or source_ref is not None or source_digest is not None:
+                raise ValueError("A fixture job needs fixture_id and no snapshot reference.")
+        elif source_type in REPLYOPS_SOURCES:
+            if fixture_id is not None or not source_ref or not source_digest:
+                raise ValueError("A snapshot job needs source_ref and source_digest only.")
+        else:
+            raise ValueError(f"Unknown source_type {source_type!r}.")
         existing = self.conn.execute(
             "SELECT * FROM jobs WHERE source_key = ?", (source_key,)
         ).fetchone()
         if existing:
             job = dict(existing)
-            if (job["client_id"], job["fixture_id"], job["task"]) != (client_id, fixture_id, task):
+            same = (job["client_id"], job["fixture_id"], job["task"], job["source_type"],
+                    job["source_ref"], job["source_digest"])
+            if same != (client_id, fixture_id, task, source_type, source_ref, source_digest):
                 raise ValueError("source_key already used for a different request.")
             return job, False
         now = _now()
         job_id = "job-" + uuid.uuid4().hex[:12]
         self.conn.execute(
             "INSERT INTO jobs (job_id, source_key, principal, client_id, profile, fixture_id,"
-            " task, release_id, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+            " task, release_id, status, created_at, updated_at, source_type, source_ref,"
+            " source_digest)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
             (job_id, source_key, principal, client_id, profile, fixture_id, task, release_id,
-             now, now),
+             now, now, source_type, source_ref, source_digest),
         )
         self.conn.commit()
         return self.get_job(job_id), True
@@ -214,6 +245,10 @@ class Store:
     ) -> dict[str, Any]:
         if decision not in ("approve", "reject"):
             raise ValueError("decision must be approve or reject.")
+        if self.get_job(job_id).get("source_type", SOURCE_FIXTURE) != SOURCE_FIXTURE:
+            # ReplyOps addition (MIT): snapshot jobs are reviewed only through
+            # review_snapshot_draft, which is account-bound and atomic.
+            raise PermissionError("ReplyOps snapshot jobs are reviewed with review_snapshot_draft.")
         draft = self.latest_draft(job_id)
         if draft is None:
             raise InvalidTransition(f"{job_id} has no draft to review.")
@@ -241,6 +276,145 @@ class Store:
 
     def reviews(self) -> list[dict[str, Any]]:
         return [dict(r) for r in self.conn.execute("SELECT * FROM reviews ORDER BY created_at")]
+
+    # ---- ReplyOps revisions and hash-bound reviews (snapshot jobs only) ----------------
+    # ReplyOps addition (MIT, see workshops/prompt-evolution-lab/LICENSE). Legacy fixture jobs
+    # keep the single-draft lifecycle above; these methods refuse them. Each runs in one
+    # ``BEGIN IMMEDIATE`` transaction so a concurrent writer cannot interleave between the
+    # version check and the write.
+    def drafts(self, job_id: str) -> list[dict[str, Any]]:
+        """Every revision of a job, oldest first (revisions are never overwritten)."""
+        rows = self.conn.execute(
+            "SELECT * FROM drafts WHERE job_id = ? ORDER BY revision", (job_id,)).fetchall()
+        drafts = []
+        for row in rows:
+            draft = dict(row)
+            for key in ("evidence", "uncertainties", "blocked_actions", "writer"):
+                draft[key] = json.loads(draft[key])
+            drafts.append(draft)
+        return drafts
+
+    def job_reviews(self, job_id: str) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM reviews WHERE job_id = ? ORDER BY created_at, rowid", (job_id,))]
+
+    def _snapshot_job(self, job_id: str, client_id: str) -> dict[str, Any]:
+        job = self.get_job(job_id)
+        if job.get("source_type") not in REPLYOPS_SOURCES:
+            raise PermissionError("Only ReplyOps jobs support revisions.")
+        if job["client_id"] != client_id:
+            raise PermissionError("Draft account does not match its job.")
+        return job
+
+    def revise_snapshot_draft(
+        self, *, job_id: str, client_id: str, expected_hash: str, body: str,
+        evidence: list[dict[str, Any]], uncertainties: list[str], blocked_actions: list[str],
+        writer: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Append revision n+1 if ``expected_hash`` is still the latest revision's hash.
+
+        A stale hash raises :class:`StaleRevision` (nothing is merged or overwritten). A new
+        revision re-opens the job for review, so an approval of an older revision no longer
+        applies to the job.
+        """
+        self.conn.commit()
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            job = self._snapshot_job(job_id, client_id)
+            if job["status"] not in REVISABLE:
+                raise InvalidTransition(f"{job_id} is {job['status']}; it has no draft to revise.")
+            latest = self.latest_draft(job_id)
+            if latest is None or latest["artifact_hash"] != expected_hash:
+                raise StaleRevision("Expected revision is not the latest; reload and retry.")
+            revision = latest["revision"] + 1
+            artifact = draft_hash(job_id, revision, client_id, body, evidence)
+            stamp = _now()
+            self.conn.execute(
+                "INSERT INTO drafts (draft_id, job_id, revision, client_id, body, evidence,"
+                " uncertainties, blocked_actions, writer, artifact_hash, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (f"{job_id}-r{revision}", job_id, revision, client_id, body,
+                 json.dumps(evidence), json.dumps(uncertainties), json.dumps(blocked_actions),
+                 json.dumps(writer), artifact, stamp))
+            self.conn.execute(
+                "UPDATE jobs SET status = 'awaiting_review', updated_at = ?"
+                " WHERE job_id = ? AND status = ?", (stamp, job_id, job["status"]))
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return self.latest_draft(job_id)
+
+    def review_snapshot_draft(
+        self, *, job_id: str, client_id: str, reviewer: str, presented_hash: str, decision: str,
+        reason: str | None,
+    ) -> dict[str, Any]:
+        """Approve or reject exactly ``presented_hash``; it must be the latest revision."""
+        if decision not in ("approve", "reject"):
+            raise ValueError("decision must be approve or reject.")
+        self.conn.commit()
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            job = self._snapshot_job(job_id, client_id)
+            if job["status"] != "awaiting_review":
+                raise InvalidTransition(f"{job_id} is {job['status']}, not awaiting review.")
+            latest = self.latest_draft(job_id)
+            if latest is None or latest["artifact_hash"] != presented_hash:
+                raise StaleRevision(
+                    "Draft hash mismatch: the reviewed artifact is not the latest revision.")
+            review_id = "rev-" + uuid.uuid4().hex[:12]
+            stamp = _now()
+            self.conn.execute(
+                "INSERT INTO reviews (review_id, job_id, draft_hash, reviewer, decision,"
+                " edited_text, reason, learning_consent, created_at)"
+                " VALUES (?, ?, ?, ?, ?, NULL, ?, 0, ?)",
+                (review_id, job_id, presented_hash, reviewer, decision, reason, stamp))
+            self.conn.execute(
+                "UPDATE jobs SET status = ?, updated_at = ? WHERE job_id = ?"
+                " AND status = 'awaiting_review'",
+                ("approved" if decision == "approve" else "rejected", stamp, job_id))
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return dict(self.conn.execute(
+            "SELECT * FROM reviews WHERE review_id = ?", (review_id,)).fetchone())
+
+    def revoke_snapshot_drafts(self, *, client_id: str, snapshot_id: str) -> int:
+        """Blank every draft of the snapshot jobs drafted from ``snapshot_id`` (its source was
+        purged or withdrawn in ReplyOps): bodies, evidence, uncertainties and writer records
+        are emptied, review reasons cleared, and the job is ``cancelled`` with error
+        ``SOURCE_REVOKED``. Revision rows and hashes stay as an audit trail. Only ReplyOps
+        snapshot jobs of ``client_id`` are selected; a legacy fixture job is refused, never
+        changed. Returns the number of jobs revoked."""
+        if not snapshot_id or "#" in snapshot_id:
+            raise ValueError("snapshot_id must be a ReplyOps snapshot handle.")
+        self.conn.commit()
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self.conn.execute(
+                "SELECT job_id, source_type FROM jobs WHERE client_id = ?"
+                " AND substr(source_ref, 1, ?) = ?",
+                (client_id, len(snapshot_id) + 1, snapshot_id + "#")).fetchall()
+            if any(r["source_type"] not in REPLYOPS_SOURCES for r in rows):
+                raise PermissionError("Only ReplyOps jobs can be revoked.")
+            stamp = _now()
+            for row in rows:
+                job_id = row["job_id"]
+                self.conn.execute(
+                    "UPDATE drafts SET body = '', evidence = '[]', uncertainties = '[]',"
+                    " writer = ? WHERE job_id = ?",
+                    (json.dumps({"revoked": "SOURCE_REVOKED"}), job_id))
+                self.conn.execute("UPDATE reviews SET reason = NULL, edited_text = NULL"
+                                  " WHERE job_id = ?", (job_id,))
+                self.conn.execute(
+                    "UPDATE jobs SET status = 'cancelled', error = 'SOURCE_REVOKED',"
+                    " updated_at = ? WHERE job_id = ?", (stamp, job_id))
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return len(rows)
 
 
 def open_store(db_path: Path | None = None) -> Store:
