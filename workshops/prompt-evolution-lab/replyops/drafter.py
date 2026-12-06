@@ -189,7 +189,7 @@ def draft_thread(
 # Writer fields safe for receipts. Plans, subjects, edit reasons and authors stay in the
 # operator review view.
 WRITER_RECEIPT_FIELDS = ("backend", "version", "model", "program", "program_version", "lm",
-                         "lm_version", "dspy", "network", "input_snapshot_digest",
+                         "lm_version", "dspy", "network", "lm_endpoint", "input_snapshot_digest",
                          "context_digest", "program_digest", "program_release")
 
 

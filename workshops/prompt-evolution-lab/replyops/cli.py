@@ -9,13 +9,14 @@ variable) listed in ``config/operators.json``. The standalone console
 script ``replyops --profile <profile> <command>`` runs the same handlers for tests and labs.
 
 Commands: ``digest``, ``import``, ``declare``, ``approve``, ``list``, ``status``,
-``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer with the offline
-fake LM), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-correction``,
+``fake-draft`` (Phase 1 baseline), ``draft`` (Phase 2 DSPy planner -> writer; offline fake LM
+by default), ``revise``, ``review``, ``show``, ``history``, ``correct``, ``approve-correction``,
 ``purge``, ``withdraw``, ``config-pin``, and Phase 3 ``split``, ``convert``,
 ``conversion-status`` (alias ``gates``), ``approve-conversion``, ``convert-correction`` and
 ``replay``, and Phase 4 ``optimize``, ``opt-status``, ``evaluate``, ``release-candidate``,
-``promote``, ``rollback``, ``revoke-release`` and ``releases``. Nothing here sends mail or
-calls a networked model.
+``promote``, ``rollback``, ``revoke-release`` and ``releases``. Nothing here sends mail. Only
+``draft --lm litellm/<model>`` calls a networked model (production drafting); every learning
+command runs offline.
 
 The standalone script also has ``replyops demo`` (:mod:`replyops.demo`), a scripted
 single-user walkthrough with a simulated second operator in its own demo home. It is not part
@@ -82,15 +83,16 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     fake.add_argument("dataset")
     fake.add_argument("--thread", required=True)
 
-    dsp = subs.add_parser("draft", help="DSPy planner -> writer draft (offline fake LM) of a "
-                          "thread of a real import (production mode) or an approved synthetic "
-                          "dataset, cut off at the target message")
+    dsp = subs.add_parser("draft", help="DSPy planner -> writer draft (offline fake LM, or "
+                          "--lm) of a thread of a real import (production mode) or an approved "
+                          "synthetic dataset, cut off at the target message")
     dsp.add_argument("dataset")
     dsp.add_argument("--thread", required=True)
     dsp.add_argument("--message", help="Target incoming message (default: latest incoming)")
     dsp.add_argument("--lm", default="fake",
-                     help="Configured drafting LM (dspy_program.LM_FACTORIES); this repository "
-                          "wires only the offline fake LM")
+                     help="Drafting LM: 'fake' (offline, default) or 'litellm/<model>' (a model "
+                          "on the LiteLLM proxy at REPLYOPS_LITELLM_BASE, key from "
+                          "LITELLM_MASTER_KEY; networked, production drafting only)")
 
     show = subs.add_parser("show", help="Show a ReplyOps job's draft for operator review")
     show.add_argument("job")
