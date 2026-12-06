@@ -206,6 +206,10 @@ def job_snapshot_problem(ws: Workspace, job: dict[str, Any]) -> str | None:
             return "SOURCE_MISSING"
         if row["records_digest"] != job.get("source_digest"):
             return "SOURCE_CONTENT_CHANGED"
+        try:  # re-hash the stored records, as the synthetic path re-hashes its snapshot
+            ws.read_private_records(dict(row))
+        except (OSError, ReplyOpsError):
+            return "SOURCE_CONTENT_CHANGED"
         return None
     row = ws.conn.execute("SELECT * FROM snapshots WHERE snapshot_id = ? AND account_id = ?",
                           (snapshot_id, job["client_id"])).fetchone()
