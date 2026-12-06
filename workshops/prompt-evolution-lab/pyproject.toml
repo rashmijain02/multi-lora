@@ -16,6 +16,8 @@ dependencies = ["personadesk-workshop"]
 
 [project.scripts]
 replyops = "replyops.cli:main"
+# Phase 5: read-only loopback sidecar for the Hermes WebUI ReplyOps extension.
+replyops-sidecar = "replyops.sidecar:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.15,<1"]

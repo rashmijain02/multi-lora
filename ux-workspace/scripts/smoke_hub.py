@@ -69,8 +69,8 @@ def run_checks(port: int, password: str, state_dir: Path) -> None:
     body = body if isinstance(body, dict) else {}
     sidecars = {s.get("id"): s for s in body.get("sidecars", [])}
     hub = sidecars.get("workshop-hub", {})
-    check("WebUI loaded the combined manifest (workshop-hub + personadesk)",
-          status == 200 and set(sidecars) == {"workshop-hub", "personadesk"}
+    check("WebUI loaded the combined manifest (workshop-hub + personadesk + replyops)",
+          status == 200 and set(sidecars) == {"workshop-hub", "personadesk", "replyops"}
           and "/extensions/workshop-hub/hub.js" in body.get("script_urls", [])
           and "/extensions/workshop-hub/hub.css" in body.get("stylesheet_urls", [])
           and hub.get("proxy", {}).get("proxy_auth") == "token-v1",

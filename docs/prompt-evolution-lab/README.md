@@ -6,8 +6,10 @@ open); Phase 3 conversion of real input into approved synthetic data, its gates,
 point-in-time replay run offline (template + Faker generator, local Presidio, fake LM);
 Phase 4 (bounded `dspy.GEPA` job, independent sealed-test evaluator, DSPy program releases
 and rollback) runs offline with a fake LM and a fake reflection proposer: it proves the
-machinery and its gates only, and no quality improvement is or can be claimed. Phase 5
-remains design. See [What runs today](#what-runs-today-phases-1-4) and the
+machinery and its gates only, and no quality improvement is or can be claimed. Phase 5's
+read-only ReplyOps panels in Hermes WebUI (loopback sidecar plus WebUI extension) are
+implemented offline ([WORKBENCH.md](WORKBENCH.md)); Phase 5 scheduling and drills remain
+design. See [What runs today](#what-runs-today-phases-1-4) and the
 [Phase 0/1 evidence](evidence/phase-0.md).
 **Theme:** personal email drafting, replay, and governed continuous improvement with DSPy/GEPA.
 "Theme G" remains a provisional label until its official wording is supplied.
@@ -96,7 +98,8 @@ consent filtering, creator/approver separation, immutable releases and rollback.
 
 Phases 0 and 1 are implemented, Phase 2 runs with a fake LM only, Phase 3 conversion, gates
 and replay run offline, and Phase 4 optimization, evaluation and releases run offline with
-fakes (see [What runs today](#what-runs-today-phases-1-4)); Phase 5 remains a plan. No real
+fakes (see [What runs today](#what-runs-today-phases-1-4)); Phase 5 read-only WebUI panels
+are implemented offline ([WORKBENCH.md](WORKBENCH.md)) and its scheduling remains a plan. No real
 model calls or services exist yet; `dspy.GEPA` runs only against the fake LM.
 
 ## Synthetic-data tools and licensing
