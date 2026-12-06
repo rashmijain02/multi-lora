@@ -1,0 +1,12 @@
+# Defense in depth for the staged evaluator context (scripts/prepare.py already copies an
+# allowlist). Never package local installs, results, secrets or environments.
+**/.env*
+**/.venv
+**/node_modules
+**/vally-results
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.git
+**/*.ipynb

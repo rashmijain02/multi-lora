@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -63,6 +64,39 @@ CREATE TABLE IF NOT EXISTS reviews (
 );
 """
 
+# Additive column (AetherWorks Studio slice B, H1): the sanitized tool-call trace of the job's
+# latest attempt, as a JSON array of tool names (no arguments). NULL means "no trace recorded",
+# never "no tool calls". Not part of artifact_hash.
+TOOL_CALLS_COLUMN = "tool_calls"
+TOOL_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
+_TOOL_NAME_BAD = re.compile(r"[^a-z0-9_]")
+
+
+def sanitize_tool_names(names: list[Any]) -> list[str]:
+    """Map raw tool names to ``^[a-z_][a-z0-9_]{0,63}$``; arguments are never recorded."""
+    out = []
+    for raw in names:
+        name = _TOOL_NAME_BAD.sub("_", str(raw).lower()) if raw else ""
+        if not name:
+            name = "unknown"
+        if name[0].isdigit():
+            name = "_" + name
+        name = name[:64]
+        out.append(name if TOOL_NAME_RE.match(name) else "unknown")
+    return out
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add ``jobs.tool_calls`` once; existing rows stay NULL. Safe on any existing database."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+    if TOOL_CALLS_COLUMN not in columns:
+        try:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {TOOL_CALLS_COLUMN} TEXT")
+        except sqlite3.OperationalError as exc:  # another process migrated first
+            if "duplicate column" not in str(exc).lower():
+                raise
+
+
 TRANSITIONS = {
     "queued": {"running", "cancelled"},
     "running": {"awaiting_review", "failed", "cancelled"},
@@ -98,6 +132,7 @@ class Store:
     def __post_init__(self) -> None:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        _migrate(self.conn)
         self.conn.commit()
 
     @property
@@ -156,6 +191,7 @@ class Store:
         if new == "running":
             sets.append("attempts = attempts + 1")
             sets.append("error = NULL")  # each attempt reports only its own failure
+            sets.append("tool_calls = NULL")  # ...and only its own tool-call trace
         for key, value in fields.items():
             sets.append(f"{key} = ?")
             values.append(value)
@@ -168,6 +204,23 @@ class Store:
             raise InvalidTransition(f"{job_id} changed concurrently.")
         self.conn.commit()
         return self.get_job(job_id)
+
+    def record_tool_calls(self, job_id: str, names: list[Any]) -> list[str]:
+        """Persist the sanitized trace parsed from this attempt's worker stream."""
+        trace = sanitize_tool_names(names)
+        cursor = self.conn.execute(
+            "UPDATE jobs SET tool_calls = ? WHERE job_id = ?", (json.dumps(trace), job_id)
+        )
+        if cursor.rowcount != 1:
+            self.conn.rollback()
+            raise KeyError(f"Unknown job {job_id}")
+        self.conn.commit()
+        return trace
+
+    def job_tool_calls(self, job_id: str) -> list[str] | None:
+        """The recorded trace, or ``None`` when no trace was recorded."""
+        raw = self.get_job(job_id).get(TOOL_CALLS_COLUMN)
+        return None if raw is None else json.loads(raw)
 
     # ---- drafts -----------------------------------------------------------------------
     def save_draft(

@@ -2,13 +2,20 @@
 
 Internal HTTP service on the runner container's internal network (default ``0.0.0.0:8780``
 inside the container; tests bind ``127.0.0.1`` on an ephemeral port). Every route except
-``/health`` needs ``X-Studio-Service-Token`` (constant-time compare against the token file the
-runner generates once). Routes::
+``/health`` needs ``X-Studio-Service-Token``. The runner keeps one inbound token per caller
+(contracts §9, ``service_auth``), generated once, and allows each caller only its scope (403
+otherwise). Routes (caller scope in brackets)::
 
-    GET  /v1/status          readiness of this runner (release, preconditions, busy)
-    POST /v1/runs            start one curated run (Idempotency-Key, strict body)
-    GET  /v1/runs?limit=N    recent runs, newest first, N <= 50
-    GET  /v1/runs/<run_id>   one run, sealed fields only when awaiting_review
+    GET  /v1/status                      readiness (release, preconditions, busy)   [control]
+    POST /v1/runs                        start one curated run; optional project    [control]
+                                         association (Idempotency-Key, strict body)
+    GET  /v1/runs?limit=N                recent runs, newest first, N <= 50          [control]
+    GET  /v1/runs/<run_id>               one run, sealed fields only when awaiting_review
+                                                                [control, evaluator, connector]
+    POST /v1/runs/<run_id>/stop          learner stop -> interrupted                [control]
+    POST /v1/runs/<run_id>/retry         failed/interrupted -> new attempt          [control]
+    POST /v1/exercises/<id>/reset        confirmed fixture-generation reset         [control]
+    POST /v1/runs/<run_id>/export        immutable sealed-run export (run-exports)  [evaluator]
 
 A run drives the real Workshop 2 CLI with a fixed argument array (cwd = Workshop 2 root)::
 
@@ -16,6 +23,8 @@ A run drives the real Workshop 2 CLI with a fixed argument array (cwd = Workshop
       run --fixture priya-001 --task draft_reply --source-key run:<run_id>:g<gen>:draft_reply \\
       [--no-execute]
 
+Attempt n >= 2 (a retry) uses ``--source-key run:<run_id>:g<gen>:a<n>:draft_reply`` so it always
+creates a new native job; earlier attempts keep their own rows and jobs (ledger ``attempts``).
 First ``--no-execute`` (job_id persisted, run ``queued``) inside the request, then the execution
 in a background thread (``running``). The run is sealed ``awaiting_review`` only when the CLI
 exits 0, its terminal JSON is ok, the native job is ``awaiting_review`` and the stored draft's
@@ -30,7 +39,13 @@ Configuration (environment; defaults resolve from this file, never from the brow
     STUDIO_WORKSHOP_ROOT        packaged Workshop 2 root (workshops/personal-agent-multilora)
     STUDIO_PERSONADESK_DB       PersonaDesk state (<workshop>/artifacts/studio/state/pd-priya.db)
     STUDIO_LEDGER_DB            run ledger (<workshop>/artifacts/studio/ledger.sqlite3)
-    STUDIO_SERVICE_TOKEN_FILE   service token (<workshop>/artifacts/studio/service-token)
+    STUDIO_RUNNER_SECRET_DIR    this runner's own secret volume (runner-secret); inbound tokens
+                                at <dir>/<caller>/inbound-token-<caller>
+    STUDIO_SERVICE_TOKEN_FILE   the control caller's token (default <secret dir>/control/
+                                inbound-token-control, else <workshop>/artifacts/studio/service-token)
+    STUDIO_LEGACY_SERVICE_TOKEN_FILE  slice-A control-secret token, copied once if the control
+                                token does not exist yet (migration)
+    STUDIO_RUN_EXPORTS_DIR      sealed-run exports (<ledger dir>/run-exports)
     STUDIO_RELEASE_INVENTORY    release inventory (ux-workspace/studio/release/inventory.json)
     STUDIO_HERMES_BIN           worker, relative to the workshop root (scripts/fake_hermes.py)
     STUDIO_PERSONADESK_BIN      PersonaDesk CLI (default: the ``personadesk`` script next to
@@ -40,6 +55,8 @@ Configuration (environment; defaults resolve from this file, never from the brow
     STUDIO_RUN_TIMEOUT_SECONDS  execution timeout; the process tree is killed after it (300)
     STUDIO_TEST_FAKE_HERMES_MODE  failure injection for tests only (error, nonzero, ...)
 
+The runner reads no other service's token (it holds only the broker's, from slice C).
+
 Run (from the repository root, in Workshop 2's environment):
 
     workshops/personal-agent-multilora/.venv/Scripts/python.exe ux-workspace/studio/control/runner_service.py
@@ -48,11 +65,9 @@ Run (from the repository root, in Workshop 2's environment):
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 import re
-import secrets
 import shutil
 import signal
 import subprocess
@@ -68,6 +83,8 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ledger as L
+import run_export
+import service_auth as SA
 from hermes_plugin.store import InvalidTransition as NativeInvalidTransition
 from hermes_plugin.store import Store, draft_hash, open_store
 from registry import (
@@ -82,11 +99,15 @@ from registry import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_WORKSHOP_ROOT = REPO_ROOT / "workshops" / "personal-agent-multilora"
-SERVICE_TOKEN_HEADER = "X-Studio-Service-Token"
-TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,256}$")
+SERVICE_TOKEN_HEADER = SA.SERVICE_TOKEN_HEADER
+PROJECT_HEAD_HEADER = "X-Studio-Project-Head"  # set only by the control sidecar (contracts §13)
+TOKEN_RE = SA.TOKEN_RE
 RUN_PATH_RE = re.compile(r"^/v1/runs/([^/]+)$")
+RUN_ACTION_RE = re.compile(r"^/v1/runs/([^/]+)/(stop|retry|export)$")
+RESET_PATH_RE = re.compile(r"^/v1/exercises/([^/]+)/reset$")
 MAX_BODY_BYTES = 1024
 REQUEST_FIELDS = ("exercise_id", "subject_revision", "mode")
+PROJECT_FIELDS = ("project_id", "project_revision")
 FAKE_FAILURE_MODES = ("error", "nonzero", "no_result", "no_draft", "malformed", "sleep")
 LOCK_FILES = ("personadesk-gpu.lock", "active-job.json")  # Workshop 2 tasks.LOCK_NAME/BINDING
 ENV_PASSTHROUGH = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP",
@@ -110,6 +131,20 @@ class RunnerConfig:
     setup_timeout_seconds: float = 8.0
     fake_hermes_mode: str | None = None
     registry_path: Path = REGISTRY_PATH
+    exports_dir: Path | None = None
+    secret_dir: Path | None = None
+    legacy_token_file: Path | None = None
+
+    @property
+    def token_files(self) -> dict[str, Path]:
+        """Inbound token file per caller; the control token keeps its configured path."""
+        files = SA.token_files("runner", self.secret_dir or self.service_token_file.parent)
+        files["control"] = self.service_token_file
+        return files
+
+    @property
+    def exports_root(self) -> Path:
+        return self.exports_dir or self.ledger_db.parent / "run-exports"
 
     def __post_init__(self) -> None:
         if self.fake_hermes_mode is not None and self.fake_hermes_mode not in FAKE_FAILURE_MODES:
@@ -136,11 +171,20 @@ class RunnerConfig:
         def path(name: str, default: Path) -> Path:
             return Path(env[name]).expanduser() if env.get(name) else default
 
+        secret_dir = path("STUDIO_RUNNER_SECRET_DIR", Path()) \
+            if env.get("STUDIO_RUNNER_SECRET_DIR") else None
+        control_default = SA.token_file(secret_dir, "control") if secret_dir \
+            else studio_state / "service-token"
+        ledger_db = path("STUDIO_LEDGER_DB", studio_state / "ledger.sqlite3")
         return cls(
             workshop_root=workshop,
             personadesk_db=path("STUDIO_PERSONADESK_DB", studio_state / "state" / "pd-priya.db"),
-            ledger_db=path("STUDIO_LEDGER_DB", studio_state / "ledger.sqlite3"),
-            service_token_file=path("STUDIO_SERVICE_TOKEN_FILE", studio_state / "service-token"),
+            ledger_db=ledger_db,
+            service_token_file=path("STUDIO_SERVICE_TOKEN_FILE", control_default),
+            secret_dir=secret_dir,
+            legacy_token_file=path("STUDIO_LEGACY_SERVICE_TOKEN_FILE", Path()) \
+            if env.get("STUDIO_LEGACY_SERVICE_TOKEN_FILE") else None,
+            exports_dir=path("STUDIO_RUN_EXPORTS_DIR", ledger_db.parent / "run-exports"),
             inventory_path=default_inventory_path(env),
             host=env.get("STUDIO_RUNNER_HOST", "0.0.0.0"),
             port=int(env.get("STUDIO_RUNNER_PORT", "8780")),
@@ -164,12 +208,12 @@ def personadesk_command(config: RunnerConfig) -> list[str]:
     return [sys.executable, "-m", "hermes_plugin.commands"]
 
 
-def source_key(run_id: str, generation: int, task: str) -> str:
-    return f"run:{run_id}:g{generation}:{task}"
+def source_key(run_id: str, generation: int, task: str, attempt: int = 1) -> str:
+    return L.source_key(run_id, generation, task, attempt)
 
 
 def build_argv(config: RunnerConfig, *, profile: str, fixture_id: str, task: str, run_id: str,
-               generation: int, no_execute: bool) -> list[str]:
+               generation: int, no_execute: bool, attempt: int = 1) -> list[str]:
     """The fixed argument array of contract §3. Every value comes from registry and ledger."""
     argv = [
         *personadesk_command(config),
@@ -177,7 +221,7 @@ def build_argv(config: RunnerConfig, *, profile: str, fixture_id: str, task: str
         "--state-db", str(config.personadesk_db.resolve()),
         "--hermes-bin", config.hermes_bin,
         "run", "--fixture", fixture_id, "--task", task,
-        "--source-key", source_key(run_id, generation, task),
+        "--source-key", source_key(run_id, generation, task, attempt),
     ]
     if no_execute:
         argv.append("--no-execute")
@@ -212,8 +256,12 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     proc.kill()
 
 
-def invoke(config: RunnerConfig, argv: list[str], timeout: float) -> tuple[int | None, str]:
-    """Run ``argv`` in the workshop root; return (exit code or None on timeout, stdout)."""
+def invoke(config: RunnerConfig, argv: list[str], timeout: float,
+           on_start: Any = None) -> tuple[int | None, str]:
+    """Run ``argv`` in the workshop root; return (exit code or None on timeout, stdout).
+
+    ``on_start(proc)`` is called right after the process starts (used by learner stop).
+    """
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -222,6 +270,8 @@ def invoke(config: RunnerConfig, argv: list[str], timeout: float) -> tuple[int |
     proc = subprocess.Popen(argv, cwd=config.workshop_root, env=child_env(config),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, **kwargs)
+    if on_start is not None:
+        on_start(proc)
     try:
         out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -241,8 +291,35 @@ def _parse_terminal(stdout: str) -> dict[str, Any] | None:
 
 # ---- views ------------------------------------------------------------------------------------
 
-def timeline(run: dict[str, Any]) -> list[dict[str, Any]]:
+def _terminal_item(status: str, error_code: str | None, at: str | None) -> dict[str, Any]:
+    if status == "awaiting_review":
+        return {"status": status, "label": "Awaiting review", "at": at}
+    if status == "failed":
+        return {"status": status, "at": at,
+                "label": f"Run failed — {L.ERROR_CODES[error_code or 'runner_error']}"}
+    return {"status": "interrupted", "label": "Interrupted — run again", "at": at}
+
+
+def timeline(run: dict[str, Any], attempts: list[dict[str, Any]] | None = None
+             ) -> list[dict[str, Any]]:
     items = [{"status": "accepted", "label": "Fixture selected", "at": run["accepted_at"]}]
+    for att in attempts or []:  # earlier attempts stay visible after a retry
+        if att["attempt"] >= run["attempts"]:
+            continue
+        if att["attempt"] > 1:
+            items.append({"status": "accepted", "label": f"Retry — attempt {att['attempt']}",
+                          "at": att["accepted_at"], "attempt": att["attempt"]})
+        if att["running_at"]:
+            items.append({"status": "running", "label": "Job running", "at": att["running_at"],
+                          "attempt": att["attempt"]})
+        if att["status"] in L.TERMINAL:
+            items.append({**_terminal_item(att["status"], att["error_code"],
+                                           att["finished_at"]), "attempt": att["attempt"]})
+    if run["attempts"] > 1:
+        current = next((a for a in attempts or [] if a["attempt"] == run["attempts"]), None)
+        items.append({"status": "accepted", "label": f"Retry — attempt {run['attempts']}",
+                      "at": current["accepted_at"] if current else None,
+                      "attempt": run["attempts"]})
     if run["running_at"]:
         items.append({"status": "running", "label": "Job running", "at": run["running_at"]})
     if run["status"] == "awaiting_review":
@@ -257,7 +334,8 @@ def timeline(run: dict[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
-def public_run(run: dict[str, Any]) -> dict[str, Any]:
+def public_run(run: dict[str, Any], attempts: list[dict[str, Any]] | None = None
+               ) -> dict[str, Any]:
     out: dict[str, Any] = {
         key: run[key] for key in ("run_id", "status", "release_id", "exercise_id", "persona",
                                   "mode", "controller", "writer", "subject_revision",
@@ -265,7 +343,24 @@ def public_run(run: dict[str, Any]) -> dict[str, Any]:
     }
     out["timestamps"] = {k: run[k] for k in ("accepted_at", "queued_at", "running_at",
                                              "finished_at")}
-    out["timeline"] = timeline(run)
+    out["timeline"] = timeline(run, attempts)
+    if attempts is not None:
+        history = []
+        for att in attempts:
+            item: dict[str, Any] = {
+                "attempt": att["attempt"], "status": att["status"], "job_id": att["job_id"],
+                "timestamps": {k: att[k] for k in ("accepted_at", "queued_at", "running_at",
+                                                   "finished_at")}}
+            if att["error_code"]:
+                item["error_code"] = att["error_code"]
+                item["reason"] = L.ERROR_CODES[att["error_code"]]
+            history.append(item)
+        out["attempt_history"] = history
+    if run.get("project_id"):
+        # Context only (H7): never evidence about the revision.
+        out["project"] = {"project_id": run["project_id"],
+                          "project_revision": run["project_revision"],
+                          "association": "context_only"}
     if run["job_id"]:
         # Opaque native reference, shown in every state once bound (last known job id).
         out["job_id"] = run["job_id"]
@@ -288,7 +383,7 @@ class Reject(Exception):
 def validate_request(body: object, reg: Registry) -> Exercise:
     if not isinstance(body, dict):
         raise Reject(400, "invalid_body")
-    if set(body) - set(REQUEST_FIELDS):
+    if set(body) - set(REQUEST_FIELDS) - set(PROJECT_FIELDS):
         raise Reject(400, "unknown_field")
     if set(REQUEST_FIELDS) - set(body):
         raise Reject(400, "missing_field")
@@ -299,7 +394,45 @@ def validate_request(body: object, reg: Registry) -> Exercise:
         raise Reject(400, "unknown_exercise")
     if body["mode"] != "rehearsal":
         raise Reject(400, "unsupported_mode")
+    if any(k in body for k in PROJECT_FIELDS):
+        pid, prev = body.get("project_id"), body.get("project_revision")
+        if not (isinstance(pid, str) and L.PROJECT_ID_RE.match(pid)
+                and isinstance(prev, str) and L.COMMIT_SHA_RE.match(prev)):
+            raise Reject(400, "invalid_project_binding")
     return exercise
+
+
+def check_project_head(body: dict[str, Any], head: str | None) -> None:
+    """Association check (contracts §13): the revision must be the copy's head.
+
+    The head comes from the control sidecar (``X-Studio-Project-Head``), which asked the
+    projects service; the runner holds no projects token. ``unknown`` = no such project.
+    """
+    if "project_id" not in body:
+        return
+    if head is None or (head != "unknown" and not L.COMMIT_SHA_RE.match(head)):
+        raise Reject(503, "projects_unavailable", reason="project_head_unknown")
+    if head == "unknown":
+        raise Reject(409, "unknown_project")
+    if head != body["project_revision"]:
+        raise Reject(409, "stale_revision", head_revision=head)
+
+
+def _write_body(raw: bytes) -> tuple[object, bool]:
+    """(parsed JSON or None, parse ok)."""
+    try:
+        return json.loads(raw.decode("utf-8")), True
+    except (ValueError, UnicodeDecodeError):
+        return None, False
+
+
+def _require_empty_object(body: object, ok: bool) -> None:
+    if not ok:
+        raise Reject(400, "invalid_json")
+    if not isinstance(body, dict):
+        raise Reject(400, "invalid_body")
+    if body:
+        raise Reject(400, "unknown_field")
 
 
 # ---- service ----------------------------------------------------------------------------------
@@ -312,6 +445,9 @@ class RunnerService:
     _db_lock: threading.RLock = field(default_factory=threading.RLock)
     _slot: threading.Lock = field(default_factory=threading.Lock)
     _threads: list[threading.Thread] = field(default_factory=list)
+    _proc_lock: threading.Lock = field(default_factory=threading.Lock)
+    _procs: dict[str, subprocess.Popen] = field(default_factory=dict)
+    _stopping: set[tuple[str, int]] = field(default_factory=set)
 
     # -- lifecycle --
     def startup(self) -> None:
@@ -323,27 +459,42 @@ class RunnerService:
             pass  # creates the PersonaDesk schema so the review side can open it read-only
         self.recover()
 
+    @property
+    def led(self) -> L.Ledger:
+        assert self.ledger is not None, "startup() opens the ledger"
+        return self.ledger
+
+    @property
+    def tokens(self) -> SA.InboundTokens:
+        return SA.InboundTokens("runner", self.config.token_files)
+
     def _ensure_service_token(self) -> None:
-        path = self.config.service_token_file
-        if path.is_file():
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(secrets.token_urlsafe(32))
+        """Generate each caller's inbound token once (contracts §9); migrate slice A's token."""
+        legacy = SA.read_token(self.config.legacy_token_file)
+        if legacy and not self.config.service_token_file.exists():
+            SA.write_token_once(self.config.service_token_file, legacy)
+        self.tokens.ensure()
+
+    def caller_for(self, supplied: str) -> str | None:
+        return self.tokens.identify(supplied)
 
     def service_token_ok(self, supplied: str) -> bool:
-        try:
-            expected = self.config.service_token_file.read_text(encoding="utf-8").strip()
-        except OSError:
-            return False
-        return bool(TOKEN_RE.match(expected)) and hmac.compare_digest(
-            supplied.encode("utf-8"), expected.encode("utf-8"))
+        """Slice-A check: the control caller's token."""
+        return self.caller_for(supplied) == "control"
 
     def _clear_locks(self) -> None:
         locks = self.config.workshop_root / "artifacts" / "locks"
         for name in LOCK_FILES:
             (locks / name).unlink(missing_ok=True)
+
+    def _native_status(self, job_id: str | None) -> str | None:
+        if job_id is None:
+            return None
+        with closing(open_store(self.config.personadesk_db).conn) as conn:
+            try:
+                return Store(conn).get_job(job_id)["status"]
+            except KeyError:
+                return None
 
     def _fail_native(self, job_id: str | None, *, key: str | None = None,
                      error: str = "interrupted_by_restart") -> None:
@@ -369,17 +520,19 @@ class RunnerService:
             except NativeInvalidTransition:
                 pass
 
+    def _attempt_key(self, run_id: str) -> str | None:
+        current = self.led.current_attempt(run_id)
+        return current["source_key"] if current else None
+
     def recover(self) -> list[dict[str, Any]]:
         """Contract §3 startup recovery. No worker can be alive: this runner launches them all."""
         self._clear_locks()
         with self._db_lock:
-            swept = self.ledger.sweep_nonterminal()  # type: ignore[union-attr]
+            swept = self.led.sweep_nonterminal()
         for run in swept:
-            reg = load_registry(self.config.registry_path, None)
-            task = reg.exercises[run["exercise_id"]].task if run["exercise_id"] in \
-                reg.exercises else "draft_reply"
-            self._fail_native(run["job_id"],
-                              key=source_key(run["run_id"], run["generation"], task))
+            with self._db_lock:
+                key = self._attempt_key(run["run_id"])
+            self._fail_native(run["job_id"], key=key)
             _log(f"recovered {run['run_id']}: interrupted")
         return swept
 
@@ -426,25 +579,61 @@ class RunnerService:
     def _registry(self) -> Registry:
         return load_registry(self.config.registry_path, self.config.inventory_path)
 
-    # -- runs --
+    def _run_or_404(self, run_id: str) -> dict[str, Any]:
+        with self._db_lock:
+            run = self.led.get_run(run_id) if L.RUN_ID_RE.match(run_id) else None
+        if run is None:
+            raise Reject(404, "unknown_run")
+        return run
+
+    # -- reads --
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         if not L.RUN_ID_RE.match(run_id):
             return None
         with self._db_lock:
-            run = self.ledger.get_run(run_id)  # type: ignore[union-attr]
-        return public_run(run) if run else None
+            run = self.led.get_run(run_id)
+            attempts = self.led.attempts(run_id) if run else None
+        return public_run(run, attempts) if run else None
 
     def list_runs(self, limit: int) -> list[dict[str, Any]]:
         with self._db_lock:
-            return [public_run(r) for r in self.ledger.list_runs(limit)]  # type: ignore[union-attr]
+            led = self.led
+            return [public_run(r, led.attempts(r["run_id"])) for r in led.list_runs(limit)]
 
-    def accept(self, key: str, raw: bytes) -> tuple[int, dict[str, Any]]:
+    # -- idempotency (contract §1: the key check runs first, for every write) --
+    def _replay(self, key: str, op: str, req_hash: str) -> tuple[int, dict[str, Any]] | None:
+        with self._db_lock:
+            found = self.led.find_key(key)
+        if found is None:
+            return None
+        kind, row = found
+        if kind != "write" or row["op"] != op or row["request_hash"] != req_hash:
+            raise Reject(409, "idempotency_conflict")
+        return int(row["response_status"]), json.loads(row["response_body"])
+
+    def _store_write(self, key: str, op: str, req_hash: str, status: int,
+                     payload: dict[str, Any]) -> None:
+        with self._db_lock:
+            self.led.store_write(key, op, req_hash, status, payload)
+
+    @staticmethod
+    def _write_hash(op: str, target: str, raw: bytes) -> tuple[object, bool, str]:
+        body, ok = _write_body(raw)
+        if ok:
+            return body, ok, L.request_hash({"op": op, "target": target, "body": body})
+        digest = hashlib.sha256(op.encode() + b"\0" + target.encode() + b"\0" + raw)
+        return None, ok, digest.hexdigest()
+
+    # -- start --
+    def accept(self, key: str, raw: bytes, project_head: str | None = None
+               ) -> tuple[int, dict[str, Any]]:
         """Dedupe, validate and start one run. Returns (HTTP status, payload).
 
         The Idempotency-Key check runs first (contract §1): a replay of an accepted request
-        returns its stored response even if the revision changed or the runner is busy since.
+        returns its stored response even if the revision or project head changed or the runner
+        is busy since.
         """
-        assert self.ledger is not None
+        led = self.led
         try:
             body: object = json.loads(raw.decode("utf-8"))
             req_hash = L.request_hash(body)
@@ -452,10 +641,11 @@ class RunnerService:
             body, req_hash = None, hashlib.sha256(raw).hexdigest()
         with self._accept_lock:
             with self._db_lock:
-                existing = self.ledger.get_by_key(key)
-                stored = self.ledger.stored_response(existing["run_id"]) if existing else None
-            if existing is not None:
-                if existing["request_hash"] != req_hash or stored is None:
+                found = led.find_key(key)
+                existing = found[1] if found and found[0] == "run" else None
+                stored = led.stored_response(existing["run_id"]) if existing else None
+            if found is not None:
+                if existing is None or existing["request_hash"] != req_hash or stored is None:
                     raise Reject(409, "idempotency_conflict")
                 return stored
             if body is None:
@@ -468,30 +658,35 @@ class RunnerService:
                 raise Reject(503, code, reason="runner_not_ready")
             if body["subject_revision"] != exercise.starter_revision:
                 raise Reject(409, "stale_revision")
+            check_project_head(body, project_head)
             if not self.try_claim_slot():
                 raise Reject(409, "runner_busy")
             started = False  # once True, the worker thread owns (and releases) the slot
             run: dict[str, Any] | None = None
             try:
                 with self._db_lock:
-                    if self.ledger.nonterminal():
+                    if led.nonterminal():
                         raise Reject(409, "runner_busy")
-                    generation = self.ledger.generation(exercise.exercise_id)
-                    run = self.ledger.create_run(
+                    generation = led.generation(exercise.exercise_id)
+                    run = led.create_run(
                         idempotency_key=key, request_hash=req_hash,
                         exercise_id=exercise.exercise_id,
                         subject_revision=body["subject_revision"], generation=generation,
                         release_id=reg.release_id, persona=exercise.profile, mode="rehearsal",
-                        controller=self.config.controller, writer=self.config.writer)
-                status, payload, job_id = self._prepare_job(run, exercise)
+                        controller=self.config.controller, writer=self.config.writer,
+                        project_id=body.get("project_id"),
+                        project_revision=body.get("project_revision"), task=exercise.task)
+                job_id = self._prepare_job(run, exercise)
+                if job_id is None:
+                    status, payload = 502, {"error": "setup_failed", "run_id": run["run_id"],
+                                            "status": "failed"}
+                else:
+                    status, payload = 202, self._accepted_payload(run, exercise)
                 with self._db_lock:
-                    self.ledger.store_response(run["run_id"], status, payload)
+                    led.store_response(run["run_id"], status, payload)
                 if job_id is None:
                     return status, payload
-                thread = threading.Thread(target=self._execute, args=(run, exercise),
-                                          name=f"studio-{run['run_id']}", daemon=True)
-                self._threads.append(thread)
-                thread.start()
+                self._start_thread(run, exercise)
                 started = True
                 return status, payload
             except Exception:
@@ -502,20 +697,45 @@ class RunnerService:
                 if not started:
                     self.release_slot()
 
+    @staticmethod
+    def _accepted_payload(run: dict[str, Any], ex: Exercise) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "run_id": run["run_id"], "status": "queued", "status_url": f"runs/{run['run_id']}",
+            "release_id": run["release_id"], "exercise_id": ex.exercise_id,
+            "persona": ex.profile, "mode": run["mode"], "controller": run["controller"],
+            "writer": run["writer"],
+            "subject": {"workshop_id": ex.workshop_id, "fixture_id": ex.fixture_id,
+                        "task": ex.task, "revision": run["subject_revision"]},
+        }
+        if run.get("project_id"):
+            payload["project"] = {"project_id": run["project_id"],
+                                  "project_revision": run["project_revision"],
+                                  "association": "context_only"}
+        return payload
+
+    def _start_thread(self, run: dict[str, Any], ex: Exercise) -> None:
+        thread = threading.Thread(target=self._execute, args=(run, ex),
+                                  name=f"studio-{run['run_id']}-a{run['attempts']}", daemon=True)
+        self._threads.append(thread)
+        thread.start()
+
     def _fail_nonterminal(self, run_id: str, code: str) -> None:
         with self._db_lock:
-            current = self.ledger.get_run(run_id)  # type: ignore[union-attr]
+            current = self.led.get_run(run_id)
             if current and current["status"] in L.NONTERMINAL:
-                self._fail_native(current["job_id"], error=code)
-                self.ledger.fail(run_id, code)  # type: ignore[union-attr]
+                self._fail_native(current["job_id"], key=self._attempt_key(run_id), error=code)
+                self.led.fail(run_id, code)
 
-    def _prepare_job(self, run: dict[str, Any], ex: Exercise
-                     ) -> tuple[int, dict[str, Any], str | None]:
-        """``--no-execute``: create the native queued job and persist its id (run -> queued)."""
-        run_id, gen = run["run_id"], run["generation"]
-        key = source_key(run_id, gen, ex.task)
+    def _prepare_job(self, run: dict[str, Any], ex: Exercise) -> str | None:
+        """``--no-execute``: create the native queued job and persist its id (run -> queued).
+
+        Returns the job id, or ``None`` after recording ``setup_failed``. ``created`` must be
+        true, so an attempt can never adopt an existing job (or another run's draft).
+        """
+        run_id, gen, attempt = run["run_id"], run["generation"], run["attempts"]
+        key = source_key(run_id, gen, ex.task, attempt)
         argv = build_argv(self.config, profile=ex.profile, fixture_id=ex.fixture_id, task=ex.task,
-                          run_id=run_id, generation=gen, no_execute=True)
+                          run_id=run_id, generation=gen, no_execute=True, attempt=attempt)
         rc, out = invoke(self.config, argv, self.config.setup_timeout_seconds)
         result = _parse_terminal(out) if rc == 0 else None
         job = (result or {}).get("job") or {}
@@ -525,45 +745,206 @@ class RunnerService:
                 and L.JOB_ID_RE.match(str(job.get("job_id", "")))):
             self._fail_native(None, key=key, error="setup_failed")
             with self._db_lock:
-                self.ledger.fail(run_id, "setup_failed")  # type: ignore[union-attr]
-            _log(f"{run_id}: setup_failed")
-            return 502, {"error": "setup_failed", "run_id": run_id, "status": "failed"}, None
+                self.led.fail(run_id, "setup_failed")
+            _log(f"{run_id}: setup_failed (attempt {attempt})")
+            return None
         with self._db_lock:
-            self.ledger.mark_queued(run_id, job["job_id"])  # type: ignore[union-attr]
-        payload = {
-            "run_id": run_id, "status": "queued", "status_url": f"runs/{run_id}",
-            "release_id": run["release_id"], "exercise_id": ex.exercise_id,
-            "persona": ex.profile, "mode": run["mode"], "controller": run["controller"],
-            "writer": run["writer"],
-            "subject": {"workshop_id": ex.workshop_id, "fixture_id": ex.fixture_id,
-                        "task": ex.task, "revision": run["subject_revision"]},
-        }
-        return 202, payload, job["job_id"]
+            self.led.mark_queued(run_id, job["job_id"])
+        return job["job_id"]
+
+    # -- stop / retry / reset (contracts §13) --
+    def stop(self, key: str, run_id: str, raw: bytes) -> tuple[int, dict[str, Any]]:
+        body, ok, req_hash = self._write_hash("stop", run_id, raw)
+        with self._accept_lock:
+            replay = self._replay(key, "stop", req_hash)
+            if replay is not None:
+                return replay
+            _require_empty_object(body, ok)
+            run = self._run_or_404(run_id)
+            with self._db_lock:
+                run = self.led.get_run(run_id) or run
+                if run["status"] not in L.NONTERMINAL:
+                    raise Reject(409, "not_running")
+                attempt = run["attempts"]
+                with self._proc_lock:
+                    self._stopping.add((run_id, attempt))
+                    proc = self._procs.get(run_id)
+                if proc is not None:
+                    _kill_tree(proc)
+                    try:
+                        proc.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        pass
+                run = self.led.get_run(run_id) or run
+                if self._native_status(run["job_id"]) == "awaiting_review":
+                    # The worker finished before the stop reached it: let it seal honestly.
+                    with self._proc_lock:
+                        self._stopping.discard((run_id, attempt))
+                    raise Reject(409, "not_running")
+                self.led.interrupt(run_id, "stopped_by_learner")
+                self._fail_native(run["job_id"], key=self._attempt_key(run_id),
+                                  error="stopped_by_learner")
+                self._clear_locks()  # the killed tree cannot release them
+            _log(f"{run_id}: stopped by learner (attempt {attempt})")
+            payload = {"run_id": run_id, "status": "interrupted",
+                       "error_code": "stopped_by_learner", "attempt": attempt}
+            self._store_write(key, "stop", req_hash, 200, payload)
+            return 200, payload
+
+    def retry(self, key: str, run_id: str, raw: bytes) -> tuple[int, dict[str, Any]]:
+        body, ok, req_hash = self._write_hash("retry", run_id, raw)
+        with self._accept_lock:
+            replay = self._replay(key, "retry", req_hash)
+            if replay is not None:
+                return replay
+            _require_empty_object(body, ok)
+            run = self._run_or_404(run_id)
+            if run["status"] not in ("failed", "interrupted"):
+                raise Reject(409, "not_retryable")
+            reg = self._registry()
+            exercise = reg.exercises.get(run["exercise_id"])
+            if exercise is None or not exercise.runnable:
+                raise Reject(409, "not_retryable")
+            code = self.precondition(reg, exercise)
+            if code != "ok":
+                raise Reject(503, code, reason="runner_not_ready")
+            if run["subject_revision"] != exercise.starter_revision:
+                raise Reject(409, "stale_revision")
+            with self._db_lock:
+                if run["generation"] != self.led.generation(exercise.exercise_id):
+                    raise Reject(409, "stale_generation")
+            if not self.try_claim_slot():
+                raise Reject(409, "runner_busy")
+            started = retried = False
+            try:
+                with self._db_lock:
+                    if self.led.nonterminal():
+                        raise Reject(409, "runner_busy")
+                    run = self.led.begin_retry(run_id, exercise.task)
+                    retried = True
+                job_id = self._prepare_job(run, exercise)
+                attempt = run["attempts"]
+                if job_id is None:
+                    status, payload = 502, {"error": "setup_failed", "run_id": run_id,
+                                            "status": "failed", "attempt": attempt}
+                else:
+                    status, payload = 202, {"run_id": run_id, "attempt": attempt,
+                                            "status": "queued", "status_url": f"runs/{run_id}"}
+                self._store_write(key, "retry", req_hash, status, payload)
+                if job_id is not None:
+                    self._start_thread(run, exercise)
+                    started = True
+                _log(f"{run_id}: retry as attempt {attempt}")
+                return status, payload
+            except Exception:
+                if retried:
+                    self._fail_nonterminal(run_id, "runner_error")
+                raise
+            finally:
+                if not started:
+                    self.release_slot()
+
+    def reset(self, key: str, exercise_id: str, raw: bytes) -> tuple[int, dict[str, Any]]:
+        body, ok, req_hash = self._write_hash("reset", exercise_id, raw)
+        with self._accept_lock:
+            replay = self._replay(key, "reset", req_hash)
+            if replay is not None:
+                return replay
+            if not ok:
+                raise Reject(400, "invalid_json")
+            if not isinstance(body, dict):
+                raise Reject(400, "invalid_body")
+            exercise = self._registry().exercises.get(exercise_id)
+            if exercise is None or not exercise.runnable:
+                raise Reject(404, "unknown_exercise")
+            if set(body) - {"confirm"}:
+                raise Reject(400, "unknown_field")
+            if body.get("confirm") != f"reset {exercise_id}":
+                raise Reject(400, "confirmation_required")
+            if not self.try_claim_slot():
+                raise Reject(409, "runner_busy")
+            try:
+                with self._db_lock:
+                    if self.led.nonterminal():
+                        raise Reject(409, "runner_busy")
+                    generation = self.led.reset_generation(exercise_id)
+            finally:
+                self.release_slot()
+            payload = {"exercise_id": exercise_id, "generation": generation}
+            self._store_write(key, "reset", req_hash, 200, payload)
+            _log(f"{exercise_id}: fixture generation -> {generation}")
+            return 200, payload
+
+    # -- export (contracts §12) --
+    def export(self, run_id: str, raw: bytes) -> tuple[int, dict[str, Any]]:
+        if raw.strip():
+            _require_empty_object(*_write_body(raw))
+        run = self._run_or_404(run_id)
+        if run["status"] != "awaiting_review":
+            raise Reject(409, "run_not_sealed")
+        exercise = load_registry(self.config.registry_path, None).exercises.get(
+            run["exercise_id"])
+        if exercise is None:
+            raise Reject(409, "run_not_sealed")
+        try:
+            document = run_export.build_export(
+                run, self.config.personadesk_db, fixture_id=exercise.fixture_id,
+                task=exercise.task, client_id=exercise.persona_id)
+            rel, digest = run_export.write_export(self.config.exports_root, document)
+        except run_export.ExportError as exc:
+            _log(f"{run_id}: export refused ({exc.code})")
+            raise Reject(exc.status, exc.code) from None
+        with self._db_lock:
+            self.led.record_export(run_id, document["artifact_hash"], rel)
+        return 200, {"run_id": run_id, "attempt": document["attempt"],
+                     "job_id": document["job_id"], "artifact_hash": document["artifact_hash"],
+                     "export_path": rel, "export_sha256": digest,
+                     "tool_calls_recorded": document["tool_calls"] is not None}
+
+    # -- execution --
+    def _register(self, run_id: str, attempt: int, proc: subprocess.Popen) -> None:
+        with self._proc_lock:
+            self._procs[run_id] = proc
+            stopped = (run_id, attempt) in self._stopping
+        if stopped:  # a stop arrived between ``running`` and the process start
+            _kill_tree(proc)
 
     def _execute(self, run: dict[str, Any], ex: Exercise) -> None:
-        run_id = run["run_id"]
-        led = self.ledger
-        assert led is not None
+        run_id, attempt = run["run_id"], run["attempts"]
+        led = self.led
         try:
             with self._db_lock:
+                current = led.get_run(run_id)
+                if current is None or current["status"] != "queued" \
+                        or current["attempts"] != attempt:
+                    return  # stopped before it started
                 job_id = led.mark_running(run_id)["job_id"]
             argv = build_argv(self.config, profile=ex.profile, fixture_id=ex.fixture_id,
                               task=ex.task, run_id=run_id, generation=run["generation"],
-                              no_execute=False)
-            rc, out = invoke(self.config, argv, self.config.run_timeout_seconds)
-            if rc is None:
-                self._clear_locks()  # the killed tree cannot release them
-                outcome: str | dict[str, Any] = "worker_timeout"
-            else:
-                outcome = self._verify(job_id, ex, rc, out)
+                              no_execute=False, attempt=attempt)
+            rc, out = invoke(self.config, argv, self.config.run_timeout_seconds,
+                             on_start=lambda proc: self._register(run_id, attempt, proc))
             with self._db_lock:
+                with self._proc_lock:
+                    self._procs.pop(run_id, None)
+                    stopped = (run_id, attempt) in self._stopping
+                    self._stopping.discard((run_id, attempt))
+                current = led.get_run(run_id)
+                if stopped or current is None or current["status"] != "running" \
+                        or current["attempts"] != attempt:
+                    return  # the stop already recorded the outcome
+                if rc is None:
+                    self._clear_locks()  # the killed tree cannot release them
+                    outcome: str | dict[str, Any] = "worker_timeout"
+                else:
+                    outcome = self._verify(job_id, ex, rc, out)
                 if isinstance(outcome, dict):
                     led.seal(run_id, **outcome)
-                    _log(f"{run_id}: awaiting_review")
+                    _log(f"{run_id}: awaiting_review (attempt {attempt})")
                 else:
                     self._fail_native(job_id, error=outcome)
                     led.fail(run_id, outcome)
-                    _log(f"{run_id}: failed ({outcome})")
+                    _log(f"{run_id}: failed ({outcome}, attempt {attempt})")
         except Exception as exc:  # noqa: BLE001 - never leave a run nonterminal while alive
             _log(f"{run_id}: runner_error ({type(exc).__name__})")
             try:
@@ -591,7 +972,7 @@ class RunnerService:
             if job["status"] != "awaiting_review" or job["client_id"] != ex.persona_id:
                 return "job_not_awaiting_review"
             draft = store.latest_draft(job_id)
-        if draft is None:
+        if draft is None or draft["job_id"] != job_id:
             return "draft_missing"
         recomputed = draft_hash(job_id, draft["revision"], draft["client_id"], draft["body"],
                                 draft["evidence"])
@@ -648,21 +1029,39 @@ class RunnerHandler(BaseHTTPRequestHandler):
                 return
             self._send(200, {"ok": True})
             return
-        if not self.service.service_token_ok(self.headers.get(SERVICE_TOKEN_HEADER, "")):
+        caller = self.service.caller_for(self.headers.get(SERVICE_TOKEN_HEADER, ""))
+        if caller is None:
             self._send(401, {"error": "invalid_service_token"})
             return
+        run_m, action_m, reset_m = (RUN_PATH_RE.match(url.path), RUN_ACTION_RE.match(url.path),
+                                    RESET_PATH_RE.match(url.path))
+        handler: Any
         if url.path == "/v1/status":
             allowed, handler = ("GET",), lambda: self._send(200, self.service.status())
         elif url.path == "/v1/runs":
             allowed = ("GET", "POST")
             handler = (lambda: self._list(url.query)) if method == "GET" else self._post
-        elif RUN_PATH_RE.match(url.path):
-            allowed, handler = ("GET",), lambda: self._one(RUN_PATH_RE.match(url.path).group(1))
+        elif run_m:
+            allowed, handler = ("GET",), lambda: self._one(run_m.group(1))
+        elif action_m:
+            allowed, handler = ("POST",), lambda: self._action(*action_m.groups())
+        elif reset_m:
+            allowed, handler = ("POST",), lambda: self._write(
+                lambda key, raw: self.service.reset(key, reset_m.group(1), raw))
         else:
             self._send(404, {"error": "unknown_route"})
             return
+        target = run_m or action_m or reset_m
+        if target is not None:
+            ident = target.group(1)
+            if not (L.SLUG_RE.match(ident) if reset_m else L.RUN_ID_RE.match(ident)):
+                self._send(404, {"error": "unknown_exercise" if reset_m else "unknown_run"})
+                return
         if method not in allowed:
             self._send(405, {"error": "method_not_allowed"}, {"Allow": ", ".join(allowed)})
+            return
+        if not SA.in_scope("runner", caller, method, url.path):
+            self._send(403, {"error": "out_of_scope"})
             return
         try:
             handler()
@@ -682,15 +1081,37 @@ class RunnerHandler(BaseHTTPRequestHandler):
     def _list(self, query: str) -> None:
         self._send(200, {"runs": self.service.list_runs(parse_limit(query))})
 
-    def _post(self) -> None:
+    def _json_write_headers(self) -> str:
         ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
         if ctype != "application/json":
             raise Reject(415, "unsupported_media_type")
         key = self.headers.get("Idempotency-Key", "")
         if not L.IDEMPOTENCY_KEY_RE.match(key) or not key.isascii():
             raise Reject(400, "invalid_idempotency_key")
-        status, payload = self.service.accept(key, read_body(self))
+        return key
+
+    def _post(self) -> None:
+        key = self._json_write_headers()
+        head = self.headers.get(PROJECT_HEAD_HEADER)
+        status, payload = self.service.accept(key, read_body(self), project_head=head)
         self._send(status, payload)
+
+    def _write(self, call: Any) -> None:
+        key = self._json_write_headers()
+        status, payload = call(key, read_body(self))
+        self._send(status, payload)
+
+    def _action(self, run_id: str, action: str) -> None:
+        if action == "export":
+            ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if ctype not in ("", "application/json"):
+                raise Reject(415, "unsupported_media_type")
+            status, payload = self.service.export(run_id, read_body(self))
+            self._send(status, payload)
+        elif action == "stop":
+            self._write(lambda key, raw: self.service.stop(key, run_id, raw))
+        else:
+            self._write(lambda key, raw: self.service.retry(key, run_id, raw))
 
     def do_GET(self) -> None:
         self._route("GET")

@@ -12,6 +12,10 @@ Modes
                   mail listeners (SMTP/IMAP/JMAP). Every one of them is expected to FAIL.
   sidecar-noauth  GET each review sidecar on its loopback port without the token-v1 header.
                   Each is expected to answer 401.
+  reach HOST:PORT ...
+                  (slice B, B22) TCP connect to each named stack service, e.g. from the IDE's
+                  network namespace to forgejo:3000 runner:8780 projects:8781. Every one is
+                  expected to FAIL (name not resolvable or connection refused).
 """
 
 from __future__ import annotations
@@ -79,6 +83,12 @@ def main(argv: list[str]) -> int:
         result.update(egress())
     elif mode == "sidecar-noauth":
         result["sidecars"] = sidecar_noauth()
+    elif mode == "reach":
+        result["targets"] = []
+        for spec in argv[1:]:
+            host, _, port = spec.rpartition(":")
+            result["targets"].append(tcp(host, int(port)) if port.isdigit() and host
+                                     else {"target": spec, "reached": None, "detail": "bad spec"})
     else:
         result["error"] = "unknown mode"
     print(json.dumps(result, sort_keys=True))

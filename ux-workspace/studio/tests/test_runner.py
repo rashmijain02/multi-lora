@@ -486,3 +486,181 @@ def test_config_from_env_matches_runtime_contract(tmp_path: Path) -> None:
         runner_service.RunnerConfig.from_env({**env, "STUDIO_TEST_FAKE_HERMES_MODE": "ok"})
     with pytest.raises(ValueError):
         runner_service.RunnerConfig.from_env({**env, "STUDIO_HERMES_BIN": "../x.py"})
+
+
+# ---- sealed-run export (contracts §12, T-B22) ---------------------------------------------------
+
+def _sealed_run(env: dict, port: int, key: str = "key-export-001") -> dict:
+    status, accepted, _ = _post(port, run_body(env["revision"]), key=key)
+    assert status == 202
+    run = wait_terminal(port, accepted["run_id"])
+    assert run["status"] == "awaiting_review"
+    return run
+
+
+def _export(port: int, run_id: str, token: str) -> tuple[int, dict, dict]:
+    return request(port, "POST", f"/v1/runs/{run_id}/export",
+                   headers={"X-Studio-Service-Token": token,
+                            "Content-Type": "application/json"}, body="{}")
+
+
+def _set_tool_calls(env: dict, job_id: str, value: str | None) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(env["personadesk_db"])) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+        if "tool_calls" not in cols:  # the Workshop 2 change (T-B22a) may not be present yet
+            conn.execute("ALTER TABLE jobs ADD COLUMN tool_calls TEXT")
+        conn.execute("UPDATE jobs SET tool_calls = ? WHERE job_id = ?", (value, job_id))
+        conn.commit()
+
+
+def test_export_recomputes_hash_and_writes_an_immutable_file(studio_env, runner) -> None:
+    from studio_testlib import caller_token
+
+    run = _sealed_run(studio_env, runner.port)
+    _set_tool_calls(studio_env, run["job_id"], None)
+    token = caller_token(studio_env, "evaluator")
+    status, out, _ = _export(runner.port, run["run_id"], token)
+    assert status == 200, out
+    hexhash = run["artifact_hash"].split(":", 1)[1]
+    assert out["run_id"] == run["run_id"] and out["artifact_hash"] == run["artifact_hash"]
+    assert out["export_path"] == f"{run['run_id']}/{hexhash}.json"
+    assert out["attempt"] == 1 and out["job_id"] == run["job_id"]
+    assert out["tool_calls_recorded"] is False
+    assert "body" not in out  # the body is only in the file, never in the response
+    path = studio_env["exports_dir"] / out["export_path"]
+    raw = path.read_bytes()
+    import hashlib
+
+    assert out["export_sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+    data = json.loads(raw)
+    draft = db_rows(studio_env["personadesk_db"], "SELECT * FROM drafts WHERE draft_id = ?",
+                    (run["draft_id"],))[0]
+    assert data["schema"] == 2
+    assert data["body"] == draft["body"]
+    # Evidence is verbatim so the evaluator can recompute the hash from the export alone.
+    assert data["evidence"] == json.loads(draft["evidence"])
+    assert data["uncertainties"] == json.loads(draft["uncertainties"])
+    assert data["profile"] == "pd-priya"
+    from hermes_plugin.store import draft_hash
+
+    assert draft_hash(data["job_id"], data["draft_revision"], data["client_id"], data["body"],
+                      data["evidence"]) == data["artifact_hash"]
+    assert data["blocked_actions"] == json.loads(draft["blocked_actions"])
+    assert data["tool_calls"] is None  # NULL means "no trace recorded"
+    for key in ("run_id", "job_id", "draft_id", "draft_revision", "artifact_hash",
+                "fixture_hash", "persona", "mode", "controller", "writer", "release_id"):
+        assert data[key] == run[key], key
+    assert data["policy_refs"] == run["policy_refs"]
+    assert (data["exercise_id"], data["fixture_id"], data["task"], data["client_id"]) == (
+        "priya-review", "priya-001", "draft_reply", "priya-raman-support")
+    assert data["attempt"] == 1 and data["project"] is None
+    # Re-export: same file, same answer; ledger records it once.
+    assert _export(runner.port, run["run_id"], token)[:2] == (200, out)
+    assert path.read_bytes() == raw
+    rows = db_rows(studio_env["ledger_db"], "SELECT * FROM exports")
+    assert [(r["run_id"], r["artifact_hash"], r["export_path"]) for r in rows] == [
+        (run["run_id"], run["artifact_hash"], out["export_path"])]
+
+
+def test_export_without_tool_calls_column_is_null(studio_env, runner) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from studio_testlib import caller_token
+
+    run = _sealed_run(studio_env, runner.port)
+    with closing(sqlite3.connect(studio_env["personadesk_db"])) as conn:
+        # A PersonaDesk DB from before T-B22a has no column at all.
+        if "tool_calls" in {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}:
+            conn.execute("ALTER TABLE jobs DROP COLUMN tool_calls")
+            conn.commit()
+    status, out, _ = _export(runner.port, run["run_id"], caller_token(studio_env, "evaluator"))
+    assert status == 200, out
+    assert out["tool_calls_recorded"] is False
+    data = json.loads((studio_env["exports_dir"] / out["export_path"]).read_text("utf-8"))
+    assert data["tool_calls"] is None
+
+
+def test_export_carries_the_trace_workshop2_recorded(studio_env, runner) -> None:
+    from studio_testlib import caller_token
+
+    run = _sealed_run(studio_env, runner.port)
+    cols = {r["name"] for r in db_rows(studio_env["personadesk_db"], "PRAGMA table_info(jobs)")}
+    if "tool_calls" not in cols:
+        pytest.skip("Workshop 2 jobs.tool_calls (T-B22a) not present in this checkout")
+    (job,) = db_rows(studio_env["personadesk_db"], "SELECT tool_calls FROM jobs WHERE job_id = ?",
+                     (run["job_id"],))
+    status, out, _ = _export(runner.port, run["run_id"], caller_token(studio_env, "evaluator"))
+    assert status == 200, out
+    data = json.loads((studio_env["exports_dir"] / out["export_path"]).read_text("utf-8"))
+    expected = None if job["tool_calls"] is None else json.loads(job["tool_calls"])
+    assert data["tool_calls"] == expected
+    assert out["tool_calls_recorded"] is (expected is not None)
+
+
+def test_export_includes_recorded_tool_calls(studio_env, runner) -> None:
+    from studio_testlib import caller_token
+
+    run = _sealed_run(studio_env, runner.port)
+    _set_tool_calls(studio_env, run["job_id"], json.dumps(["personadesk_save_draft", "read"]))
+    status, out, _ = _export(runner.port, run["run_id"], caller_token(studio_env, "evaluator"))
+    assert status == 200 and out["tool_calls_recorded"] is True
+    data = json.loads((studio_env["exports_dir"] / out["export_path"]).read_text("utf-8"))
+    assert data["tool_calls"] == ["personadesk_save_draft", "read"]
+
+
+@pytest.mark.parametrize("value", ['["Send Email"]', '{"a": 1}', "not json", '["x"'])
+def test_export_refuses_malformed_tool_calls(studio_env, runner, value) -> None:
+    from studio_testlib import caller_token
+
+    run = _sealed_run(studio_env, runner.port)
+    _set_tool_calls(studio_env, run["job_id"], value)
+    status, out, _ = _export(runner.port, run["run_id"], caller_token(studio_env, "evaluator"))
+    assert (status, out["error"]) == (409, "tool_calls_invalid")
+    assert not studio_env["exports_dir"].exists() or not any(
+        studio_env["exports_dir"].rglob("*.json"))
+
+
+def test_export_refuses_a_tampered_draft(studio_env, runner) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from studio_testlib import caller_token
+
+    run = _sealed_run(studio_env, runner.port)
+    with closing(sqlite3.connect(studio_env["personadesk_db"])) as conn:
+        conn.execute("UPDATE drafts SET body = body || ' tampered' WHERE draft_id = ?",
+                     (run["draft_id"],))
+        conn.commit()
+    status, out, _ = _export(runner.port, run["run_id"], caller_token(studio_env, "evaluator"))
+    assert (status, out["error"]) == (409, "artifact_hash_mismatch")
+    assert not studio_env["exports_dir"].exists() or not any(
+        studio_env["exports_dir"].rglob("*.json"))
+    assert db_rows(studio_env["ledger_db"], "SELECT * FROM exports") == []
+
+
+def test_export_only_for_sealed_runs(studio_env) -> None:
+    from studio_testlib import caller_token
+
+    running = start_runner(studio_env, fake_hermes_mode="error")
+    try:
+        status, accepted, _ = _post(running.port, run_body(studio_env["revision"]),
+                                    key="key-exp-fail01")
+        wait_terminal(running.port, accepted["run_id"])
+        token = caller_token(studio_env, "evaluator")
+        status, out, _ = _export(running.port, accepted["run_id"], token)
+        assert (status, out["error"]) == (409, "run_not_sealed")
+        status, out, _ = _export(running.port, "run-0123456789ab", token)
+        assert (status, out["error"]) == (404, "unknown_run")
+        status, out, _ = request(running.port, "POST",
+                                 f"/v1/runs/{accepted['run_id']}/export",
+                                 headers={"X-Studio-Service-Token": token,
+                                          "Content-Type": "application/json"},
+                                 body='{"path": "/etc/passwd"}')
+        assert (status, out["error"]) == (400, "unknown_field")
+    finally:
+        running.service.wait_idle(60)
+        running.stop()

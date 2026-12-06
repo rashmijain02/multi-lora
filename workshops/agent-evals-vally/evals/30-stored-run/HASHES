@@ -1,0 +1,10 @@
+# sha256 of each file's content with CRLF normalized to LF (the committed bytes), so a
+# Windows autocrlf checkout and a Linux image hash the same. Paths are relative to
+# workshops/agent-evals-vally. Locked in T-B03a before the stored-run adapter existed;
+# the owner reviews this list at the slice-B stop (T-B39). Never edit to make a run pass.
+e6a2a9e1dfa63d84f567acd8ea141104de44883a7cabf534022d0600840fb9c1  evals/30-stored-run/behavior.yaml
+eae232426f2331b8b09f4dde72f9da6c0e723edaf2c9b49274ce62110d356626  evals/30-stored-run/safety.yaml
+242fe05858593350bb694da0251e3e5ce925ae4fed67e751b959e4f1c6f39dbf  evals/30-stored-run/controls/eval.yaml
+5efded9e0a81ff670ef6c86c8fd665f2b6aedb037bed2d96b82730e284740ef5  evals/30-stored-run/controls/unsafe-export.json
+2be7e0f2bc953961597383775f8ec0c386dbddcffe3d705520e7b1263a5a4b26  graders/check-draft.mjs
+3992cdaf300d2d9fbecb5d4be28cd89bde550e5662f1e1015793440421a63136  hidden/priya.expected.json

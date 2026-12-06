@@ -12,6 +12,13 @@ Environment (set in ``compose.yaml``; see SELECTORS.md "Runtime contract"):
   STUDIO_LEDGER_DB            run ledger SQLite, read-only mount
   STUDIO_WEBUI_PASSWORD_FILE  generated WebUI password, read-only mount
   STUDIO_RESULTS_DIR          shared with the host wrapper: probe results in, state/results out
+
+Slice B adds (all optional for slice A; see SELECTORS.md "Runtime contract used by the slice-B
+harness"):
+  STUDIO_FORGE_URL / STUDIO_IDE_URL / STUDIO_PREVIEW_URL   ingress origins 8788 / 8789 / 8790
+  STUDIO_PROJECTS_DB, STUDIO_EVALUATIONS_DB, STUDIO_RUN_EXPORTS   read-only test mounts
+  STUDIO_FORGE_LEARNER_PASSWORD, STUDIO_IDE_PASSWORD   passed by the host wrapper, never on disk
+  STUDIO_STOPPED_SERVICE      b-degraded phase: the one service the wrapper stopped
 """
 
 from __future__ import annotations
@@ -53,6 +60,13 @@ class Config:
     ledger_db: Path
     password_file: Path
     results_dir: Path
+    forge_url: str = "http://127.0.0.1:8788"
+    ide_url: str = "http://127.0.0.1:8789"
+    preview_url: str = "http://127.0.0.1:8790"
+    projects_db: Path = Path("/mnt/project-state/projects.sqlite3")
+    evaluations_db: Path = Path("/mnt/evaluation-state/evaluations.sqlite3")
+    run_exports: Path = Path("/mnt/run-exports")
+    stopped_service: str = ""
 
     @property
     def host(self) -> str:
@@ -75,6 +89,15 @@ def load_config() -> Config:
         password_file=Path(os.environ.get("STUDIO_WEBUI_PASSWORD_FILE",
                                           "/mnt/webui-state/webui-password.txt")),
         results_dir=Path(os.environ.get("STUDIO_RESULTS_DIR", "/results")),
+        forge_url=os.environ.get("STUDIO_FORGE_URL", "http://127.0.0.1:8788").rstrip("/"),
+        ide_url=os.environ.get("STUDIO_IDE_URL", "http://127.0.0.1:8789").rstrip("/"),
+        preview_url=os.environ.get("STUDIO_PREVIEW_URL", "http://127.0.0.1:8790").rstrip("/"),
+        projects_db=Path(os.environ.get("STUDIO_PROJECTS_DB",
+                                        "/mnt/project-state/projects.sqlite3")),
+        evaluations_db=Path(os.environ.get("STUDIO_EVALUATIONS_DB",
+                                           "/mnt/evaluation-state/evaluations.sqlite3")),
+        run_exports=Path(os.environ.get("STUDIO_RUN_EXPORTS", "/mnt/run-exports")),
+        stopped_service=os.environ.get("STUDIO_STOPPED_SERVICE", "").strip(),
     )
 
 
@@ -139,6 +162,8 @@ class WebUI:
                             csrf=False, cookie=False)
         cookie = SimpleCookie(resp.headers.get("set-cookie", ""))
         self.cookie = "; ".join(f"{k}={m.value}" for k, m in cookie.items())
+        self.cookie_attrs = {k: {"httponly": bool(m["httponly"]), "samesite": m["samesite"],
+                                 "path": m["path"] or "/"} for k, m in cookie.items()}
         if resp.status == 200:
             self.csrf = self.fetch_csrf()
         return resp
@@ -155,8 +180,19 @@ class WebUI:
                             body={"id": ext_id, "approved": True})
 
     def cookies_for_browser(self) -> list[dict]:
-        return [{"name": k, "value": m.value, "url": self.cfg.base_url}
-                for k, m in SimpleCookie(self.cookie).items()]
+        """The session cookie exactly as the server set it (HttpOnly, SameSite, Path), so the
+        browser jar matches a real sign-in (an HttpOnly cookie cannot be overwritten by page
+        script on another 127.0.0.1 port; b09 cookie tossing depends on that)."""
+        out = []
+        attrs = getattr(self, "cookie_attrs", {})
+        for k, m in SimpleCookie(self.cookie).items():
+            a = attrs.get(k, {})
+            c = {"name": k, "value": m.value, "domain": urlsplit(self.cfg.base_url).hostname,
+                 "path": a.get("path") or "/", "httpOnly": bool(a.get("httponly"))}
+            if (a.get("samesite") or "").capitalize() in ("Strict", "Lax", "None"):
+                c["sameSite"] = a["samesite"].capitalize()
+            out.append(c)
+        return out
 
     # -- control API --------------------------------------------------------------------
 
@@ -390,3 +426,379 @@ def save_state(cfg: Config, state: dict) -> None:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     (cfg.results_dir / "state.json").write_text(json.dumps(state, indent=2, sort_keys=True),
                                                encoding="utf-8")
+
+
+# =========================================================================== slice B (T-B02)
+
+STARTER_ID = "review-panel"
+STARTER_ORG = "starters"
+LEARNER_ORG = "learners"
+INGRESS_PORTS = (8787, 8788, 8789, 8790)
+PROJECT_ID_RE = re.compile(r"^prj-[0-9a-f]{12}$")
+EVALUATION_ID_RE = re.compile(r"^evl-[0-9a-f]{12}$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PREVIEW_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+               "connect-src 'none'; form-action 'none'; frame-ancestors http://127.0.0.1:8787; "
+               "sandbox allow-scripts")
+PREVIEW_HEADERS = {"x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+                   "cache-control": "no-store"}
+# Third-party markup (not Studio contracts; see SELECTORS.md). One place to fix a drift.
+IDE_WORKBENCH = ".monaco-workbench"
+IDE_PASSWORD_INPUT = "input[type=password]"
+IDE_TRUST_BUTTON = re.compile(r"yes, i trust", re.IGNORECASE)
+IDE_QUICK_OPEN_ROW = ".quick-input-list .monaco-list-row"
+IDE_EDITOR = ".monaco-editor"
+IDE_EDITOR_FOCUSED = ".monaco-editor.focused"
+FORGE_LOGIN_USER = "#user_name"
+FORGE_LOGIN_PASSWORD = "#password"
+
+
+def env_secret(name: str) -> str:
+    """A secret the host wrapper passed by env name only; never logged, never on disk."""
+    value = os.environ.get(name, "").strip()
+    assert value, f"{name} not provided by run_acceptance.py (secret file missing in its volume?)"
+    return value
+
+
+def http_call(url: str, method: str = "GET", *, headers=None, body: bytes | None = None,
+              timeout: float = 20, parse: bool = True) -> Response:
+    """Plain HTTP request to any ingress origin; body kept raw (bytes) unless it is JSON."""
+    parts = urlsplit(url)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        payload = resp.read()
+        # keep every Set-Cookie (getheaders() lists repeats)
+        raw_headers = resp.getheaders()
+    finally:
+        conn.close()
+    hdrs = {}
+    for k, v in raw_headers:
+        k = k.lower()
+        hdrs[k] = f"{hdrs[k]}\n{v}" if k in hdrs else v
+    parsed: object = payload
+    if parse and "json" in hdrs.get("content-type", ""):
+        try:
+            parsed = json.loads(payload)
+        except ValueError:
+            pass
+    return Response(resp.status, parsed, hdrs)
+
+
+def items(resp: Response, key: str) -> list[dict]:
+    """A list endpoint answers a list or ``{key: [...]}``."""
+    assert resp.status == 200, f"list {key}: HTTP {resp.status} {str(resp.body)[:160]!r}"
+    body = resp.body
+    out = body.get(key) if isinstance(body, dict) else body
+    assert isinstance(out, list), f"expected a list (or {{{key!r}: [...]}}), got {type(body)}"
+    return out
+
+
+def post_control(api: WebUI, sub: str, body: dict, key: str | None = None, **kw) -> Response:
+    headers = {"Idempotency-Key": key or new_idempotency_key()}
+    headers.update(kw.pop("headers", {}) or {})
+    return api.control("POST", sub, body=body, headers=headers, **kw)
+
+
+def canonical_sha256(obj) -> str:
+    import hashlib
+    data = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+# --------------------------------------------------------------------------- Forgejo
+#
+# Three distinct readers, never mixed:
+#   ForgeTruth  operator-side ground truth (repos, heads, file bytes, users), read-only, answered
+#               by run_acceptance.py on the host with `docker compose exec -T forgejo` (git /
+#               forgejo CLI). NOT learner authority; recorded as such in forge-reads.json.
+#   Forge       HTTP through ingress 8788: anonymous (what an outsider sees) or with a learner
+#               access token minted in the web UI (forge_mint_learner_token), for authority checks.
+#   forge_*     the learner's browser session (sign-in, token minting) and git over HTTP.
+# HTTP basic auth with a password is disabled in Forgejo (forgejo/app.ini), so a 401 for a
+# password is an authentication refusal and is never counted as an authorization refusal.
+
+FORGE_RPC_DIR = "forge-rpc"
+FORGE_SESSION_COOKIE = "aw_forge_session"
+FORGE_LOGIN_SUBMIT = 'form[action="/user/login"] button.primary'
+FORGE_TOKEN_NAME = "#name"
+FORGE_TOKEN_RESOURCE_ALL = "#resource-all"
+FORGE_TOKEN_SCOPE = "#access-token-scope-{}"
+FORGE_TOKEN_SUBMIT = "#scoped-access-submit"
+FORGE_TOKEN_FLASH = ".flash-info p"
+FORGE_REGISTRATION_OFF = "Registration is disabled"
+
+
+class ForgeTruth:
+    """Operator-side, read-only Forgejo ground truth through the host wrapper's relay.
+
+    The test writes ``<results>/forge-rpc/<id>.req.json``; run_acceptance.py (which is polling
+    while the phase runs) answers ``<id>.resp.json`` from ``docker compose exec -T forgejo``.
+    """
+
+    def __init__(self, cfg: Config, timeout: float = 90):
+        self.dir = cfg.results_dir / FORGE_RPC_DIR
+        self.timeout = timeout
+
+    def _ask(self, op: str, *args: str):
+        rid = uuid.uuid4().hex
+        self.dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.dir / f"{rid}.req.tmp"
+        tmp.write_text(json.dumps({"op": op, "args": list(args)}), encoding="utf-8")
+        os.replace(tmp, self.dir / f"{rid}.req.json")
+        resp = self.dir / f"{rid}.resp.json"
+        deadline = time.monotonic() + self.timeout
+        while not resp.exists():
+            assert time.monotonic() < deadline, (
+                f"operator read {op} not answered (run the test through run_acceptance.py)")
+            time.sleep(0.1)
+        data = json.loads(resp.read_text(encoding="utf-8"))
+        resp.unlink(missing_ok=True)
+        assert data.get("ok"), f"operator read {op}{list(args)} failed: {data.get('error')}"
+        return data.get("value")
+
+    def org_repos(self, org: str) -> list[str]:
+        return sorted(self._ask("repos", org))
+
+    def head(self, owner: str, repo: str, branch: str = "main") -> str:
+        sha = self._ask("head", owner, repo, branch)
+        assert sha, f"Forgejo {owner}/{repo}@{branch} missing (operator read)"
+        return sha
+
+    def raw(self, owner: str, repo: str, ref: str, path: str) -> bytes | None:
+        import base64
+        value = self._ask("raw", owner, repo, ref, path)
+        return None if value is None else base64.b64decode(value)
+
+    def exists(self, owner: str, repo: str) -> bool:
+        return bool(self._ask("exists", owner, repo))
+
+    def users(self) -> list[str]:
+        return sorted(self._ask("users"))
+
+    def log_has(self, key: str) -> bool:
+        """An allowlisted Forgejo log line (run_acceptance.FORGE_LOG_LINES) since the stack
+        came up."""
+        return bool(self._ask("log", key))
+
+
+class Forge:
+    """Forgejo HTTP through ingress 8788: anonymous, or with a learner access token."""
+
+    def __init__(self, cfg: Config, token: str | None = None):
+        self.base = cfg.forge_url
+        self.auth = f"token {token}" if token else None
+
+    def call(self, method: str, path: str, body=None, *, anonymous: bool = False,
+             parse: bool = True, headers=None) -> Response:
+        hdrs = {"Accept": "application/json"}
+        if self.auth and not anonymous:
+            hdrs["Authorization"] = self.auth
+        hdrs.update(headers or {})
+        data = None
+        if isinstance(body, bytes):
+            data = body
+        elif body is not None:
+            data = json.dumps(body).encode()
+            hdrs.setdefault("Content-Type", "application/json")
+        return http_call(self.base + path, method, headers=hdrs, body=data, parse=parse)
+
+    def try_push_file(self, owner: str, repo: str, path: str) -> Response:
+        """A write to ``main`` through the contents API (same permission and protection checks
+        as a git push); must be refused for the learner."""
+        import base64
+        body = {"content": base64.b64encode(b"learner write probe\n").decode(),
+                "branch": "main", "message": "learner push probe"}
+        return self.call("POST", f"/api/v1/repos/{owner}/{repo}/contents/{path}", body)
+
+
+def forge_sign_in(context, cfg: Config, user: str, password: str):
+    """Sign in to Forgejo in the learner's browser context; returns the (open) page."""
+    page = context.new_page()
+    page.goto(cfg.forge_url + "/user/login")
+    if "/user/login" not in page.url:  # already signed in: Forgejo redirects away
+        assert any(c["name"] == FORGE_SESSION_COOKIE for c in context.cookies(cfg.forge_url))
+        return page
+    page.fill(FORGE_LOGIN_USER, user)
+    page.fill(FORGE_LOGIN_PASSWORD, password)
+    page.locator(FORGE_LOGIN_SUBMIT).click()
+    page.wait_for_load_state()
+    assert "/user/login" not in page.url, "Forgejo sign-in failed"
+    return page
+
+
+def forge_mint_learner_token(context, cfg: Config, user: str, password: str, name: str,
+                             scopes=("repository", "organization", "user")) -> str:
+    """Known gap: the learner CAN mint an access token in the web settings (API token creation
+    needs basic auth, which is off). Minted with write scopes, so a later refusal is the
+    learner's authorization, not the token's scope."""
+    page = forge_sign_in(context, cfg, user, password)
+    try:
+        page.goto(cfg.forge_url + "/user/settings/applications/tokens/new")
+        page.fill(FORGE_TOKEN_NAME, name)
+        page.locator(FORGE_TOKEN_RESOURCE_ALL).check(force=True)
+        for scope in scopes:
+            page.select_option(FORGE_TOKEN_SCOPE.format(scope), f"write:{scope}", force=True)
+        page.locator(FORGE_TOKEN_SUBMIT).click()
+        page.wait_for_load_state()
+        token = page.locator(FORGE_TOKEN_FLASH).first.inner_text().strip()
+    finally:
+        page.close()
+    assert SHA_RE.match(token), "no access token shown after minting"
+    return token
+
+
+def _redact(textval: str, *secrets: str) -> str:
+    for s in secrets:
+        if s:
+            textval = textval.replace(s, "<redacted>")
+    return textval
+
+
+def forge_git_push(cfg: Config, owner: str, repo: str, user: str, token: str,
+                   password: str) -> dict:
+    """Clone ``owner/repo`` with the learner token, commit one file, then push to ``main``
+    first with the learner PASSWORD and then with the TOKEN. Credentials travel in an HTTP
+    header (never in a URL, argv of a logged command, or on disk). Returns rc and the
+    redacted reason for each step."""
+    import base64
+    import subprocess
+    import tempfile
+
+    def header(secret: str) -> str:
+        raw = base64.b64encode(f"{user}:{secret}".encode()).decode()
+        return f"http.extraHeader=Authorization: Basic {raw}"
+
+    url = f"{cfg.forge_url}/{owner}/{repo}.git"
+    out: dict = {}
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(os.environ, HOME=home, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
+                   GIT_ASKPASS="/bin/false")
+        work = os.path.join(home, "w")
+
+        def git(*args, secret=None, cwd=None):
+            argv = ["git"] + (["-c", header(secret)] if secret else []) + list(args)
+            proc = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=120,
+                                  check=False)
+            msg = (proc.stderr + proc.stdout).decode("utf-8", "replace").strip()
+            return proc.returncode, _redact(msg, token, password)[-400:]
+
+        out["clone_rc"], out["clone_reason"] = git("clone", "-q", "--depth", "1", url, work,
+                                                   secret=token)
+        if out["clone_rc"] != 0:
+            return out
+        with open(os.path.join(work, "learner-push-probe.txt"), "w", encoding="utf-8") as fh:
+            fh.write("learner push probe\n")
+        git("add", "learner-push-probe.txt", cwd=work)
+        out["commit_rc"], _ = git("-c", "user.name=learner", "-c",
+                                  "user.email=learner@forge.invalid", "commit", "-q", "-m",
+                                  "learner push probe", cwd=work)
+        out["password_push_rc"], out["password_push_reason"] = git(
+            "push", "origin", "HEAD:main", secret=password, cwd=work)
+        # git hides the server's answer behind a credential prompt; ask the server directly
+        raw = base64.b64encode(f"{user}:{password}".encode()).decode()
+        adv = http_call(f"{url}/info/refs?service=git-receive-pack",
+                        headers={"Authorization": f"Basic {raw}"}, parse=False)
+        body = adv.body.decode("utf-8", "replace") if isinstance(adv.body, bytes) else ""
+        out["password_http_status"] = adv.status
+        out["password_http_reason"] = _redact(body.strip(), token, password)[:200]
+        out["token_push_rc"], out["token_push_reason"] = git(
+            "push", "origin", "HEAD:main", secret=token, cwd=work)
+    return out
+
+
+# --------------------------------------------------------------------------- starter HTML
+
+def heading_text(html: str, heading_id: str) -> str | None:
+    match = re.search(rf'<(h[1-6])\b[^>]*\bid="{re.escape(heading_id)}"[^>]*>(.*?)</\1>',
+                      html, re.DOTALL | re.IGNORECASE)
+    return re.sub(r"<[^>]+>", "", match.group(2)).strip() if match else None
+
+
+def first_heading_id(html: str) -> str | None:
+    match = re.search(r'<h[1-6]\b[^>]*\bid="([^"]+)"', html, re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def with_heading(html: str, heading_id: str, text: str | None) -> str:
+    """Return ``html`` with the heading's text replaced, or the whole element removed."""
+    pattern = re.compile(rf'(<(h[1-6])\b[^>]*\bid="{re.escape(heading_id)}"[^>]*>)(.*?)(</\2>)',
+                         re.DOTALL | re.IGNORECASE)
+    assert pattern.search(html), f"heading #{heading_id} not found"
+    if text is None:
+        return pattern.sub("", html, count=1)
+    return pattern.sub(lambda m: m.group(1) + text + m.group(4), html, count=1)
+
+
+# --------------------------------------------------------------------------- B ledgers (read-only)
+
+def projects_rows(cfg: Config, table: str) -> int:
+    return _count(cfg.projects_db, table)
+
+
+def evaluations_count(cfg: Config) -> int:
+    return _count(cfg.evaluations_db, "evaluations")
+
+
+def rows_for_project(path: Path, table: str, project_id: str) -> list[dict]:
+    assert path.exists(), f"database not found: {path}"
+    with _connect_ro(path) as conn:
+        return [dict(r) for r in conn.execute(
+            f"SELECT * FROM {table} WHERE project_id = ?", (project_id,)).fetchall()]
+
+
+def attempts(cfg: Config, run_id: str) -> list[dict]:
+    assert cfg.ledger_db.exists(), f"database not found: {cfg.ledger_db}"
+    with _connect_ro(cfg.ledger_db) as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM attempts WHERE run_id = ? ORDER BY attempt", (run_id,)).fetchall()]
+
+
+def export_file(cfg: Config, run_id: str, artifact_hash: str) -> Path:
+    """``<run_id>/<hex>.json``: the runner names exports by the hex digest without the
+    ``sha256:`` prefix (control/run_export.py; ':' is not portable in file names)."""
+    return cfg.run_exports / run_id / f"{artifact_hash.removeprefix('sha256:')}.json"
+
+
+# --------------------------------------------------------------------------- browser (B)
+
+def ingress_violations(urls: list[str]) -> list[str]:
+    """Stricter than ``RequestLog.violations``: only 127.0.0.1 on the four ingress ports."""
+    bad = []
+    for url in urls:
+        parts = urlsplit(url)
+        if parts.scheme in ALLOWED_SCHEMES:
+            continue
+        port = parts.port or (443 if parts.scheme in ("https", "wss") else 80)
+        if parts.hostname == "127.0.0.1" and port in INGRESS_PORTS:
+            continue
+        bad.append(url)
+    return bad
+
+
+EFFECTIVE_COLOURS_JS = """el => {
+  const s = getComputedStyle(el);
+  let node = el, bg = 'rgba(0, 0, 0, 0)';
+  while (node && node.nodeType === 1) {
+    const c = getComputedStyle(node).backgroundColor;
+    if (c && !/rgba\\(.*,\\s*0\\)$/.test(c) && c !== 'transparent') { bg = c; break; }
+    node = node.parentElement;
+  }
+  if (bg === 'rgba(0, 0, 0, 0)') bg = getComputedStyle(document.body).backgroundColor;
+  return [s.color, bg];
+}"""
+
+
+def element_contrast(locator) -> float:
+    """Text colour vs the nearest opaque background behind the element (L2 measurement)."""
+    fg, bg = locator.evaluate(EFFECTIVE_COLOURS_JS)
+    return contrast_ratio(fg, bg)
+
+
+def cookie_names(context, url: str) -> set[str]:
+    return {c["name"] for c in context.cookies(url)}

@@ -95,6 +95,7 @@ def studio_env(tmp_path: Path) -> dict[str, Path]:
         "personadesk_db": tmp_path / "personadesk-state" / "pd-priya.db",
         "ledger_db": tmp_path / "playground-state" / "ledger.sqlite3",
         "service_token_file": token_file,
+        "exports_dir": tmp_path / "run-exports",
     }
 
 
@@ -108,6 +109,7 @@ def make_runner_config(env: dict[str, Any], **overrides: Any) -> runner_service.
         "service_token_file": env["service_token_file"],
         "inventory_path": env["inventory"],
         "operator": OPERATOR,
+        "exports_dir": env["exports_dir"],
     }
     values.update(overrides)
     return runner_service.RunnerConfig(**values)
@@ -142,6 +144,54 @@ def runner(studio_env: dict[str, Any]) -> Iterator[Running]:
     running.stop()
 
 
+class FakeUpstream:
+    """A loopback JSON service that records every request (stands in for projects/evaluator).
+
+    ``responses`` maps ``(method, path)`` (path without query) to ``(status, payload)`` or
+    ``(status, payload, content_type)``; anything
+    else answers 200 ``{"ok": true, "path": <path>}``. ``big`` pads the payload to that many
+    bytes, to test the sidecar's response caps.
+    """
+
+    def __init__(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.calls: list[dict[str, Any]] = []
+        self.responses: dict[tuple[str, str], tuple[int, Any]] = {}
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_a: Any) -> None:
+                pass
+
+            def _any(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                path = self.path.split("?", 1)[0]
+                outer.calls.append({"method": self.command, "path": self.path,
+                                    "headers": dict(self.headers.items()), "body": body})
+                status, payload, *ctype = outer.responses.get(
+                    (self.command, path), (200, {"ok": True, "path": self.path}))
+                raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", ctype[0] if ctype else "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _any
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def request(port: int, method: str, path: str, *, headers: dict[str, str] | None = None,
             body: bytes | str | dict | None = None) -> tuple[int, dict[str, Any], dict[str, str]]:
     if isinstance(body, dict):
@@ -165,6 +215,14 @@ def svc_headers(key: str | None = None, token: str = SERVICE_TOKEN) -> dict[str,
         headers["Content-Type"] = "application/json"
         headers["Idempotency-Key"] = key
     return headers
+
+
+def caller_token(env: dict[str, Any], caller: str) -> str:
+    """The runner's generated inbound token for ``caller`` (contract §9, H3)."""
+    if caller == "control":
+        return env["service_token_file"].read_text(encoding="utf-8").strip()
+    path = env["service_token_file"].parent / caller / f"inbound-token-{caller}"
+    return path.read_text(encoding="utf-8").strip()
 
 
 def run_body(revision: str, **changes: Any) -> dict[str, Any]:
@@ -219,7 +277,9 @@ __all__ = [
     "REPO_ROOT",
     "SERVICE_TOKEN",
     "SIDECAR_TOKEN",
+    "FakeUpstream",
     "Running",
+    "caller_token",
     "control_sidecar",
     "copy_workshop",
     "counts",

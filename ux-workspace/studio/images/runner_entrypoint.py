@@ -1,9 +1,13 @@
 """Runner-container entrypoint (T-A39). Runs as ``studio-runner``; stdlib only.
 
-1. Prepares the writable state layout (umask 022, ``artifacts/locks``, token dir 0700).
+1. Prepares the writable state layout (umask 022, ``artifacts/locks``, the ``run-exports``
+   volume, and its own ``runner-secret`` volume at 0700).
 2. Starts the runner service as its only child. The service creates the PersonaDesk schema, the
-   run ledger and (once) the control service token (``/run/studio/control-secret/service-token``,
-   mode 0400; read in the review container by ``studio-ctl``, which has the same numeric UID).
+   run ledger and (once) one inbound token per caller (contracts §9, slice B):
+   ``/run/studio/runner-secret/<caller>/inbound-token-<caller>``, mode 0400. On a slice-A
+   volume set it first copies the old ``control-secret/service-token`` (mounted read-only) into
+   ``runner-secret/control/`` so an upgraded stack keeps its control token. The
+   ``secret-grant`` one-shot then lets each caller's group read only its own token.
    Nothing is seeded: a fresh volume holds zero jobs and zero runs until the learner runs one.
 3. Holds one idle read connection to each SQLite database (WAL mode) for as long as the runner
    lives. SQLite deletes ``-wal``/``-shm`` when the last connection closes, and a reader on a
@@ -25,7 +29,8 @@ from pathlib import Path
 
 PERSONADESK_STATE = Path("/var/lib/studio/personadesk-state")
 PLAYGROUND_STATE = Path("/var/lib/studio/playground-state")
-SECRET_DIR = Path("/run/studio/control-secret")
+SECRET_DIR = Path(os.environ.get("STUDIO_RUNNER_SECRET_DIR") or "/run/studio/runner-secret")
+EXPORTS_DIR = Path(os.environ.get("STUDIO_RUN_EXPORTS_DIR") or "/var/lib/studio/run-exports")
 RUNNER = "/opt/studio/ux-workspace/studio/control/runner_service.py"
 DATABASES = (Path(os.environ.get("STUDIO_PERSONADESK_DB", PERSONADESK_STATE / "pd-priya.db")),
              Path(os.environ.get("STUDIO_LEDGER_DB", PLAYGROUND_STATE / "ledger.sqlite3")))
@@ -41,7 +46,7 @@ def prepare() -> bool:
         path.mkdir(parents=True, exist_ok=True)
     SECRET_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(SECRET_DIR, 0o700)
-    for path in (PERSONADESK_STATE, PLAYGROUND_STATE, SECRET_DIR):
+    for path in (PERSONADESK_STATE, PLAYGROUND_STATE, SECRET_DIR, EXPORTS_DIR):
         if not os.access(path, os.W_OK):
             log(f"{path} is not writable by uid {os.getuid()}")
             return False

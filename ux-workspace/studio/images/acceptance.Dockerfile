@@ -8,7 +8,7 @@
 # The harness runs as studio-learner, UID 10100 = the review image's hermes-webui, because it
 # reads the generated WebUI password (mode 0600) from the read-only webui-state mount, as
 # scripts/show_login.py does for a human learner.
-FROM mcr.microsoft.com/playwright/python:v1.57.0-noble
+FROM mcr.microsoft.com/playwright/python:v1.57.0-noble@sha256:3de745b23fc4b33fccbcb3f592ee52dd5c80ce79f19f839c825ce23364e403c1
 COPY acceptance/requirements.txt /opt/acceptance/requirements.txt
 RUN --mount=type=bind,from=wheelhouse,target=/wheels \
     python3 -m pip install --no-index --find-links /wheels --break-system-packages \

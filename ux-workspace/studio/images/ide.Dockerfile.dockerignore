@@ -1,0 +1,2 @@
+# images/ide.Dockerfile copies nothing from the build context (all inputs are inline).
+*

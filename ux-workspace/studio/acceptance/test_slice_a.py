@@ -11,11 +11,16 @@ Phases (STUDIO_ACCEPTANCE_PHASE), driven by run_acceptance.py on the host:
   interrupt-start  step 14b, start a run that hangs (runner override), record it
   interrupt-check  step 14b, after the host killed and restarted the runner
   persistence      step 15, after the host ran compose stop/start
+
+On the slice-B stack (``run_acceptance.py --slice all`` sets STUDIO_STACK_SLICE=b) only the
+assertions that describe slice-A *state* change: authoring/evaluation readiness, the Agent + Code
+"not installed" text and the ``internal_repos`` KPI. Everything else is the same regression.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import helpers as h
@@ -23,6 +28,7 @@ import pytest
 from helpers import tid
 
 main = pytest.mark.phase_main
+STACK_B = os.environ.get("STUDIO_STACK_SLICE", "a") == "b"
 
 
 def _expect():
@@ -124,7 +130,9 @@ def test_04_focus_offline_readiness(studio, logged_in):
     assert ready.status == 200, f"GET readiness: HTTP {ready.status}"
     body = ready.json()
     assert body.get("release_id"), "readiness must carry release_id"
-    for area in ("authoring", "live", "telemetry", "quota", "evaluation"):
+    disabled = ("live", "telemetry", "quota") if STACK_B else (
+        "authoring", "live", "telemetry", "quota", "evaluation")
+    for area in disabled:
         assert body[area]["state"] == "disabled", f"{area} must be disabled in slice A"
         el = page.locator(tid(f"readiness-{area}"))
         _expect()(el).to_have_attribute("data-state", "disabled")
@@ -138,7 +146,9 @@ def test_05_navigation_focus_split_catalog(studio, logged_in):
     page = _open_studio(studio)
     page.locator(tid("view-switch-split")).click()
     _expect()(page.locator(tid("view-switch-split"))).to_have_attribute("aria-pressed", "true")
-    _expect()(page.locator(tid("split-ide-unavailable-reason"))).to_contain_text("not installed")
+    if not STACK_B:  # slice B mounts the IDE instead (test_slice_b.py, B7)
+        _expect()(page.locator(tid("split-ide-unavailable-reason"))).to_contain_text(
+            "not installed")
     page.locator(tid("view-switch-catalog")).click()
     _expect()(page.locator(tid("view-catalog"))).to_be_visible()
 
@@ -166,8 +176,11 @@ def test_07_catalog_search_filter_kpis_preserved(studio, logged_in):
         str(h.kpi_value(catalog, "published")))
     _expect()(page.locator(tid("kpi-live-runnable"))).to_contain_text(
         str(h.kpi_value(catalog, "live_runnable")))
-    assert h.kpi_value(catalog, "internal_repos") is None
-    _expect()(page.locator(tid("kpi-internal-repos"))).to_contain_text("not configured")
+    if STACK_B:  # contracts §20: Forgejo `starters` repo count (asserted exactly in B23)
+        assert isinstance(h.kpi_value(catalog, "internal_repos"), int)
+    else:
+        assert h.kpi_value(catalog, "internal_repos") is None
+        _expect()(page.locator(tid("kpi-internal-repos"))).to_contain_text("not configured")
 
     page.locator(tid("catalog-search")).fill("support")
     _expect()(page.locator(tid(f"catalog-card-{h.EXERCISE_ID}"))).to_be_visible()

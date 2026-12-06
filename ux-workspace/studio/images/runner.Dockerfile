@@ -9,7 +9,12 @@
 #
 # The container user studio-runner (UID 10103) is the PersonaDesk operator named in the fixed
 # config/operators.json (images/operators.json); the learner's own operators file never ships.
-FROM python:3.12.16-slim
+#
+# Slice B (T-B32a): the runner is a callee only. It writes its inbound tokens into its own
+# runner-secret volume (runner-secret/<caller>/inbound-token-<caller>, contracts §9) and its
+# sealed-run exports into run-exports. Slice A's control-secret token is read once, read-only,
+# as the migration source for runner-secret/control/inbound-token-control.
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8
@@ -37,8 +42,9 @@ RUN set -eu; \
     chmod -R a+rX,go-w /opt/studio; \
     install -d -o 10103 -g 10103 -m 0755 /var/lib/studio/personadesk-state \
         /var/lib/studio/personadesk-state/artifacts \
-        /var/lib/studio/personadesk-state/artifacts/locks /var/lib/studio/playground-state; \
-    install -d -o 10103 -g 10103 -m 0700 /run/studio/control-secret; \
+        /var/lib/studio/personadesk-state/artifacts/locks /var/lib/studio/playground-state \
+        /var/lib/studio/run-exports; \
+    install -d -o 10103 -g 10103 -m 0700 /run/studio/runner-secret /run/studio/control-secret; \
     install -d -o root -g root -m 0755 /opt/studio/release; \
     ln -s /var/lib/studio/personadesk-state/artifacts "$WORKSHOP/artifacts"
 
@@ -46,7 +52,9 @@ ENV PATH=/opt/venv/bin:$PATH \
     STUDIO_WORKSHOP_ROOT=/opt/studio/workshops/personal-agent-multilora \
     STUDIO_PERSONADESK_DB=/var/lib/studio/personadesk-state/pd-priya.db \
     STUDIO_LEDGER_DB=/var/lib/studio/playground-state/ledger.sqlite3 \
-    STUDIO_SERVICE_TOKEN_FILE=/run/studio/control-secret/service-token \
+    STUDIO_RUNNER_SECRET_DIR=/run/studio/runner-secret \
+    STUDIO_LEGACY_SERVICE_TOKEN_FILE=/run/studio/control-secret/service-token \
+    STUDIO_RUN_EXPORTS_DIR=/var/lib/studio/run-exports \
     STUDIO_RELEASE_INVENTORY=/opt/studio/release/inventory.json \
     STUDIO_OPERATOR=studio-runner \
     STUDIO_RUNNER_HOST=0.0.0.0 \

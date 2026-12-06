@@ -1,47 +1,87 @@
-# AetherWorks Studio, slice A (specs/002-aetherworks-studio; research R6, R7, R8).
+# AetherWorks Studio, slices A and B (specs/002-aetherworks-studio; research R6-R8, R10-R16;
+# contracts §9-§11; data-model "Volumes (B-D)"; constitution v1.1.0 principle VI).
 #
 # Run from the repository root (paths below are relative to this file):
-#   python ux-workspace/studio/scripts/prepare.py        # online, once: wheels, images, inventory
-#   python ux-workspace/studio/scripts/preflight.py      # offline check; never pulls or builds
+#   python ux-workspace/studio/scripts/prepare.py --slice b   # online, once: images, digests, inventory
+#   python ux-workspace/studio/scripts/preflight.py           # offline check; never pulls or builds
 #   docker compose -f ux-workspace/studio/compose.yaml up -d --pull never --no-build
-#   python ux-workspace/studio/scripts/show_login.py     # local WebUI password for the learner
-#   python ux-workspace/studio/acceptance/run_acceptance.py                       # user-path acceptance
+#   python ux-workspace/studio/scripts/show_login.py          # Studio, Forgejo and IDE passwords
+#   python ux-workspace/studio/acceptance/run_acceptance.py --slice b   # user-path acceptance
 #
-# Images are built only by prepare.py (it stages the review/runner contexts under
-# .state/build from an explicit allowlist and fills .state/wheelhouse). A learner start never
-# builds or pulls. The release inventory (.state/release/inventory.json, git-ignored) is
-# bind-mounted read-only into review and runner; a missing inventory makes `up` fail instead of
-# guessing a starter revision.
+# Images are built only by prepare.py (staged contexts under .state/build, wheels from
+# .state/wheelhouse, Workshop 6 npm deps from its lockfile). Every upstream image is pinned by
+# tag AND digest; prepare.py verifies each tag still resolves to the pinned digest and records
+# it in the release inventory (.state/release/inventory.json, git-ignored, bind-mounted
+# read-only into review and runner). A learner start never builds or pulls, and the stack runs
+# offline. Requires Docker Engine >= 26 / Compose >= 2.30 (volume subpath mounts).
 #
-# Topology
-#   ingress  the ONLY service on a non-internal network; publishes 127.0.0.1:8787 and forwards
-#            TCP to review:8787. Nothing else has a host port.
-#   review   WebUI + Hub/Workbench/control sidecars (images/review_supervisor.py, one UID each).
-#            studio-internal only (no egress route). PersonaDesk state and the control secret
-#            are mounted read-only; no ledger.
-#   runner   Workshop 2 package + runner service. studio-internal only. Sole writer of
-#            PersonaDesk state and the run ledger; generates the control service token.
-#   Start order: runner (healthy) -> review (healthy) -> ingress.
-#   acceptance (profile "acceptance")   Playwright + pytest, shares ingress's network namespace
-#            so the browser uses http://127.0.0.1:8787 exactly as a learner does. Test-only
-#            read-only mounts of the state volumes.
+# Topology (only ingress has a host port; every other network is internal)
+#   ingress    publishes 127.0.0.1:8787 Studio, 8788 Forgejo, 8789 IDE, 8790 preview and copies
+#              bytes to review:8787, forgejo:3000, ide:8080, preview:8790 from the constant
+#              table in images/ingress.py (no HTTP parsing; the browser cannot pick a target).
+#   review     WebUI + Hub/Workbench/control sidecars (studio-internal only).
+#   runner     Workshop 2 package + runner service; sole writer of PersonaDesk state, the run
+#              ledger and the sealed run exports (studio-internal only).
+#   forgejo    internal Git (rootless, SQLite; forge-net only; first-start bootstrap).
+#   projects   copies, revisions, briefs, previews, deletion; Forgejo org-owner token
+#              (studio-internal + forge-net).
+#   evaluator  checks and verdicts; Workshop 6 + Vally inside the image (studio-internal).
+#   ide        code-server = the learner-workspace container (constitution VI): learner-projects
+#              only, no secrets, no platform volumes, no egress (ide-net, shared with ingress only).
+#   preview    revision snapshots, read-only, strict CSP, no cookies (preview-net only).
+#
+# Service tokens (contracts §9, control/service_auth.py). Each callee (runner, projects,
+# evaluator) writes one token per caller into its own volume as
+# <callee>-secret/<caller>/inbound-token-<caller> (0400). Each caller mounts exactly that
+# <caller> directory read-only (volume subpath) at /run/studio/<callee>-secret. Two root,
+# no-network one-shots run images/secret_perms.py: secret-init (before any callee) creates the
+# caller directories so the subpath mounts exist, and owns forge-secret by UID 1000;
+# secret-grant (after every callee is healthy) gives each caller's group read access to its own
+# token only (dir 0750, file 0440; owner stays the callee). UIDs: runner and review's studio-ctl
+# 10103, projects/forgejo/ide 1000, evaluator 10104.
+#
+# Start order: secret-init -> forgejo, runner, ide -> projects (forgejo healthy) -> evaluator,
+# preview -> secret-grant -> review -> ingress.
+#
+#   acceptance (profile "acceptance")   Playwright + pytest in ingress's network namespace, so
+#              the browser uses http://127.0.0.1:8787-8790 exactly as a learner does. Test-only
+#              read-only mounts of the state volumes.
 #   dind, linux-engine-acceptance (profile "linux-engine")   nested Linux Docker Engine (R7).
 
 name: aetherworks-studio
 
 networks:
-  studio-publish: {}          # ingress only; needed to publish a host port
+  studio-publish: {}          # ingress only; needed to publish host ports
   studio-internal:
-    internal: true            # review and runner: no route outside this network
+    internal: true            # review, runner, projects, evaluator: no route outside
+  forge-net:
+    internal: true            # forgejo <-> projects and ingress (8788) only
+  ide-net:
+    internal: true            # ide <-> ingress (8789) only; no route to any other service
+  preview-net:
+    internal: true            # preview <-> ingress (8790) only
   linux-engine:
     internal: true            # dind control channel; never published
 
 volumes:
   personadesk-state: {}       # native PersonaDesk SQLite (WAL) + artifacts/locks; writer: runner
   playground-state: {}        # run ledger SQLite; writer: runner; never mounted in review
-  control-secret: {}          # control service token; written by runner, read by studio-ctl
+  control-secret: {}          # slice A only: old control token, read-only migration source (runner)
   webui-state: {}             # WebUI password, login/consent/token-v1 files; writer: review
   dind-data: {}               # inner engine storage for the linux-engine profile
+  # Slice B (data-model "Volumes (B-D)"): writer -> read-only readers.
+  forgejo-data: {}            # forgejo only
+  forge-secret: {}            # forgejo bootstrap -> projects (ro): org-owner token, learner password
+  project-state: {}           # projects ledger; projects only
+  project-git: {}             # private git dirs; projects only
+  learner-projects: {}        # work trees; ide + projects
+  revision-snapshots: {}      # projects -> preview, evaluator (ro)
+  run-exports: {}             # runner -> evaluator (ro)
+  evaluation-state: {}        # evaluator only
+  ide-state: {}               # ide only (generated password, user data)
+  runner-secret: {}           # runner's inbound tokens -> control, evaluator (subpath, ro)
+  projects-secret: {}         # projects' inbound tokens -> control, evaluator (subpath, ro)
+  evaluator-secret: {}        # evaluator's inbound tokens -> control, projects (subpath, ro)
 
 x-hardening: &hardening
   security_opt: ["no-new-privileges:true"]
@@ -54,7 +94,64 @@ x-inventory: &inventory
   read_only: true
   bind: {create_host_path: false}
 
+# Root, no-network one-shot for the secret volumes (images/secret_perms.py; see header).
+x-secret-perms: &secret-perms
+  <<: *hardening
+  image: python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+  pull_policy: never
+  user: "0:0"
+  network_mode: none
+  cap_drop: [ALL]
+  cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+  read_only: true
+  volumes:
+    - type: bind
+      source: ./images/secret_perms.py
+      target: /opt/studio/secret_perms.py
+      read_only: true
+      bind: {create_host_path: false}
+    - forge-secret:/secrets/forge-secret
+    - runner-secret:/secrets/runner-secret
+    - projects-secret:/secrets/projects-secret
+    - evaluator-secret:/secrets/evaluator-secret
+
 services:
+  secret-init:
+    <<: *secret-perms
+    command: ["python", "-I", "/opt/studio/secret_perms.py", "init", "/secrets"]
+
+  forgejo:
+    <<: *hardening
+    image: codeberg.org/forgejo/forgejo:15.0.12-rootless@sha256:b670d7724274e1d5c7801b76017b7267e6e5432aa4fe8bed49f781d09476b9dd
+    pull_policy: never
+    user: "1000:1000"
+    # First-start bootstrap replaces the image's docker-setup.sh (forgejo/bootstrap.sh).
+    entrypoint: ["/usr/bin/dumb-init", "--", "/bin/bash", "/opt/studio/forgejo/bootstrap.sh"]
+    depends_on:
+      secret-init: {condition: service_completed_successfully}
+    networks: [forge-net]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      STUDIO_FORGE_SECRET_DIR: /run/studio/forge-secret
+      STUDIO_FORGE_ROOT_URL: http://127.0.0.1:8788/
+    volumes:
+      - forgejo-data:/var/lib/gitea
+      - forge-secret:/run/studio/forge-secret
+      - type: bind
+        source: ./forgejo
+        target: /opt/studio/forgejo
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/lib/gitea/data/.studio-bootstrap-v1 && curl -fsS -o /dev/null http://127.0.0.1:3000/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+      start_interval: 1s
+
   runner:
     <<: *hardening
     build:
@@ -64,25 +161,177 @@ services:
         wheelhouse: ./.state/wheelhouse/runner
     image: aetherworks-studio/runner:slice-a
     init: true
+    depends_on:
+      secret-init: {condition: service_completed_successfully}
     networks: [studio-internal]
     cap_drop: [ALL]
     read_only: true
     tmpfs: [/tmp]
+    environment:
+      STUDIO_RUNNER_SECRET_DIR: /run/studio/runner-secret
+      STUDIO_SERVICE_TOKEN_FILE: /run/studio/runner-secret/control/inbound-token-control
+      STUDIO_LEGACY_SERVICE_TOKEN_FILE: /run/studio/control-secret/service-token
+      STUDIO_RUN_EXPORTS_DIR: /var/lib/studio/run-exports
     volumes:
       - personadesk-state:/var/lib/studio/personadesk-state
       - playground-state:/var/lib/studio/playground-state
-      - control-secret:/run/studio/control-secret
+      - run-exports:/var/lib/studio/run-exports
+      - runner-secret:/run/studio/runner-secret
+      - control-secret:/run/studio/control-secret:ro
       - *inventory
     healthcheck:
-      # Healthy = runner answers AND the PersonaDesk WAL index exists, so read-only readers in
-      # review can open the database (see images/runner_entrypoint.py).
+      # Healthy = runner answers, the PersonaDesk WAL index exists (read-only readers need it,
+      # see images/runner_entrypoint.py) and the inbound tokens of its slice-B callers exist.
       test: ["CMD", "python", "-I", "/opt/studio/ux-workspace/studio/images/healthcheck.py", "8780",
-             "/var/lib/studio/personadesk-state/pd-priya.db-shm"]
+             "/var/lib/studio/personadesk-state/pd-priya.db-shm",
+             "/run/studio/runner-secret/control/inbound-token-control",
+             "/run/studio/runner-secret/evaluator/inbound-token-evaluator"]
       interval: 10s
       timeout: 5s
       retries: 30
       start_period: 60s
       start_interval: 1s
+
+  projects:
+    <<: *hardening
+    build: {context: ., dockerfile: images/projects.Dockerfile}
+    image: aetherworks-studio/projects:slice-b
+    init: true
+    user: "1000:1000"
+    depends_on:
+      secret-init: {condition: service_completed_successfully}
+      forgejo: {condition: service_healthy}
+    networks: [studio-internal, forge-net]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      STUDIO_FORGE_URL: http://forgejo:3000
+      STUDIO_FORGE_WEB_URL: http://127.0.0.1:8788
+      STUDIO_FORGE_SECRET_DIR: /run/studio/forge-secret
+      STUDIO_PREVIEW_ORIGIN: http://127.0.0.1:8790
+      STUDIO_EVALUATOR_URL: http://evaluator:8782
+      STUDIO_EVALUATOR_TOKEN_FILE: /run/studio/evaluator-secret/inbound-token-projects
+      STUDIO_PROJECTS_SECRET_DIR: /run/studio/projects-secret
+      STUDIO_WORKTREE_OWNER: "1000:1000"
+    volumes:
+      - project-state:/var/lib/studio/project-state
+      - project-git:/var/lib/studio/project-git
+      - learner-projects:/var/lib/studio/learner-projects
+      - revision-snapshots:/var/lib/studio/revision-snapshots
+      - projects-secret:/run/studio/projects-secret
+      - forge-secret:/run/studio/forge-secret:ro
+      - type: volume
+        source: evaluator-secret
+        target: /run/studio/evaluator-secret
+        read_only: true
+        volume: {subpath: projects, nocopy: true}
+    healthcheck:
+      test: ["CMD", "python", "-I", "/opt/studio/ux-workspace/studio/images/healthcheck.py", "8781",
+             "/run/studio/projects-secret/control/inbound-token-control",
+             "/run/studio/projects-secret/evaluator/inbound-token-evaluator"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 1s
+
+  evaluator:
+    <<: *hardening
+    build:
+      context: ./.state/build/evaluator
+      dockerfile: ../../../images/evaluator.Dockerfile
+    image: aetherworks-studio/evaluator:slice-b
+    init: true
+    user: "10104:10104"
+    depends_on:
+      secret-init: {condition: service_completed_successfully}
+      runner: {condition: service_healthy}       # run-exports is initialised by the runner
+      projects: {condition: service_healthy}     # revision-snapshots by projects
+    networks: [studio-internal]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      STUDIO_RUNNER_URL: http://runner:8780
+      STUDIO_RUNNER_TOKEN_FILE: /run/studio/runner-secret/inbound-token-evaluator
+      STUDIO_PROJECTS_URL: http://projects:8781
+      STUDIO_PROJECTS_TOKEN_FILE: /run/studio/projects-secret/inbound-token-evaluator
+    volumes:
+      - evaluation-state:/var/lib/studio/evaluation-state
+      - evaluator-secret:/run/studio/evaluator-secret
+      - revision-snapshots:/var/lib/studio/revision-snapshots:ro
+      - run-exports:/var/lib/studio/run-exports:ro
+      - type: volume
+        source: runner-secret
+        target: /run/studio/runner-secret
+        read_only: true
+        volume: {subpath: evaluator, nocopy: true}
+      - type: volume
+        source: projects-secret
+        target: /run/studio/projects-secret
+        read_only: true
+        volume: {subpath: evaluator, nocopy: true}
+    healthcheck:
+      test: ["CMD", "python", "-I", "/opt/studio/ux-workspace/studio/images/healthcheck.py", "8782",
+             "/run/studio/evaluator-secret/control/inbound-token-control",
+             "/run/studio/evaluator-secret/projects/inbound-token-projects"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 1s
+
+  # The learner-workspace container (constitution VI): the only place with a terminal.
+  ide:
+    <<: *hardening
+    build: {context: ., dockerfile: images/ide.Dockerfile}
+    image: aetherworks-studio/ide:slice-b
+    user: "1000:1000"
+    networks: [ide-net]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - learner-projects:/workspace
+      - ide-state:/var/lib/studio/ide-state
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 1s
+
+  preview:
+    <<: *hardening
+    build: {context: ., dockerfile: images/preview.Dockerfile}
+    image: aetherworks-studio/preview:slice-b
+    init: true
+    user: "65532:65532"
+    depends_on:
+      projects: {condition: service_healthy}     # revision-snapshots is initialised by projects
+    networks: [preview-net]
+    cap_drop: [ALL]
+    read_only: true
+    volumes:
+      - revision-snapshots:/var/lib/studio/revision-snapshots:ro
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c",
+             "import socket; socket.create_connection(('127.0.0.1', 8790), 2).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+      start_interval: 1s
+
+  secret-grant:
+    <<: *secret-perms
+    depends_on:
+      runner: {condition: service_healthy}
+      projects: {condition: service_healthy}
+      evaluator: {condition: service_healthy}
+    command: ["python", "-I", "/opt/studio/secret_perms.py", "grant", "/secrets"]
 
   review:
     <<: *hardening
@@ -95,7 +344,10 @@ services:
     image: aetherworks-studio/review:slice-a
     init: true
     depends_on:
+      secret-grant: {condition: service_completed_successfully}
       runner: {condition: service_healthy}
+      projects: {condition: service_healthy}
+      evaluator: {condition: service_healthy}
     networks: [studio-internal]
     # The supervisor starts as root only to prepare webui-state and drop each service to its
     # own UID; every service process runs unprivileged.
@@ -103,10 +355,37 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
     read_only: true
     tmpfs: [/tmp]
+    environment:
+      STUDIO_RUNNER_URL: http://runner:8780
+      STUDIO_RUNNER_TOKEN_FILE: /run/studio/runner-secret/inbound-token-control
+      STUDIO_PROJECTS_URL: http://projects:8781
+      STUDIO_PROJECTS_TOKEN_FILE: /run/studio/projects-secret/inbound-token-control
+      STUDIO_EVALUATOR_URL: http://evaluator:8782
+      STUDIO_EVALUATOR_TOKEN_FILE: /run/studio/evaluator-secret/inbound-token-control
+      # Token-free readiness probes of the browser-facing IDE and preview, through the ingress
+      # (review shares only studio-internal with it; contracts §20).
+      STUDIO_IDE_PROBE_URL: http://ingress:8789/healthz
+      STUDIO_PREVIEW_PROBE_URL: http://ingress:8790/
+      # Frames the Studio may embed: IDE and preview origins only (contracts §11, R12).
+      HERMES_WEBUI_CSP_FRAME_EXTRA: http://127.0.0.1:8789 http://127.0.0.1:8790
     volumes:
       - personadesk-state:/var/lib/studio/personadesk-state:ro
-      - control-secret:/run/studio/control-secret:ro
       - webui-state:/var/lib/studio/webui-state
+      - type: volume
+        source: runner-secret
+        target: /run/studio/runner-secret
+        read_only: true
+        volume: {subpath: control, nocopy: true}
+      - type: volume
+        source: projects-secret
+        target: /run/studio/projects-secret
+        read_only: true
+        volume: {subpath: control, nocopy: true}
+      - type: volume
+        source: evaluator-secret
+        target: /run/studio/evaluator-secret
+        read_only: true
+        volume: {subpath: control, nocopy: true}
       - *inventory
     healthcheck:
       test: ["CMD", "python", "-I", "/opt/studio/ux-workspace/studio/images/healthcheck.py",
@@ -123,11 +402,17 @@ services:
     image: aetherworks-studio/ingress:slice-a
     depends_on:
       review: {condition: service_healthy}
+      forgejo: {condition: service_healthy}
+      ide: {condition: service_healthy}
+      preview: {condition: service_healthy}
     environment:
-      STUDIO_INGRESS_TARGET: review:8787
-    networks: [studio-publish, studio-internal]
+      STUDIO_INGRESS_PORTS: "8787,8788,8789,8790"
+    networks: [studio-publish, studio-internal, forge-net, ide-net, preview-net]
     ports:
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:8787:8787"   # Studio (WebUI)
+      - "127.0.0.1:8788:8788"   # Forgejo web
+      - "127.0.0.1:8789:8789"   # IDE (code-server)
+      - "127.0.0.1:8790:8790"   # revision preview
     cap_drop: [ALL]
     read_only: true
     healthcheck:
@@ -157,19 +442,31 @@ services:
       STUDIO_LEDGER_DB: /mnt/playground-state/ledger.sqlite3
       STUDIO_WEBUI_PASSWORD_FILE: /mnt/webui-state/webui-password.txt
       STUDIO_RESULTS_DIR: /results
+      STUDIO_STACK_SLICE: ${STUDIO_STACK_SLICE:-a}
+      # slice B (test_slice_b.py); passwords come from run_acceptance.py by env name only
+      STUDIO_FORGE_URL: http://127.0.0.1:8788
+      STUDIO_IDE_URL: http://127.0.0.1:8789
+      STUDIO_PREVIEW_URL: http://127.0.0.1:8790
+      STUDIO_PROJECTS_DB: /mnt/project-state/projects.sqlite3
+      STUDIO_EVALUATIONS_DB: /mnt/evaluation-state/evaluations.sqlite3
+      STUDIO_RUN_EXPORTS: /mnt/run-exports
     volumes:
       - personadesk-state:/mnt/personadesk-state:ro
       - playground-state:/mnt/playground-state:ro
       - webui-state:/mnt/webui-state:ro
+      # test-only read-only views of the B ledgers and sealed exports (never in learner services)
+      - project-state:/mnt/project-state:ro
+      - evaluation-state:/mnt/evaluation-state:ro
+      - run-exports:/mnt/run-exports:ro
       - ${STUDIO_RESULTS_HOST_DIR:-./.state/acceptance}:/results
 
   # Linux Docker Engine family, nested in Docker Desktop's VM (research R7). Privileged is
   # required by dind and was approved by the owner. TLS is off because the daemon socket is
-  # reachable only on the internal "linux-engine" network; no port is published. The tag is
-  # pinned; prepare.py records its digest in the release inventory.
+  # reachable only on the internal "linux-engine" network; no port is published.
   dind:
     profiles: [linux-engine]
-    image: docker:29.10.1-dind
+    image: docker:29.10.1-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
+    pull_policy: never
     privileged: true
     environment:
       DOCKER_TLS_CERTDIR: ""
@@ -185,7 +482,8 @@ services:
   #   python ux-workspace/studio/acceptance/run_acceptance.py --engine linux-engine
   linux-engine-acceptance:
     profiles: [linux-engine]
-    image: docker:29.10.1-dind
+    image: docker:29.10.1-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
+    pull_policy: never
     depends_on:
       dind: {condition: service_started}
     networks: [linux-engine]

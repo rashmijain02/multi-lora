@@ -1,11 +1,19 @@
-"""Online preparation for AetherWorks Studio slice A (T-A38). Stdlib only; owner-approved run.
+"""Online preparation for AetherWorks Studio slices A and B (T-A38, T-B33). Stdlib only;
+owner-approved run.
 
 Run from the repository root while online, once per release:
 
-    python ux-workspace/studio/scripts/prepare.py
+    python ux-workspace/studio/scripts/prepare.py --slice b
 
-Steps (the only step that needs the network is 1-2; everything is local afterwards):
-  1. Pull the pinned base images if they are missing (``--refresh-bases`` pulls again).
+``--slice b`` (the default and the only accepted value: compose.yaml now holds the slice-B
+stack, which includes everything slice A needs) prepares every image the stack uses.
+
+Steps (the only steps that need the network are 1, 2, 2b and the image builds in 4; everything
+is local afterwards and the stack runs offline):
+  1. Verify and pull the pinned upstream images. Every reference is ``<tag>@sha256:<digest>``
+     (``BASE_IMAGES``): the tag is pulled if missing (``--refresh-bases`` pulls again) and must
+     still resolve to the pinned digest, otherwise prepare stops ("tag moved"). Slice B adds
+     Forgejo 15.0.12 rootless, code-server 4.146.0 and Node 22 (evaluator runtime + npm).
   2. Fill the wheelhouse ``ux-workspace/studio/.state/wheelhouse`` (git-ignored) by running
      ``pip download`` inside the pinned Python base image, so markers resolve for Linux:
        runner/      wheels of ``uv export --frozen`` of Workshop 2's ``uv.lock`` (hashes kept)
@@ -13,11 +21,14 @@ Steps (the only step that needs the network is 1-2; everything is local afterwar
        webui/       hermes-webui ``requirements.txt`` resolved once into a hash lock
                     (``requirements.lock.txt``; reused on later runs unless ``--relock-webui``)
        acceptance/  ``acceptance/requirements.txt`` (playwright 1.57.0 + pytest)
-  3. Stage the review and runner build contexts under ``.state/build`` from an explicit
-     allowlist (no ``.env*``, ``.venv``, ``artifacts``, notebooks, ``node_modules``, real mail or
-     personal configuration; the runner gets the fixed ``images/operators.json``).
-  4. ``docker compose build`` runner, review, ingress and acceptance (no package index: every
-     Python install is ``--no-index`` from the wheelhouse).
+  3. Stage the review, runner and evaluator build contexts under ``.state/build`` from an
+     explicit allowlist (no ``.env*``, ``.venv``, ``artifacts``, notebooks, ``node_modules``,
+     real mail or personal configuration; the runner gets the fixed ``images/operators.json``;
+     the evaluator gets only the Workshop 6 files its checks use, see ``W6_FILES``).
+  4. ``docker compose build`` runner, review, ingress, acceptance (no package index: every
+     Python install is ``--no-index`` from the wheelhouse) and the slice-B images projects
+     (git from the base distribution), ide, preview and evaluator (Workshop 6 ``npm ci`` from
+     its lockfile, no install scripts).
   5. Inside the built images: compute ``starter_revision`` with
      ``registry.compute_starter_revision`` over the packaged Workshop 2 copy (bytes as shipped),
      and run the Hub ``--check``.
@@ -25,6 +36,9 @@ Steps (the only step that needs the network is 1-2; everything is local afterwar
      prismjs, pdfjs-dist, mermaid) from the npm registry into ``.state/vendor/npm`` and verify
      each tarball against the registry's ``dist.integrity``; the review build extracts them
      (images/vendor_webui_assets.py) so the offline stack never needs a CDN.
+  5b. Slice B, inside the built images: the deterministic ``review-panel`` starter commit and
+     tree hash (projects image), the git version (projects), node/npm/Vally versions and the
+     hash-locked Workshop 6 files (evaluator).
   6. Write the release inventory ``ux-workspace/studio/.state/release/inventory.json``:
      release id, starter revisions, image ids/sizes, base-image digests, source revisions
      (repository HEAD, submodule SHAs, dirty flags), lock and wheel hashes, staged-context
@@ -59,17 +73,33 @@ INVENTORY = RELEASE / "inventory.json"
 COMPOSE = STUDIO / "compose.yaml"
 PROJECT = "aetherworks-studio"
 
-PY_BASE = "python:3.12.16-slim"
-PLAYWRIGHT_BASE = "mcr.microsoft.com/playwright/python:v1.57.0-noble"
-DIND = "docker:29.10.1-dind"
-HELPER = "python:3.12-slim"          # run_acceptance.py helper container
-BASE_IMAGES = (PY_BASE, PLAYWRIGHT_BASE, DIND, HELPER)
+# Upstream images: tag + digest. prepare verifies the tag still resolves to the digest; Compose
+# and the Dockerfiles reference exactly these strings (tests/test_packaging.py).
+PY_BASE = ("python:3.12.16-slim"
+           "@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016")
+PLAYWRIGHT_BASE = ("mcr.microsoft.com/playwright/python:v1.57.0-noble"
+                   "@sha256:3de745b23fc4b33fccbcb3f592ee52dd5c80ce79f19f839c825ce23364e403c1")
+DIND = ("docker:29.10.1-dind"
+        "@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679")
+FORGEJO = ("codeberg.org/forgejo/forgejo:15.0.12-rootless"
+           "@sha256:b670d7724274e1d5c7801b76017b7267e6e5432aa4fe8bed49f781d09476b9dd")
+CODE_SERVER = ("codercom/code-server:4.146.0"
+               "@sha256:fc708b18f6c613b5a9d00f1d1801e58376d3df9c5b5de77f5c02d67b711f99c9")
+NODE_BASE = ("node:22.23.5-trixie-slim"
+             "@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6")
+HELPER = "python:3.12-slim"          # run_acceptance.py helper container (same digest as PY_BASE)
+BASE_IMAGES = (PY_BASE, PLAYWRIGHT_BASE, DIND, FORGEJO, CODE_SERVER, NODE_BASE)
 IMAGES = {
     "runner": "aetherworks-studio/runner:slice-a",
     "review": "aetherworks-studio/review:slice-a",
     "ingress": "aetherworks-studio/ingress:slice-a",
     "acceptance": "aetherworks-studio/acceptance:slice-a",
+    "projects": "aetherworks-studio/projects:slice-b",
+    "ide": "aetherworks-studio/ide:slice-b",
+    "preview": "aetherworks-studio/preview:slice-b",
+    "evaluator": "aetherworks-studio/evaluator:slice-b",
 }
+SLICES = ("b",)
 SETUPTOOLS = "setuptools==80.9.0"  # build backend for the local Workshop 2 package only
 
 VENDOR = STATE / "vendor" / "npm"
@@ -86,6 +116,14 @@ NPM_ASSETS = (  # (package, version, subpaths extracted to static/vendor/npm/<pk
 NPM_REGISTRY = "https://registry.npmjs.org/"
 
 WORKSHOP2 = REPO / "workshops" / "personal-agent-multilora"
+WORKSHOP6 = REPO / "workshops" / "agent-evals-vally"
+# Workshop 6 files the evaluator image needs (contracts §12): npm manifest + lockfile, the Vally
+# wrapper, eval specs (incl. the hash-locked 30-stored-run), the grader, the hidden key used by
+# the stored-run and negative-control checks, and the executor package.
+W6_FILES = ("package.json", "package-lock.json", "scripts/vally.mjs", "graders/check-draft.mjs",
+            "hidden/priya.expected.json", "vally-hermes-executor/package.json")
+W6_TREES = ("evals", "vally-hermes-executor/src")
+STARTER_DIR = STUDIO / "starters" / "review-panel"
 WEBUI = REPO / "external" / "hermes-webui"
 ACCEPTANCE_REQ = STUDIO / "acceptance" / "requirements.txt"
 
@@ -151,17 +189,46 @@ def image_inspect(ref: str) -> dict | None:
     return json.loads(proc.stdout)[0]
 
 
+def split_pin(ref: str) -> tuple[str, str, str]:
+    """``name:tag@sha256:x`` -> (``name:tag``, ``name``, ``sha256:x``)."""
+    tagged, _, digest = ref.partition("@")
+    name = tagged.rsplit(":", 1)[0] if ":" in tagged.rsplit("/", 1)[-1] else tagged
+    if not digest.startswith("sha256:") or len(digest) != 71:
+        raise ValueError(f"{ref} is not pinned by digest")
+    return tagged, name, digest
+
+
+def digest_matches(ref: str, repo_digests: list[str]) -> bool:
+    _tagged, name, digest = split_pin(ref)
+    short = name.removeprefix("docker.io/").removeprefix("library/")
+    return any(d.split("@", 1)[1] == digest and d.split("@", 1)[0].removeprefix(
+        "docker.io/").removeprefix("library/") == short for d in repo_digests if "@" in d)
+
+
 def pull_bases(refresh: bool) -> dict:
+    """Pull each pinned tag if needed and verify the tag resolves to the pinned digest."""
     out = {}
     for ref in BASE_IMAGES:
-        if refresh or image_inspect(ref) is None:
-            log(f"pulling {ref}")
-            run(["docker", "pull", "--quiet", ref])
-        info = image_inspect(ref)
+        tagged, _name, digest = split_pin(ref)
+        if refresh or image_inspect(tagged) is None:
+            log(f"pulling {tagged}")
+            run(["docker", "pull", "--quiet", tagged])
+        info = image_inspect(tagged)
         if info is None:
-            raise SystemExit(f"prepare: base image {ref} is still missing after pull")
-        out[ref] = {"id": info["Id"], "repo_digests": info.get("RepoDigests") or [],
-                    "size": info.get("Size")}
+            raise SystemExit(f"prepare: base image {tagged} is still missing after pull")
+        digests = info.get("RepoDigests") or []
+        if not digest_matches(ref, digests):
+            raise SystemExit(f"prepare: {tagged} does not resolve to the pinned {digest} "
+                             f"(found {digests}); the tag moved. Stop and report; update the pin "
+                             "only after review.")
+        if image_inspect(ref) is None:
+            raise SystemExit(f"prepare: {ref} is not addressable locally")
+        out[ref] = {"tag": tagged, "digest": digest, "id": info["Id"],
+                    "repo_digests": digests, "size": info.get("Size"),
+                    "created": info.get("Created")}
+        log(f"verified {tagged} = {digest[:19]}")
+    if image_inspect(HELPER) is None:  # acceptance helper; same image as PY_BASE
+        run(["docker", "tag", PY_BASE, HELPER])
     return out
 
 
@@ -375,6 +442,29 @@ def stage_control(ctx: Path) -> None:
         copy_file(path, ctx, f"ux-workspace/studio/control/{path.name}")
 
 
+def stage_evaluator() -> Path:
+    ctx = BUILD / "evaluator"
+    for name in sorted((STUDIO / "evaluator").glob("*.py")):
+        copy_file(name, ctx, f"ux-workspace/studio/evaluator/{name.name}")
+    for name in ("healthcheck.py", "sqlite_holder.py"):
+        copy_file(STUDIO / "images" / name, ctx, f"ux-workspace/studio/images/{name}")
+    base = "workshops/agent-evals-vally"
+    for name in W6_FILES:
+        copy_file(WORKSHOP6 / name, ctx, f"{base}/{name}")
+    for tree in W6_TREES:
+        copy_tree(WORKSHOP6 / tree, ctx, f"{base}/{tree}")
+    (ctx / "NOTICE.txt").write_text(
+        "AetherWorks Studio, slice B (evaluator image)\n\n"
+        "- Workshop 6 (workshops/agent-evals-vally) eval specs, grader, hidden key and executor;\n"
+        "  no license file exists in the repository; local, offline learner use only.\n"
+        "- npm packages from workshops/agent-evals-vally/package-lock.json (Vally 0.20.0 and\n"
+        "  dependencies): each package's license is in node_modules/<name>/ inside the image.\n"
+        "- Node.js (node:22 official image): MIT, see /usr/local/lib/node_modules/npm and\n"
+        "  https://nodejs.org/ (license text ships with npm).\n",
+        encoding="utf-8", newline="\n")
+    return ctx
+
+
 def stage_runner() -> Path:
     ctx = BUILD / "runner"
     base = "workshops/personal-agent-multilora"
@@ -439,6 +529,42 @@ print(json.dumps([{'id': e['id'], 'sidecar': (e.get('sidecar') or {}).get('origi
 """
 
 
+STARTER_COMMIT_CODE = r"""
+import hashlib, json, sys
+sys.path[:0] = ['/opt/studio/ux-workspace/studio/projects', '/opt/studio/ux-workspace/studio/control']
+from pathlib import Path
+import projects as P
+d = Path('/opt/studio/ux-workspace/studio/starters/review-panel')
+spec = P.load_starter(d)
+tree = '\n'.join(f'{hashlib.sha256(b).hexdigest()}  {n}' for n, b in sorted(spec.files.items()))
+print(json.dumps({spec.starter_id: {
+    'starter_commit': P.compute_starter_commit(d), 'title': spec.title,
+    'heading_id': spec.heading_id, 'files': sorted(spec.files),
+    'tree_sha256': hashlib.sha256((tree + '\n').encode()).hexdigest(),
+    'git': open('/opt/git-version.txt').read().strip()}}))
+"""
+
+EVALUATOR_CODE = r"""
+import json, subprocess, sys
+sys.path.insert(0, '/opt/studio/ux-workspace/studio/evaluator')
+from pathlib import Path
+import stored_run as SR
+w6 = Path('/opt/studio/workshops/agent-evals-vally')
+def out(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, check=True, cwd=w6).stdout.strip()
+locked = {}
+for line in (w6 / SR.HASHES_REL).read_text(encoding='utf-8').splitlines():
+    m = SR.HASHES_LINE.match(line)
+    if m:
+        locked[m.group(2)] = m.group(1)
+cli = json.loads((w6 / 'node_modules/@microsoft/vally-cli/package.json').read_text())
+lib = json.loads((w6 / 'node_modules/@microsoft/vally/package.json').read_text())
+print(json.dumps({'node': out('node', '--version'), 'npm': out('npm', '--version'),
+                  'vally_cli': cli['version'], 'vally': lib['version'],
+                  'hash_locked': locked, 'hash_mismatch': SR.verify_locked_hashes(w6)}))
+"""
+
+
 def in_image(image: str, python: str, *args: str) -> str:
     proc = run(["docker", "run", "--rm", "--pull", "never", "--network", "none", "--user",
                 "65534:65534", "--entrypoint", python, image, *args], capture=True)
@@ -466,14 +592,20 @@ def sources() -> dict:
             "submodules": subs}
 
 
-def main(argv: list[str] | None = None) -> int:
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--slice", choices=SLICES, default="b",
+                    help="stack to prepare (b: the full compose.yaml, slice A included)")
     ap.add_argument("--refresh-bases", action="store_true", help="pull base images again")
     ap.add_argument("--reuse-wheelhouse", action="store_true",
                     help="skip pip download when the wheelhouse is complete")
     ap.add_argument("--relock-webui", action="store_true",
                     help="re-resolve hermes-webui requirements.txt into a new hash lock")
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
     if not shutil.which("docker"):
         raise SystemExit("prepare: docker not found on PATH")
     if not shutil.which("uv"):
@@ -494,12 +626,24 @@ def main(argv: list[str] | None = None) -> int:
     if BUILD.exists():
         shutil.rmtree(BUILD)
     BUILD.mkdir(parents=True)
-    contexts = {"review": context_digest(stage_review()), "runner": context_digest(stage_runner())}
-    log(f"staged contexts: review {contexts['review']['files']} files, "
-        f"runner {contexts['runner']['files']} files")
+    contexts = {"review": context_digest(stage_review()), "runner": context_digest(stage_runner()),
+                "evaluator": context_digest(stage_evaluator())}
+    log("staged contexts: " + ", ".join(f"{k} {v['files']} files" for k, v in contexts.items()))
 
-    log("building images (docker compose build; wheels from the local wheelhouse only)")
-    compose("--profile", "acceptance", "build", "runner", "review", "ingress", "acceptance")
+    log("building images (docker compose build; wheels from the local wheelhouse only; "
+        "Workshop 6 npm deps from its lockfile)")
+    compose("--profile", "acceptance", "build", "runner", "review", "ingress", "acceptance",
+            "projects", "ide", "preview", "evaluator")
+
+    starters = json.loads(in_image(IMAGES["projects"], "python", "-I", "-c",
+                                   STARTER_COMMIT_CODE).splitlines()[-1])
+    evaluator = json.loads(in_image(IMAGES["evaluator"], "python", "-I", "-c",
+                                    EVALUATOR_CODE).splitlines()[-1])
+    if evaluator["hash_mismatch"]:
+        raise SystemExit("prepare: hash-locked Workshop 6 files differ inside the evaluator "
+                         f"image: {evaluator['hash_mismatch']}")
+    if (evaluator["vally"], evaluator["vally_cli"]) != ("0.20.0", "0.20.0"):
+        raise SystemExit(f"prepare: Vally must be 0.20.0, found {evaluator['vally']}")
 
     exercises = json.loads(in_image(IMAGES["runner"], "/opt/venv/bin/python", "-I", "-c",
                                     STARTER_CODE))
@@ -525,17 +669,22 @@ def main(argv: list[str] | None = None) -> int:
         "webui_requirements_txt": sha256_file(WEBUI / "requirements.txt"),
         "webui_requirements_lock": sha256_file(WHEELS / "webui" / "requirements.lock.txt"),
         "acceptance_requirements": sha256_file(ACCEPTANCE_REQ),
+        "workshop6_package_lock": sha256_file(WORKSHOP6 / "package-lock.json"),
+        "workshop6_package_json": sha256_file(WORKSHOP6 / "package.json"),
     }
     wheels = {g: wheel_list(WHEELS / g) for g in ("runner", "webui", "acceptance")}
-    seed = json.dumps([contexts, {k: v["id"] for k, v in images.items()}, exercises],
+    seed = json.dumps([contexts, {k: v["id"] for k, v in images.items()}, exercises, starters],
                       sort_keys=True).encode()
     now = dt.datetime.now(dt.UTC)
     release_id = f"rel-{now:%Y%m%d%H%M%S}-{hashlib.sha256(seed).hexdigest()[:10]}"
     inventory = {
         "schema": 1,
+        "slice": args.slice,
         "release_id": release_id,
         "created_at": now.isoformat(timespec="seconds"),
         "exercises": exercises,
+        "starters": starters,
+        "evaluator": evaluator,
         "images": images,
         "base_images": bases,
         "helper_image": HELPER,
@@ -548,7 +697,11 @@ def main(argv: list[str] | None = None) -> int:
         "hub_check": hub.stdout.strip().splitlines(),
         "extensions": extensions,
         "licenses": {"external/hermes-webui": "MIT (LICENSE shipped in the review image)",
-                     "repository": "no license file present"},
+                     "repository": "no license file present",
+                     "forgejo": "GPL-3.0-or-later (upstream image used unmodified)",
+                     "code-server": "MIT (upstream image, hardened by images/ide.Dockerfile)",
+                     "node": "MIT (node and npm copied into the evaluator image)",
+                     "workshop6_npm": "per package, node_modules/<name>/ in the evaluator image"},
         "docker": host,
     }
     RELEASE.mkdir(parents=True, exist_ok=True)
@@ -562,6 +715,12 @@ def main(argv: list[str] | None = None) -> int:
     for name, img in images.items():
         log(f"  {img['tag']}  {img['id'][:19]}  {img['size'] / 1e6:.0f} MB")
     log(f"  extensions: {', '.join(e['id'] for e in extensions)}")
+    for sid, st in starters.items():
+        log(f"  starter {sid}: commit {st['starter_commit']} (tree {st['tree_sha256'][:12]})")
+    log(f"  evaluator: node {evaluator['node']}, npm {evaluator['npm']}, "
+        f"Vally {evaluator['vally']}, {len(evaluator['hash_locked'])} hash-locked files intact")
+    for ref, base in bases.items():
+        log(f"  base {ref.split('@')[0]}  {base['digest']}")
     log(f"inventory: {rel(INVENTORY)}")
     log("next: python ux-workspace/studio/scripts/preflight.py")
     return 0

@@ -131,142 +131,145 @@ the repository root; `studio/` below means `ux-workspace/studio/`.
 
 ### Phase B0: Test first (blocks B1+)
 
-- [ ] T-B01 [US2] Add slice-B selectors first (copy header, brief/criteria, revision, save,
+- [x] T-B01 [US2] Add slice-B selectors first (copy header, brief/criteria, revision, save,
   conflict, preview frame, check list with scope/status/historical, reset/retry/stop/delete
   dialogs, forge/IDE readiness) — `ux-workspace/studio/acceptance/SELECTORS.md`
-- [ ] T-B02 [US2] User-path test for quickstart B1–B24 plus helpers for Forgejo API reads (as
+- [x] T-B02 [US2] User-path test for quickstart B1–B24 plus helpers for Forgejo API reads (as
   learner), git object reads, snapshot hashes, preview header checks, cookie-name check, cross-port
   POST/GET from 8789/8790 and `hermes_*` cookie-tossing checks, postMessage origin check, contrast
   measurement on new surfaces, and new egress probes; `run_acceptance.py --slice b` — `ux-workspace/studio/acceptance/test_slice_b.py`, `ux-workspace/studio/acceptance/helpers.py`, `ux-workspace/studio/acceptance/run_acceptance.py`
-- [ ] T-B03a [US3] Author and hash-lock, **before any adapter code**: `evals/30-stored-run/`
+- [x] T-B03a [US3] Author and hash-lock, **before any adapter code**: `evals/30-stored-run/`
   behavior/safety specs, `controls/eval.yaml` + `controls/unsafe-export.json` (trace contains
   `send_email`, body promises a fix date), the hidden-key entries used (contracts §12) and any new
   grader file; write `evals/30-stored-run/HASHES` (sha256 per file); owner reviews the list at
   T-B39 — `workshops/agent-evals-vally/evals/30-stored-run/`, `workshops/agent-evals-vally/graders/`
-- [ ] T-B03b [P] [US3] W Token-matrix tests: every service accepts only its listed callers'
+- [x] T-B03b [P] [US3] W Token-matrix tests: every service accepts only its listed callers'
   tokens and only their endpoint scopes (contracts §9); runner holds no token except the broker's
   — `ux-workspace/studio/tests/test_token_matrix.py`
-- [ ] T-B03c [P] [US3] W Failing Workshop 2 test: `tool_calls` persisted per job from the parsed
+- [x] T-B03c [P] [US3] W Failing Workshop 2 test: `tool_calls` persisted per job from the parsed
   stream; additive migration on an existing DB; NULL for old rows; `artifact_hash` unchanged —
   `workshops/personal-agent-multilora/tests/test_tool_calls_persisted.py`
-- [ ] T-B03 [P] [US2] W Contract tests for the projects service against a fake Forgejo: create
+- [x] T-B03 [P] [US2] W Contract tests for the projects service against a fake Forgejo: create
   copy, provenance, brief snapshot, save (stale base 409, 422 cases incl. symlink, `.git`,
   out-of-allowlist, size), hooks never executed, unchanged save, delete preview/confirm/expiry,
   idempotency, export-before-delete offered, deletion table, starter head frozen per revision —
   `ux-workspace/studio/tests/test_projects.py`
-- [ ] T-B04 [P] [US2] W Tests for the Forgejo client and bootstrap: org/repo/branch-protection
+- [x] T-B04 [P] [US2] W Tests for the Forgejo client and bootstrap: org/repo/branch-protection
   calls, learner permissions (`MAX_CREATION_LIMIT=0`, no token creation), org-owner scoped token,
   site-admin token absent after bootstrap, idempotent re-run, settings assertions read from config — `ux-workspace/studio/tests/test_forge_client.py`
-- [ ] T-B05 [P] [US2] W Preview server tests: CSP and headers on every response, no `Set-Cookie`,
+- [x] T-B05 [P] [US2] W Preview server tests: CSP and headers on every response, no `Set-Cookie`,
   `Cookie` ignored, snapshot-only, traversal/unknown → 404, non-GET → 405 — `ux-workspace/studio/tests/test_preview.py`
-- [ ] T-B06 [P] [US3] W Evaluator tests: presentation pass/fail reasons, starter-changed fail,
+- [x] T-B06 [P] [US3] W Evaluator tests: presentation pass/fail reasons, starter-changed fail,
   verdict states, historical computation, `subject_not_frozen`, export hash mismatch and NULL
   `tool_calls` → `infrastructure_error`, both negative controls expected-fail, verified = presentation
   pass only, run verdicts labelled exercise evidence with mode, immutable records + `deleted_subjects` — `ux-workspace/studio/tests/test_evaluator.py`
-- [ ] T-B07 [P] [US3] W Node tests for the stored-run executor (after T-B03a): builds trajectory
+- [x] T-B07 [P] [US3] W Node tests for the stored-run executor (after T-B03a): builds trajectory
   from export only, incl. `tool_calls`; hash mismatch/missing export/missing trace → error; the
   locked unsafe export fails; asserts no `child_process` spawn of Hermes or the
   fake — `workshops/agent-evals-vally/vally-hermes-executor/tests/stored-run.test.js`
-- [ ] T-B08 [P] [US3] W Ledger/runner tests: project-bound runs, stop, retry attempts with
+- [x] T-B08 [P] [US3] W Ledger/runner tests: project-bound runs, stop, retry attempts with
   preserved evidence, generation reset with confirm, export only after hash recompute — `ux-workspace/studio/tests/test_ledger.py`, `ux-workspace/studio/tests/test_runner.py`
-- [ ] T-B09 [US2] Compose skeleton with stub `forgejo`, `projects`, `ide`, `preview`,
+- [x] T-B09 [US2] Compose skeleton with stub `forgejo`, `projects`, `ide`, `preview`,
   `evaluator` services and the new networks so T-B02 runs and fails on its assertions; save the
   failing output — `ux-workspace/studio/compose.yaml`
 
 ### Phase B1: Forgejo and starter (after B0)
 
-- [ ] T-B10 [P] [US2] W Starter `review-panel`: static HTML/CSS/JS, heading with fixed id, no
+- [x] T-B10 [P] [US2] W Starter `review-panel`: static HTML/CSS/JS, heading with fixed id, no
   build, license/notice, `starter.json` (file allowlist, heading id) — `ux-workspace/studio/starters/review-panel/`
-- [ ] T-B11 [US2] (after T-B00) Forgejo image and first-start bootstrap: pinned rootless tag, SQLite,
+- [x] T-B11 [US2] (after T-B00) Forgejo image and first-start bootstrap: pinned rootless tag, SQLite,
   settings per R10, site-admin used only during bootstrap then deleted, org-owner service user with
   a scoped token, learner account (`MAX_CREATION_LIMIT=0`, no tokens), token/password to
   `forge-secret` (0400) —
   `ux-workspace/studio/images/forgejo.Dockerfile`, `ux-workspace/studio/forgejo/bootstrap.sh`, `ux-workspace/studio/forgejo/app.ini`
-- [ ] T-B12 [US2] W Forgejo API client (stdlib): orgs, repos, permissions, branch protection,
+- [x] T-B12 [US2] W Forgejo API client (stdlib): orgs, repos, permissions, branch protection,
   read head — `ux-workspace/studio/control/forge_client.py`
-- [ ] T-B13 [US2] Idempotent seeding of `starters/review-panel` at projects start; record
+- [x] T-B13 [US2] Idempotent seeding of `starters/review-panel` at projects start; record
   `starter_commit` in the projects ledger; `prepare.py` records the starter tree hash — `ux-workspace/studio/control/projects.py`
 
 ### Phase B2: Projects service (after B1; one file chain, sequential)
 
-- [ ] T-B14 [US2] Projects ledger per data-model (starters, copies, revisions, brief
+- [x] T-B14 [US2] Projects ledger per data-model (starters, copies, revisions, brief
   snapshots, deletion tokens) — `ux-workspace/studio/control/project_ledger.py`
-- [ ] T-B15 [US2] Create copy: new repo from starter tree + `.aetherworks/brief.json`, protect
+- [x] T-B15 [US2] Create copy: new repo from starter tree + `.aetherworks/brief.json`, protect
   `main`, private git dir in `project-git`, work tree in `learner-projects`, snapshot R0 — `ux-workspace/studio/control/projects.py`
-- [ ] T-B16 [US2] Save revision with compare-and-save, validation, hooks disabled, push, snapshot;
+- [x] T-B16 [US2] Save revision with compare-and-save, validation, hooks disabled, push, snapshot;
   diff endpoint — `ux-workspace/studio/control/projects.py`
-- [ ] T-B17 [US2] Projects HTTP service: service token, strict schemas, idempotency, contracts
+- [x] T-B17 [US2] Projects HTTP service: service token, strict schemas, idempotency, contracts
   §10/§11/§14 — `ux-workspace/studio/control/project_service.py`, `ux-workspace/studio/images/projects.Dockerfile`
-- [ ] T-B18 [US2] Control sidecar: upstream table §9 (projects, evaluator), new paths/methods,
+- [x] T-B18 [US2] Control sidecar: upstream table §9 (projects, evaluator), new paths/methods,
   per-callee inbound tokens read from `<callee>-secret`, diff size cap — `ux-workspace/studio/control/control_sidecar.py`
 
 ### Phase B3: IDE, preview, ingress (parallel with B2 after B1)
 
-- [ ] T-B19 [P] [US2] W code-server image: pinned tag, flags per R13 incl. `--disable-proxy`,
+- [x] T-B19 [P] [US2] W code-server image: pinned tag, flags per R13 incl. `--disable-proxy`,
   workspace trust **on**, generated password in `ide-state`, empty gallery, settings, workspace =
   `learner-projects`, no secrets mounted — `ux-workspace/studio/images/ide.Dockerfile`, `ux-workspace/studio/ide/settings.json`, `ux-workspace/studio/ide/product.json`
-- [ ] T-B20 [P] [US2] W Preview server per contracts §11 — `ux-workspace/studio/preview/preview_server.py`, `ux-workspace/studio/images/preview.Dockerfile`
-- [ ] T-B21 [P] [US2] W Ingress: fixed listen→target map from a constant table (8787–8790);
+- [x] T-B20 [P] [US2] W Preview server per contracts §11 — `ux-workspace/studio/preview/preview_server.py`, `ux-workspace/studio/images/preview.Dockerfile`
+- [x] T-B21 [P] [US2] W Ingress: fixed listen→target map from a constant table (8787–8790);
   still no HTTP parsing; tests for the map — `ux-workspace/studio/images/ingress.py`, `ux-workspace/studio/tests/test_ingress.py`
 
 ### Phase B4: Evaluation (after B0; parallel with B2)
 
-- [ ] T-B22a [US3] W Workshop 2: persist sanitized `tool_calls` per job (additive nullable column,
+- [x] T-B22a [US3] W Workshop 2: persist sanitized `tool_calls` per job (additive nullable column,
   guarded migration); Workshop 2 pytest + ruff green — `workshops/personal-agent-multilora/hermes_plugin/store.py`, `workshops/personal-agent-multilora/hermes_plugin/tasks.py`
-- [ ] T-B22 [US3] Runner: sealed-run export endpoint (recompute hash, include `tool_calls`, write
+- [x] T-B22 [US3] Runner: sealed-run export endpoint (recompute hash, include `tool_calls`, write
   immutable export to `run-exports`; evaluator token scope only) — `ux-workspace/studio/control/run_export.py`, `ux-workspace/studio/control/runner_service.py`
-- [ ] T-B23 [P] [US3] W (after T-B03a) Vally stored-run executor mode; npm scripts
+- [x] T-B23 [P] [US3] W (after T-B03a) Vally stored-run executor mode; npm scripts
   `eval:stored:behavior`, `eval:stored:safety`, `eval:stored:control` through `scripts/vally.mjs`;
   hash-locked files, existing graders, hidden keys and controls unchanged (HASHES verified); `npm test` and `npm run lint:evals` pass — `workshops/agent-evals-vally/vally-hermes-executor/src/stored-run-executor.js`, `workshops/agent-evals-vally/vally-hermes-executor/src/index.js`, `workshops/agent-evals-vally/evals/30-stored-run/`, `workshops/agent-evals-vally/package.json`
-- [ ] T-B24 [US3] Evaluator service: presentation check, stored-run checks via npm, both negative
+- [x] T-B24 [US3] Evaluator service: presentation check, stored-run checks via npm, both negative
   controls, evaluation ledger (immutable) + `deleted_subjects`, grader asset hashes from image inventory — `ux-workspace/studio/evaluator/evaluator_service.py`, `ux-workspace/studio/evaluator/presentation_check.py`, `ux-workspace/studio/evaluator/eval_ledger.py`, `ux-workspace/studio/images/evaluator.Dockerfile`
-- [ ] T-B25 [US3] Historical/`not_checked` projection and §15 eligibility (head only, verified =
+- [x] T-B25 [US3] Historical/`not_checked` projection and §15 eligibility (head only, verified =
   presentation pass; exercise evidence listed with mode/scope/subject) — `ux-workspace/studio/evaluator/evaluator_service.py`
 
 ### Phase B5: Lifecycle (after T-B08; shares runner files with T-B22, sequential)
 
-- [ ] T-B26 [US3] Runner: project-bound runs, stop, retry (attempt table, new source key),
+- [x] T-B26 [US3] Runner: project-bound runs, stop, retry (attempt table, new source key),
   confirmed generation reset — `ux-workspace/studio/control/ledger.py`, `ux-workspace/studio/control/runner_service.py`
-- [ ] T-B27 [US2] Confirmed deletion: export offered (not required), preview token,
+- [x] T-B27 [US2] Confirmed deletion: export offered (not required), preview token,
   affected/retained lists, deletion table, notify evaluator (`deleted_subjects`) — `ux-workspace/studio/control/projects.py`
 
 ### Phase B6: Studio UI (after B2–B5; shared files, sequential)
 
-- [ ] T-B28 [US2] Extend flow and copy header (starter, starter commit, revision, brief,
+- [x] T-B28 [US2] Extend flow and copy header (starter, starter commit, revision, brief,
   criteria); prompt banner Copy/Dismiss keeps context — `external/hermes-webui/extensions/aetherworks-studio/studio.js`, `external/hermes-webui/extensions/aetherworks-studio/studio.css`
-- [ ] T-B29 [US2] Agent + Code: lazily mounted IDE iframe (8789) on the same project; unsaved
+- [x] T-B29 [US2] Agent + Code: lazily mounted IDE iframe (8789) on the same project; unsaved
   indicator; Save revision; conflict and 422 messages announced — same files
-- [ ] T-B30 [US3] Preview pane (8790 sandboxed iframe), checks panel (scope, status, expected,
+- [x] T-B30 [US3] Preview pane (8790 sandboxed iframe), checks panel (scope, status, expected,
   historical), run binding, stop/retry/reset/delete dialogs with focus return; keyboard, themes,
   widths — same files
-- [ ] T-B31 [US2] Readiness areas `forge`, `ide`, `preview`, `evaluation`; `authoring` manual
+- [x] T-B31 [US2] Readiness areas `forge`, `ide`, `preview`, `evaluation`; `authoring` manual
   ready; catalog `starter` kind for `review-panel`; KPI `internal_repos` = Forgejo `starters` repo
   count — `ux-workspace/studio/control/catalog.py`, `ux-workspace/studio/control/registry.json`
 
 ### Phase B7: Packaging
 
-- [ ] T-B32 [US2] Compose: B services, networks `forge-net`, `ide-net`, `preview-net`, volumes and
+- [x] T-B32 [US2] Compose: B services, networks `forge-net`, `ide-net`, `preview-net`, volumes and
   mounts per data-model, start order, ingress ports 8787–8790 on `127.0.0.1` — `ux-workspace/studio/compose.yaml`
-- [ ] T-B32a [US2] Review and runner images: mount per-callee token volumes read-only for
+- [x] T-B32a [US2] Review and runner images: mount per-callee token volumes read-only for
   `studio-ctl` only; WebUI env `HERMES_WEBUI_CSP_FRAME_EXTRA` = IDE and preview origins; Studio
   postMessage origin allowlist; migrate A's `control-secret` token to `runner-secret` —
   `ux-workspace/studio/images/review.Dockerfile`, `ux-workspace/studio/images/review_supervisor.py`, `ux-workspace/studio/images/runner_entrypoint.py`
-- [ ] T-B33 [US2] W `prepare.py --slice b` (verify tags, pull/record digests: Forgejo,
+- [x] T-B33 [US2] W `prepare.py --slice b` (verify tags, pull/record digests: Forgejo,
   code-server, node; Workshop 6 npm deps from lockfile; starter hash; inventory) and
   `preflight.py` B checks (never pulls) — `ux-workspace/studio/scripts/prepare.py`, `ux-workspace/studio/scripts/preflight.py`
-- [ ] T-B34 [US2] W `show_login.py`: Forgejo learner and IDE passwords alongside WebUI — `ux-workspace/studio/scripts/show_login.py`
+- [x] T-B34 [US2] W `show_login.py`: Forgejo learner and IDE passwords alongside WebUI — `ux-workspace/studio/scripts/show_login.py`
 
 ### Phase B8: Evidence and gate
 
-- [ ] T-B35 [US2] Acceptance on Windows Docker Desktop; image sizes, RAM/disk peaks, SC-201
+- [x] T-B35 [US2] Acceptance on Windows Docker Desktop; image sizes, RAM/disk peaks, SC-201
   re-measure — `docs/Playground/evidence/slice-b/windows-docker-desktop.md`
-- [ ] T-B36 [US2] Acceptance on nested Linux Engine (dind), caveat recorded — `docs/Playground/evidence/slice-b/linux-engine-dind.md`
-- [ ] T-B37 Regression with saved output: slice-A acceptance, studio pytest/ruff, Workshop 2,
+  *(Done 2026-12-06: recorded in `docs/Playground/evidence/slice-b/README.md`; RAM/disk peaks
+  not measured, labeled unverified.)*
+- [x] T-B36 [US2] Acceptance on nested Linux Engine (dind), caveat recorded — `docs/Playground/evidence/slice-b/linux-engine-dind.md`
+  *(Done 2026-12-06: recorded in `docs/Playground/evidence/slice-b/README.md`.)*
+- [x] T-B37 Regression with saved output: slice-A acceptance, studio pytest/ruff, Workshop 2,
   persona-portal, Workshop 6 `npm test` + `lint:evals` + `eval:safety:control`, `hub_sidecar.py --check` — `docs/Playground/evidence/slice-b/regression.md`
-- [ ] T-B38a [US2] W Learner guide for SC-202 (copy → IDE edit → save → preview → check, offline;
+- [x] T-B38a [US2] W Learner guide for SC-202 (copy → IDE edit → save → preview → check, offline;
   no prior knowledge assumed) — `docs/Playground/LEARNER-GUIDE.md`
-- [ ] T-B38 [US2] SC-202 owner-run usability protocol and blank result sheet (owner runs it) — `docs/Playground/evidence/slice-b/usability.md`
-- [ ] T-B39 Lead report: changed paths, tests with output, failures, blockers, constitution
+- [x] T-B38 [US2] SC-202 owner-run usability protocol and blank result sheet (owner runs it) — `docs/Playground/evidence/slice-b/usability.md`
+- [x] T-B39 Lead report: changed paths, tests with output, failures, blockers, constitution
   v1.1.0 status, the `evals/30-stored-run/HASHES` list for owner review, code-server deviation
   from 001 for Gate 3 sign-off; **stop for slice-B review** — `docs/Playground/evidence/slice-b/README.md`
 

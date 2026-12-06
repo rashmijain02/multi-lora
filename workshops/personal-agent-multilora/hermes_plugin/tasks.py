@@ -229,6 +229,7 @@ def run_job(
                 return store.transition(job_id, "failed",
                                         error=f"Hermes executable not found: {hermes_bin}")
         outcome = parse_stream(lines)
+        store.record_tool_calls(job_id, outcome.tool_calls)
         try:
             judge(outcome, returncode)
             if store.latest_draft(job_id) is None:

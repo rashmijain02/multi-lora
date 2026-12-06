@@ -12,6 +12,9 @@ dependencies = []
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "forgejo: needs Docker and the prepared Forgejo image (real-server integration)",
+]
 
 [tool.ruff]
 line-length = 100

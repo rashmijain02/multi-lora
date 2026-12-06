@@ -5,8 +5,15 @@ under its own UID, and waits for each one's ``/health`` before starting the next
 
     1. Workshop Hub sidecar         127.0.0.1:8766   user studio-hub
     2. Workbench sidecar            127.0.0.1:8765   user studio-workbench (PersonaDesk DB, ro)
-    3. Studio control sidecar       127.0.0.1:8767   user studio-ctl (service token reader)
+    3. Studio control sidecar       127.0.0.1:8767   user studio-ctl (upstream token reader)
     4. Hermes WebUI                 0.0.0.0:8787     user hermes-webui (ingress target)
+
+Environment (T-B32a): each child gets only what it needs. The upstream URLs and per-callee
+token files (``STUDIO_{RUNNER,PROJECTS,EVALUATOR}_{URL,TOKEN_FILE}``; contracts §9) reach the
+control sidecar only; the token files themselves are ``volume.subpath`` mounts readable by the
+``studio-ctl`` group and nobody else in this container. ``HERMES_WEBUI_CSP_FRAME_EXTRA`` reaches
+WebUI only and may list only the IDE and preview origins (contracts §11); anything wider stops
+the container instead of widening the frame policy.
 
 It restarts nothing. If any child exits, or a start times out, it stops the others and exits
 non-zero, so Compose shows the container as exited instead of a silently degraded stack.
@@ -50,8 +57,13 @@ PERSONA = "priya-raman-support"
 USERS = {"hermes-webui": 10100, "studio-hub": 10101, "studio-workbench": 10102, "studio-ctl": 10103}
 EXT_TOKENS = {"workshop-hub": "studio-hub", "personadesk": "studio-workbench",
               "aetherworks-studio": "studio-ctl"}
-PASSTHROUGH = ("STUDIO_RUNNER_URL", "STUDIO_SERVICE_TOKEN_FILE", "STUDIO_RELEASE_INVENTORY",
-               "TZ")
+PASSTHROUGH = ("STUDIO_RELEASE_INVENTORY", "TZ")          # every child
+CONTROL_PASSTHROUGH = ("STUDIO_RUNNER_URL", "STUDIO_RUNNER_TOKEN_FILE", "STUDIO_SERVICE_TOKEN_FILE",
+                       "STUDIO_PROJECTS_URL", "STUDIO_PROJECTS_TOKEN_FILE",
+                       "STUDIO_EVALUATOR_URL", "STUDIO_EVALUATOR_TOKEN_FILE",
+                       "STUDIO_IDE_PROBE_URL", "STUDIO_PREVIEW_PROBE_URL")
+FRAME_ENV = "HERMES_WEBUI_CSP_FRAME_EXTRA"
+FRAME_ORIGINS = ("http://127.0.0.1:8789", "http://127.0.0.1:8790")   # IDE, preview (R12)
 
 
 def log(msg: str) -> None:
@@ -67,6 +79,7 @@ class Child:
     env: dict[str, str] = field(default_factory=dict)
     cwd: Path = ROOT
     start_timeout: float = 60.0
+    passthrough: tuple[str, ...] = ()
     proc: subprocess.Popen | None = None
 
 
@@ -77,6 +90,23 @@ def base_env(user: str) -> dict[str, str]:
     for key in PASSTHROUGH:
         if os.environ.get(key):
             env[key] = os.environ[key]
+    return env
+
+
+def frame_extra(value: str) -> str:
+    """The WebUI frame-src extra list: a non-empty subset of ``FRAME_ORIGINS`` or ValueError."""
+    sources = value.split()
+    if not sources or any(src not in FRAME_ORIGINS for src in sources):
+        raise ValueError(f"{FRAME_ENV} may list only {' '.join(FRAME_ORIGINS)}")
+    return " ".join(sources)
+
+
+def child_env(child: Child) -> dict[str, str]:
+    env = base_env(child.user)
+    for key in child.passthrough:
+        if os.environ.get(key):
+            env[key] = frame_extra(os.environ[key]) if key == FRAME_ENV else os.environ[key]
+    env.update(child.env)
     return env
 
 
@@ -132,9 +162,10 @@ def children(password: str) -> list[Child]:
                     "--persona", PERSONA, "--state-db", PERSONADESK_DB, "--port", "8765"], 8765),
         Child("control-sidecar", "studio-ctl",
               py + [str(script / "studio" / "control" / "control_sidecar.py"), "--port", "8767"],
-              8767, env={"STUDIO_PERSONADESK_DB": PERSONADESK_DB}),
+              8767, env={"STUDIO_PERSONADESK_DB": PERSONADESK_DB},
+              passthrough=CONTROL_PASSTHROUGH),
         Child("webui", "hermes-webui", py + ["server.py"], 8787, cwd=WEBUI_DIR,
-              start_timeout=120.0,
+              start_timeout=120.0, passthrough=(FRAME_ENV,),
               env={"HERMES_HOME": str(HERMES_HOME), "HOME": str(HERMES_HOME),
                    "HERMES_WEBUI_DEFAULT_WORKSPACE": str(WORKSPACE),
                    "HERMES_WEBUI_PASSWORD": password,
@@ -160,8 +191,7 @@ class Supervisor:
 
     def start(self, child: Child) -> bool:
         uid = USERS[child.user]
-        env = base_env(child.user)
-        env.update(child.env)
+        env = child_env(child)
         child.proc = subprocess.Popen(child.argv, cwd=child.cwd, env=env, user=uid, group=uid,
                                       extra_groups=[], umask=0o077, stdin=subprocess.DEVNULL)
         log(f"started {child.name} (pid {child.proc.pid}, user {child.user})")

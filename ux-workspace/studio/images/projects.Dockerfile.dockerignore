@@ -1,0 +1,6 @@
+# Build context ux-workspace/studio for images/projects.Dockerfile: only what it copies.
+*
+!projects/*.py
+!control/service_auth.py
+!starters/review-panel/
+!images/healthcheck.py

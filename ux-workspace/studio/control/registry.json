@@ -23,5 +23,16 @@
         "scripts/fake_hermes.py"
       ]
     }
+  ],
+  "_starters_comment": "Curated starters (kind starter, contracts §10). A starter is copied with Extend, never run, so it is not an exercise and the runner ignores this list. starter_commit is read live from the projects service (Forgejo head of starters/<starter_id>), never stored here.",
+  "starters": [
+    {
+      "starter_id": "review-panel",
+      "kind": "starter",
+      "title": "Review panel",
+      "summary": "A static review checklist page (HTML, CSS, JS; no build step). Extend it into your own copy, change the heading in the browser IDE, save a revision, preview it and run the presentation check.",
+      "maturity": "built",
+      "capabilities": ["extend", "browser-ide", "revision-preview", "presentation-check"]
+    }
   ]
 }

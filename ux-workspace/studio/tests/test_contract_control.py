@@ -289,3 +289,279 @@ def test_start_runner_helper_uses_service_token(studio_env) -> None:
     finally:
         sidecar.stop()
         running.stop()
+
+
+# ---- slice B: upstream table §9, new paths and methods (T-B18) ---------------------------------
+
+PRJ = "prj-0123456789ab"
+SHA = "a" * 40
+EVL = "evl-0123456789ab"
+
+
+@pytest.fixture
+def b_stack(studio_env):
+    from studio_testlib import FakeUpstream
+
+    fake_runner, prj, evl = FakeUpstream(), FakeUpstream(), FakeUpstream()
+    tmp = studio_env["tmp"]
+    token_file = tmp / "webui-state" / "sidecar-auth" / "aetherworks-studio.token"
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text(SIDECAR_TOKEN, encoding="utf-8")
+    prj_tok = tmp / "prj-secret" / "inbound-token-control"
+    evl_tok = tmp / "evl-secret" / "inbound-token-control"
+    for path, value in ((prj_tok, "prj-token-" + "1" * 30), (evl_tok, "evl-token-" + "2" * 30)):
+        path.parent.mkdir(parents=True)
+        path.write_text(value, encoding="utf-8")
+    config = control_sidecar.SidecarConfig(
+        token_file=token_file, runner_url=fake_runner.url,
+        service_token_file=studio_env["service_token_file"], repo_root=REPO_ROOT,
+        inventory_path=studio_env["inventory"], personadesk_db=studio_env["personadesk_db"],
+        projects_url=prj.url, projects_token_file=prj_tok,
+        evaluator_url=evl.url, evaluator_token_file=evl_tok)
+    sidecar = Running(control_sidecar.make_server(config, 0))
+    yield {"port": sidecar.port, "runner": fake_runner, "prj": prj, "evl": evl}
+    sidecar.stop()
+    for fake in (fake_runner, prj, evl):
+        fake.stop()
+
+
+# (method, browser path, upstream name, upstream path)
+B_ROUTES = [
+    ("POST", "/v1/runs/run-0123456789ab/stop", "runner", None),
+    ("POST", "/v1/runs/run-0123456789ab/retry", "runner", None),
+    ("POST", "/v1/exercises/priya-review/reset", "runner", None),
+    ("GET", "/v1/starters", "prj", None),
+    ("GET", "/v1/forge", "prj", None),
+    ("GET", "/v1/projects", "prj", None),
+    ("POST", "/v1/projects", "prj", None),
+    ("GET", f"/v1/projects/{PRJ}", "prj", None),
+    ("POST", f"/v1/projects/{PRJ}/revisions", "prj", None),
+    ("GET", f"/v1/projects/{PRJ}/revisions/{SHA}/diff?against=parent",
+     "prj", f"/v1/projects/{PRJ}/revisions/{SHA}/diff?against=parent"),
+    ("GET", f"/v1/projects/{PRJ}/revisions/{SHA}/diff?against=starter", "prj", None),
+    ("GET", f"/v1/projects/{PRJ}/revisions/{SHA}/preview", "prj", None),
+    ("POST", f"/v1/projects/{PRJ}/export", "prj", None),
+    ("POST", f"/v1/projects/{PRJ}/delete-preview", "prj", None),
+    ("POST", f"/v1/projects/{PRJ}/delete", "prj", None),
+    ("POST", "/v1/checks", "evl", None),
+    ("GET", f"/v1/checks/{EVL}", "evl", None),
+    ("GET", f"/v1/checks?project_id={PRJ}&revision={SHA}", "evl", None),
+    ("GET", "/v1/checks?run_id=run-0123456789ab", "evl", None),
+    ("GET", f"/v1/eligibility?project_id={PRJ}&revision={SHA}", "evl", None),
+    ("GET", f"/v1/eligibility?project_id={PRJ}&revision={SHA}&run_id=run-0123456789ab",
+     "evl", None),
+]
+
+
+def test_b_routes_reach_their_upstream_with_the_same_path(b_stack) -> None:
+    port = b_stack["port"]
+    for i, (method, path, name, upstream_path) in enumerate(B_ROUTES):
+        before = {n: len(b_stack[n].calls) for n in ("runner", "prj", "evl")}
+        headers = h(f"key-route-{i:04d}") if method == "POST" else h()
+        status, payload, _ = request(port, method, path, headers=headers,
+                                     body="{}" if method == "POST" else None)
+        assert status == 200, (path, payload)
+        after = {n: len(b_stack[n].calls) for n in ("runner", "prj", "evl")}
+        assert after[name] == before[name] + 1, path
+        assert all(after[n] == before[n] for n in after if n != name), path
+        call = b_stack[name].calls[-1]
+        assert (call["method"], call["path"]) == (method, upstream_path or path)
+        if method == "POST":
+            assert call["headers"]["Idempotency-Key"] == f"key-route-{i:04d}"
+            assert call["body"] == b"{}"
+        assert "X-Hermes-Sidecar-Token" not in call["headers"]
+
+
+@pytest.mark.parametrize("path", [
+    f"/v1/projects/{PRJ}/revisions/{SHA}/diff",
+    f"/v1/projects/{PRJ}/revisions/{SHA}/diff?against=head",
+    f"/v1/projects/{PRJ}/revisions/{SHA}/diff?against=parent&against=starter",
+    f"/v1/projects/{PRJ}/revisions/{SHA}/diff?against=parent&x=1",
+    "/v1/checks?project_id=" + PRJ,
+    f"/v1/checks?project_id={PRJ}&revision=xyz",
+    f"/v1/checks?run_id=run-0123456789ab&project_id={PRJ}&revision={SHA}",
+    "/v1/checks?run_id=bad",
+    "/v1/starters?x=1",
+    f"/v1/projects/{PRJ}?verbose=1",
+    "/v1/eligibility",
+    f"/v1/eligibility?project_id={PRJ}",
+    f"/v1/eligibility?project_id={PRJ}&revision={SHA}&run_id=x",
+    f"/v1/eligibility?project_id={PRJ}&revision={SHA}&destination=x",
+], ids=lambda p: f"q{len(p)}-{sum(map(ord, p)) % 9973}")
+def test_b_queries_are_strict(b_stack, path) -> None:
+    status, payload, _ = request(b_stack["port"], "GET", path, headers=h())
+    assert status == 400, (path, payload)
+    assert not b_stack["prj"].calls and not b_stack["evl"].calls
+
+
+def test_b_unknown_paths_and_methods(b_stack) -> None:
+    port = b_stack["port"]
+    for path in ("/v1/projects/prj-XYZ", f"/v1/projects/{PRJ}/revisions/{SHA[:-1]}/diff",
+                 f"/v1/projects/{PRJ}/../{PRJ}", "/v1/checks/evl-1", "/v1/proposals",
+                 "/v1/exercises/priya-review", "/v1/exercises/Bad/reset",
+                 f"/v1/projects/{PRJ}/revisions/{SHA}", "/v1/live", "/v1/deliveries",
+                 "/v1/runs/run-0123456789ab/export", "/v1/subjects/x/deleted"):
+        assert request(port, "GET", path, headers=h())[0] == 404, path
+    for method, path, allow in (
+        ("GET", "/v1/runs/run-0123456789ab/stop", "POST"),
+        ("GET", "/v1/exercises/priya-review/reset", "POST"),
+        ("POST", "/v1/starters", "GET"),
+        ("DELETE", f"/v1/projects/{PRJ}", "GET"),
+        ("PUT", "/v1/projects", "GET, POST"),
+        ("GET", f"/v1/projects/{PRJ}/delete", "POST"),
+        ("POST", f"/v1/checks/{EVL}", "GET"),
+    ):
+        status, _, headers = request(port, method, path, headers=h("key-mth-00001"), body="{}")
+        assert status == 405 and headers.get("Allow") == allow, (method, path)
+    assert not b_stack["prj"].calls and not b_stack["evl"].calls
+    assert not b_stack["runner"].calls
+
+
+def test_b_posts_need_json_key_and_size(b_stack) -> None:
+    port = b_stack["port"]
+    path = f"/v1/projects/{PRJ}/revisions"
+    headers = h()
+    headers["Content-Type"] = "application/json"
+    assert request(port, "POST", path, headers=headers, body="{}")[1]["error"] == \
+        "invalid_idempotency_key"
+    headers = h("key-size-00001")
+    headers["Content-Type"] = "text/plain"
+    assert request(port, "POST", path, headers=headers, body="{}")[0] == 415
+    # A brief + criteria body fits; the cap for authoring bodies is 16 KiB, runs keep 1 KiB.
+    assert request(port, "POST", "/v1/projects", headers=h("key-size-00002"),
+                   body="{" + " " * 8000 + "}")[0] == 200
+    assert request(port, "POST", "/v1/projects", headers=h("key-size-00003"),
+                   body="{" + " " * 17000 + "}")[0] == 413
+    assert request(port, "POST", "/v1/runs/run-0123456789ab/retry",
+                   headers=h("key-size-00004"), body="{" + " " * 2000 + "}")[0] == 413
+    assert len(b_stack["prj"].calls) == 1
+
+
+def test_b_response_caps(b_stack) -> None:
+    port = b_stack["port"]
+    diff = f"/v1/projects/{PRJ}/revisions/{SHA}/diff"
+    b_stack["prj"].responses[("GET", diff)] = (200, {"diff": "x" * 200_000})
+    assert request(port, "GET", diff + "?against=parent", headers=h())[0] == 200
+    b_stack["prj"].responses[("GET", diff)] = (200, {"diff": "x" * 300_000})
+    status, payload, _ = request(port, "GET", diff + "?against=parent", headers=h())
+    assert (status, payload["error"]) == (502, "projects_response_too_large")
+    b_stack["prj"].responses[("GET", "/v1/starters")] = (200, {"x": "y" * 70_000})
+    status, payload, _ = request(port, "GET", "/v1/starters", headers=h())
+    assert (status, payload["error"]) == (502, "projects_response_too_large")
+
+
+def test_b_upstream_statuses_are_sanitized(b_stack) -> None:
+    port = b_stack["port"]
+    prj = b_stack["prj"]
+    for upstream, expected in ((201, 201), (409, 409), (422, 422), (404, 404),
+                               (401, 502), (403, 502), (500, 502), (418, 502)):
+        prj.responses[("GET", "/v1/forge")] = (upstream, {"error": "e", "secret": "s"})
+        status, payload, _ = request(port, "GET", "/v1/forge", headers=h())
+        assert status == expected, upstream
+        if expected == 502:
+            assert "secret" not in payload
+    prj.responses[("GET", "/v1/forge")] = (200, b"not json")
+    status, payload, _ = request(port, "GET", "/v1/forge", headers=h())
+    assert (status, payload["error"]) == (502, "projects_bad_response")
+
+
+def test_bound_run_gets_the_head_from_the_project_service(b_stack) -> None:
+    port = b_stack["port"]
+    fake_runner, prj = b_stack["runner"], b_stack["prj"]
+    fake_runner.responses[("POST", "/v1/runs")] = (202, {"run_id": "run-0123456789ab"})
+    body = {"exercise_id": "priya-review", "subject_revision": "r", "mode": "rehearsal",
+            "project_id": PRJ, "project_revision": SHA}
+    prj.responses[("GET", f"/v1/projects/{PRJ}")] = (200, {"project_id": PRJ,
+                                                          "head_revision": "b" * 40})
+    spoof = h("key-head-00001")
+    spoof["X-Studio-Project-Head"] = SHA  # never trusted from the browser
+    assert request(port, "POST", "/v1/runs", headers=spoof, body=body)[0] == 202
+    call = fake_runner.calls[-1]
+    assert call["headers"]["X-Studio-Project-Head"] == "b" * 40
+    assert prj.calls[-1]["path"] == f"/v1/projects/{PRJ}"
+    prj.responses[("GET", f"/v1/projects/{PRJ}")] = (404, {"error": "unknown_project"})
+    request(port, "POST", "/v1/runs", headers=h("key-head-00002"), body=body)
+    assert fake_runner.calls[-1]["headers"]["X-Studio-Project-Head"] == "unknown"
+    prj.responses[("GET", f"/v1/projects/{PRJ}")] = (500, {})
+    request(port, "POST", "/v1/runs", headers=h("key-head-00003"), body=body)
+    assert "X-Studio-Project-Head" not in fake_runner.calls[-1]["headers"]
+    # Unbound runs never consult the project service.
+    calls = len(prj.calls)
+    request(port, "POST", "/v1/runs", headers=h("key-head-00004"),
+            body={"exercise_id": "priya-review", "subject_revision": "r", "mode": "rehearsal"})
+    assert len(prj.calls) == calls
+    assert "X-Studio-Project-Head" not in fake_runner.calls[-1]["headers"]
+
+
+# ---- project export: the one binary response (application/zip) --------------------------------
+
+def _raw_post(port: int, path: str, key: str) -> tuple[int, bytes, dict[str, str]]:
+    import http.client
+    from contextlib import closing
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=30)) as conn:
+        conn.request("POST", path, body=b"{}", headers=h(key))
+        resp = conn.getresponse()
+        return resp.status, resp.read(), dict(resp.getheaders())
+
+
+def test_export_zip_is_relayed_as_bytes_with_a_route_derived_filename(b_stack) -> None:
+    data = b"PK" + bytes(range(256)) * 8
+    b_stack["prj"].responses[("POST", f"/v1/projects/{PRJ}/export")] = (
+        200, data, "application/zip")
+    status, body, headers = _raw_post(b_stack["port"], f"/v1/projects/{PRJ}/export", "key-exp-1")
+    assert status == 200 and body == data
+    assert headers["Content-Type"] == "application/zip"
+    assert headers["Content-Disposition"] == f'attachment; filename="{PRJ}.zip"'
+    assert headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_export_error_stays_json(b_stack) -> None:
+    b_stack["prj"].responses[("POST", f"/v1/projects/{PRJ}/export")] = (
+        404, {"error": "project_not_found"})
+    status, payload, _ = request(b_stack["port"], "POST", f"/v1/projects/{PRJ}/export",
+                                 headers=h("key-exp-2"), body="{}")
+    assert (status, payload) == (404, {"error": "project_not_found"})
+
+
+def test_zip_is_relayed_only_on_the_export_route(b_stack) -> None:
+    b_stack["prj"].responses[("POST", f"/v1/projects/{PRJ}/delete")] = (
+        200, b"PKzip", "application/zip")
+    status, payload, _ = request(b_stack["port"], "POST", f"/v1/projects/{PRJ}/delete",
+                                 headers=h("key-exp-3"), body="{}")
+    assert (status, payload) == (502, {"error": "projects_bad_response"})
+
+
+def test_oversize_export_is_refused(b_stack) -> None:
+    big = b"PK" + b"x" * (control_sidecar.MAX_EXPORT_RESPONSE_BYTES + 1)
+    b_stack["prj"].responses[("POST", f"/v1/projects/{PRJ}/export")] = (
+        200, big, "application/zip")
+    status, payload, _ = request(b_stack["port"], "POST", f"/v1/projects/{PRJ}/export",
+                                 headers=h("key-exp-4"), body="{}")
+    assert (status, payload["error"]) == (502, "projects_response_too_large")
+
+
+def test_readiness_probes_the_slice_b_upstreams(b_stack) -> None:
+    before = (len(b_stack["prj"].calls), len(b_stack["evl"].calls))
+    status, payload, _ = request(b_stack["port"], "GET", "/v1/readiness", headers=h())
+    assert status == 200
+    assert len(b_stack["prj"].calls) > before[0] and len(b_stack["evl"].calls) > before[1]
+    assert {"forge", "ide", "preview", "evaluation"} <= set(payload.get("areas", payload))
+
+
+def test_starters_bare_list_is_relayed(b_stack) -> None:
+    # contracts §10: GET starters answers a bare array.
+    starters = [{"starter_id": "review-panel", "starter_commit": "b" * 40}]
+    b_stack["prj"].responses[("GET", "/v1/starters")] = (200, starters)
+    status, payload, _ = request(b_stack["port"], "GET", "/v1/starters", headers=h())
+    assert (status, payload) == (200, starters)
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/v1/projects", [{"project_id": PRJ}]),       # list only where the contract says so
+    ("/v1/starters", ["not-an-object"]),
+    ("/v1/starters", 42),
+])
+def test_unexpected_json_shapes_are_bad_responses(b_stack, path, body) -> None:
+    b_stack["prj"].responses[("GET", path)] = (200, body)
+    status, payload, _ = request(b_stack["port"], "GET", path, headers=h())
+    assert (status, payload) == (502, {"error": "projects_bad_response"})

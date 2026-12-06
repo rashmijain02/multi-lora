@@ -1,4 +1,4 @@
-"""Shared session fixture and phase selection for the slice-A acceptance test.
+"""Shared session fixture and phase selection for the slice-A and slice-B acceptance tests.
 
 The test is one ordered module. Host-side actions (failure injection, killing the runner,
 stop/start) happen between separate pytest invocations, so each test carries a phase marker
@@ -15,7 +15,10 @@ import time
 import helpers as h
 import pytest
 
-PHASES = ("main", "failure", "interrupt-start", "interrupt-check", "persistence")
+PHASES = ("main", "failure", "interrupt-start", "interrupt-check", "persistence",
+          # slice B (test_slice_b.py; order and host steps in run_acceptance.py)
+          "b-main", "b-invalid", "b-persistence", "b-tamper", "b-stop", "b-lifecycle",
+          "b-degraded", "b-final")
 
 
 def pytest_configure(config):
@@ -62,8 +65,8 @@ class Studio:
         self.context = self._browser.new_context(
             base_url=self.cfg.base_url, viewport={"width": width, "height": height},
             color_scheme=scheme, reduced_motion="reduce")
-        self.context.grant_permissions(["clipboard-read", "clipboard-write"],
-                                       origin=self.cfg.base_url)
+        for origin in (self.cfg.base_url, self.cfg.ide_url):  # IDE origin: slice-B paste
+            self.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
         self.log.attach(self.context)
         if self.api.cookie:
             self.context.add_cookies(self.api.cookies_for_browser())
@@ -81,6 +84,43 @@ class Studio:
 
     def save(self):
         h.save_state(self.cfg, self.state)
+
+
+FAILURE_DOM_JS = """() => {
+  const sel = s => Array.from(document.querySelectorAll(s));
+  const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  return {url: location.href, title: document.title,
+          active: document.activeElement ? (document.activeElement.getAttribute('data-testid')
+                  || document.activeElement.tagName) : null,
+          testids: sel('[data-testid]').filter(vis).map(e => e.getAttribute('data-testid'))
+                   .slice(0, 200),
+          dialogs: sel('[role=dialog], .monaco-dialog-box, .quick-input-widget').filter(vis)
+                   .map(e => (e.innerText || '').slice(0, 200)),
+          editors: sel('.monaco-editor').length,
+          tabs: sel('.tabs-container .tab').map(e => e.innerText.slice(0, 80))};
+}"""
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """On a failed test, save evidence (screenshot of the Studio page and a DOM summary of the
+    page and of every frame) to <results>/failures/. Evidence only; it changes no outcome."""
+    report = yield
+    if report.when == "call" and report.failed:
+        studio = item.funcargs.get("studio")
+        page = getattr(studio, "page", None)
+        if page is not None:
+            with contextlib.suppress(Exception):
+                out = studio.cfg.results_dir / "failures"
+                out.mkdir(parents=True, exist_ok=True)
+                name = f"{studio.cfg.phase}-{item.name}"
+                page.screenshot(path=str(out / f"{name}.png"), full_page=True)
+                frames = []
+                for frame in page.frames:
+                    with contextlib.suppress(Exception):
+                        frames.append(frame.evaluate(FAILURE_DOM_JS))
+                (out / f"{name}.json").write_text(json.dumps(frames, indent=1), encoding="utf-8")
+    return report
 
 
 @pytest.fixture(scope="session")
