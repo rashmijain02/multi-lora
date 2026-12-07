@@ -262,12 +262,16 @@ yet, so no accuracy claim is made here.
 
 A deliberately basic first reply prompt, as a baseline next to the default `plan_write`
 program. Program `replyops.triage_reply` 1.0.0 (`replyops/triage_reply.py`) makes **one LM
-call** whose single user message is the prompt file
-`workshops/prompt-evolution-lab/prompts/triage_reply_v1.md` (its leading comment block is not
-sent) filled with the two enum lists and the point-in-time thread: the target message and the
+call** whose single user message is the body of the prompt skill
+`workshops/prompt-evolution-lab/prompts/replyops-triage-reply/SKILL.md` (version 2.0.0; its
+YAML frontmatter is not sent; mapped through `prompts/programs.json`, see
+[PROMPTS.md](PROMPTS.md)) filled with the two enum lists and the point-in-time thread: the
+target message and the
 earlier messages of its thread (sent time, direction, from, subject, body), nothing after the
 cutoff. The instructions are in the user message because Copilot-backed LiteLLM models drop
 the system message. No label, spec, reference or later message is ever part of the prompt.
+Version 1 (`prompts/archive/triage_reply_v1.md`, no longer loaded) produced the first 20
+helpdesk drafts; their writer records keep its file name and digest.
 
 The model must answer with **strict JSON and nothing else**:
 

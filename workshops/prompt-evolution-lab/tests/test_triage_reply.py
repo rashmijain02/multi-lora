@@ -51,30 +51,38 @@ def triage_draft(ws, store, dataset, lm=None, **kwargs):
 
 # ---- prompt file and program digest ------------------------------------------------------
 def test_prompt_file_digest_is_bound_into_program_digest(tmp_path, monkeypatch):
-    shipped = triage_reply.PROMPT_PATH.read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert shipped.startswith("<!-- SPDX-License-Identifier: MIT -->")
+    from test_prompts import copy_prompts
+
+    skill = copy_prompts(tmp_path, monkeypatch) / "replyops-triage-reply" / "SKILL.md"
+    shipped = skill.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert shipped.startswith("---\nname: replyops-triage-reply\n")
     base_prompt, base_program = triage_reply.prompt_digest(), triage_reply.program_digest()
-    crlf = tmp_path / "crlf.md"
-    crlf.write_bytes(shipped.replace("\n", "\r\n").encode("utf-8"))
-    monkeypatch.setattr(triage_reply, "PROMPT_PATH", crlf)
+    skill.write_bytes(shipped.replace("\n", "\r\n").encode("utf-8"))
     assert triage_reply.program_digest() == base_program  # line endings do not matter
-    edited = tmp_path / "edited.md"
-    edited.write_text(shipped.replace("one JSON object", "a JSON object"), encoding="utf-8")
-    monkeypatch.setattr(triage_reply, "PROMPT_PATH", edited)
+    skill.write_bytes(shipped.replace("one JSON object", "a JSON object").encode("utf-8"))
     assert triage_reply.prompt_digest() != base_prompt
     assert triage_reply.program_digest() != base_program
-    monkeypatch.setattr(triage_reply, "PROMPT_PATH", tmp_path / "missing.md")
+    skill.unlink()
     assert code_of(triage_reply.program_digest) == "PROGRAM_PROMPT_MISSING"
 
 
-def test_prompt_template_strips_comments_and_names_the_contract():
+def test_prompt_template_is_the_skill_body_and_names_the_contract():
     template = triage_reply.prompt_template()
-    assert "<!--" not in template and "SPDX" not in template
-    assert template.startswith("You are a customer support agent.")
+    assert not template.startswith("---") and "name: replyops-triage-reply" not in template
+    assert template.startswith("# Triage and Reply to a Support Email")
     for placeholder in ("{{PRIORITIES}}", "{{TAGS}}", "{{EMAIL}}"):
         assert template.count(placeholder) == 1
     assert triage_reply.TAGS == tuple(helpdesk.QUEUES) and len(triage_reply.TAGS) == 10
     assert triage_reply.PRIORITIES == ("low", "medium", "high")
+
+
+def test_a_template_without_its_placeholders_is_refused(tmp_path, monkeypatch):
+    from test_prompts import copy_prompts
+
+    skill = copy_prompts(tmp_path, monkeypatch) / "replyops-triage-reply" / "SKILL.md"
+    skill.write_text(skill.read_text(encoding="utf-8").replace("{{EMAIL}}", "the thread"),
+                     encoding="utf-8")
+    assert code_of(triage_reply.prompt_template) == "PROMPT_CONFIG_INVALID"
 
 
 # ---- strict JSON contract ----------------------------------------------------------------
@@ -130,7 +138,8 @@ def test_prompt_is_one_user_message_point_in_time_without_labels(ws, store):
     snapshot = drafting.resolve_draft_source(ws, DEMO, dataset).snapshot
     context = build_context(snapshot, THREAD_ROOT, TARGET)
     assert prompt == triage_reply.build_prompt(context)
-    assert prompt.startswith("You are a customer support agent.")
+    assert prompt.startswith("# Triage and Reply to a Support Email\n\nYou are a customer "
+                             "support agent.")
     assert "Any update?" in prompt and "Delivery window" in prompt  # target and thread
     assert FUTURE_BODY not in prompt and FUTURE not in prompt  # nothing after the cutoff
     for hidden in ("ticket_type", "technical_support", "queue:", "labels", "reference"):
@@ -177,6 +186,24 @@ def test_sidecar_job_detail_shows_the_labels(ws, store, home, tmp_path):
     labels = {k: drafted["draft"]["writer"][k] for k in ("priority", "tag")}
     assert detail["triage"] == labels
     assert {k: listed[drafted["job_id"]]["draft"]["writer"][k] for k in labels} == labels
+    assert listed[drafted["job_id"]]["lm"] == "fake"
+
+
+def test_triage_evaluation_scores_each_model_separately(ws, store, home, tmp_path):
+    dataset = real_import(ws)
+    triage_draft(ws, store, dataset)
+    other = triage_reply.FakeTriageLM()
+    other.lm_id = "litellm/other-model"  # a second model creates its own job for the ticket
+    triage_draft(ws, store, dataset, other)
+    config = sidecar.SidecarConfig(profile="ro-demo", home=home.resolve(),
+                                   token_file=tmp_path / "t", principal="alice",
+                                   state_db=tmp_path / "state.db")
+    with sidecar._DataScope(config) as data:
+        result = data.triage_evaluation()
+    assert result["total_triage_jobs"] == 2
+    assert [(m["lm"], m["jobs"]) for m in result["by_model"]] == [
+        ("fake", 1), ("litellm/other-model", 1)]
+    assert {r["lm"] for r in result["rows"]} == {"fake", "litellm/other-model"}
 
 
 def test_invalid_output_saves_no_draft(ws, store):

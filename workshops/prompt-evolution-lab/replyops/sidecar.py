@@ -1,26 +1,27 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 ReplyOps contributors
-"""Read-only ReplyOps sidecar for the Hermes WebUI "ReplyOps" extension (Phase 5).
+"""Read side of the ReplyOps API (:mod:`replyops.api`): the data layer of every ``read``
+operation, used by the WebUI "ReplyOps" extension and every other API client.
 
-The WebUI extension cannot add backend routes, so its data comes from this small loopback
-service (the same pattern as the Workshop 5 PersonaDesk sidecar). WebUI's same-origin proxy
-forwards ``/api/extensions/replyops/sidecar/<path>`` to it and adds the
-``X-Hermes-Sidecar-Token`` header (``proxy_auth: token-v1``).
+The HTTP transport lives in :mod:`replyops.api`; :func:`make_server` and :func:`main`
+(console script ``replyops-sidecar``) start it. WebUI's same-origin proxy forwards
+``/api/extensions/replyops/sidecar/<path>`` to it and adds the ``X-Hermes-Sidecar-Token``
+header (``proxy_auth: token-v1``).
 
-Rules this service enforces:
+Rules the read side enforces:
 
-* It binds to ``127.0.0.1`` only (any other host is refused before a socket is opened) and
-  answers ``GET`` only; every other method gets 405 and nothing is ever written.
+* The server binds to ``127.0.0.1`` only (any other host is refused before a socket is
+  opened). Without the ``draft`` scope it answers ``GET`` only; every other method gets 405.
 * Every route except ``/health`` needs the token-v1 secret: 503 while the token file does not
   exist, 401 when the header is missing or wrong. The file is re-read per request so WebUI
   can rotate it.
-* One sidecar serves one ReplyOps account, bound from ``--profile`` through the registry's
+* One server serves one ReplyOps account, bound from ``--profile`` through the registry's
   *pinned* account configuration; the OS user running it must be one of that account's pinned
   operators (403 otherwise), as for every ``replyops`` command.
-* The registry (``registry.db``) and the PersonaDesk job ledger are opened read-only
-  (``file:...?mode=ro`` plus ``PRAGMA query_only``). :class:`ReadOnlyWorkspace` reuses the
-  registry's public read helpers but never migrates, pins, audits or creates the handle key;
-  release files are read only when the account's release folder already exists.
+* Read operations open the registry (``registry.db``) and the PersonaDesk job ledger
+  read-only (``file:...?mode=ro`` plus ``PRAGMA query_only``). :class:`ReadOnlyWorkspace`
+  reuses the registry's public read helpers but never migrates, pins, audits or creates the
+  handle key; release files are read only when the account's release folder already exists.
 
 What it shows (metadata unless stated):
 
@@ -40,30 +41,27 @@ What it shows (metadata unless stated):
 * audit: the content-free registry audit trail.
 
 Sealed-test cases and hidden reference replies are never read; private keys, the handle key,
-lineage files and correction texts are never opened. Drafting, reviews and every other change
-stay on the ``replyops`` CLI. Nothing is ever sent.
+lineage files and correction texts are never opened. Drafting runs are the API's ``draft``
+scope (:mod:`replyops.runner`); reviews and every other change stay on the ``replyops`` CLI.
+Nothing is ever sent.
 
 Run (from ``workshops/prompt-evolution-lab``)::
 
     uv run replyops-sidecar --profile ro-demo [--home <replyops-home>] [--state-db <ledger>]
+        [--scope draft --model fake --model litellm/<model>]
 """
 
 from __future__ import annotations
 
 import argparse
-import hmac
 import json
 import os
 import re
 import sqlite3
-import sys
-from collections.abc import Callable
 from dataclasses import dataclass
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from .accounts import Account, accounts_from_raw, authorize_operator, operators_from_raw
 from .errors import ReplyOpsError
@@ -436,6 +434,8 @@ class ReplyOpsData:
             writer = (receipt.get("draft") or {}).get("writer") or {}
             receipt["triage"] = ({k: writer.get(k) for k in ("priority", "tag")}
                                  if "priority" in writer else None)
+            receipt["lm"] = writer.get("lm")
+            receipt["program"] = writer.get("program")
             receipt["target_preview"] = self._target_preview(job)
             out.append(receipt)
         return out
@@ -852,14 +852,30 @@ class ReplyOpsData:
             rows.append({
                 "job_id": job["job_id"], "target_message_id": target,
                 "subject": preview["subject"] if preview else None,
+                "lm": writer.get("lm"),
                 "predicted_priority": pred_p, "gold_priority": gold_p,
                 "priority_correct": p_match,
                 "predicted_tag": pred_t, "gold_tag": gold_t, "tag_correct": t_match,
             })
+        by_model: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            entry = by_model.setdefault(str(row["lm"]), {"lm": row["lm"], "jobs": 0,
+                                                         "labeled": 0, "p_ok": 0, "t_ok": 0})
+            entry["jobs"] += 1
+            if row["priority_correct"] is not None and row["tag_correct"] is not None:
+                entry["labeled"] += 1
+                entry["p_ok"] += int(row["priority_correct"])
+                entry["t_ok"] += int(row["tag_correct"])
+        models = [{"lm": e["lm"], "jobs": e["jobs"], "labeled_jobs": e["labeled"],
+                   "priority_accuracy": round(e["p_ok"] / e["labeled"], 4) if e["labeled"]
+                   else None,
+                   "tag_accuracy": round(e["t_ok"] / e["labeled"], 4) if e["labeled"] else None}
+                  for e in sorted(by_model.values(), key=lambda e: str(e["lm"]))]
         return {
             "labels_configured": self.config.labels_file is not None,
             "labels_loaded": labels is not None,
             "total_triage_jobs": len(rows), "labeled_jobs": labeled,
+            "by_model": models,
             "priority_accuracy": round(p_ok / labeled, 4) if labeled else None,
             "tag_accuracy": round(t_ok / labeled, 4) if labeled else None,
             "priority_confusion": [
@@ -980,132 +996,7 @@ def approval_state(job: dict[str, Any], receipt: dict[str, Any],
     return str(job["status"]).upper()
 
 
-# ---- HTTP ----------------------------------------------------------------------------------
-Route = Callable[[ReplyOpsData], Any]
-ROUTES: dict[str, tuple[str, Route]] = {
-    "/v1/overview": ("overview", ReplyOpsData.overview),
-    "/v1/imports": ("imports", ReplyOpsData.imports),
-    "/v1/jobs": ("jobs", ReplyOpsData.jobs),
-    "/v1/triage": ("triage", ReplyOpsData.triage_evaluation),
-    "/v1/corrections": ("corrections", ReplyOpsData.corrections),
-    "/v1/learning/conversions": ("conversions", ReplyOpsData.conversions),
-    "/v1/learning/snapshots": ("snapshots", ReplyOpsData.snapshots),
-    "/v1/learning/splits": ("splits", ReplyOpsData.splits),
-    "/v1/learning/replays": ("replays", ReplyOpsData.replays),
-    "/v1/learning/optimizations": ("optimizations", ReplyOpsData.optimizations),
-    "/v1/learning/evaluations": ("evaluations", ReplyOpsData.evaluations),
-    "/v1/learning/releases": ("releases", ReplyOpsData.releases),
-    "/v1/audit": ("audit", ReplyOpsData.audit),
-}
-JOB_ROUTE = re.compile(r"^/v1/jobs/([^/]+)(/context)?$")
-IMPORT_MESSAGES_ROUTE = re.compile(r"^/v1/imports/([^/]+)/messages$")
-SNAPSHOT_MESSAGES_ROUTE = re.compile(r"^/v1/learning/snapshots/([^/]+)/messages$")
-REPLAY_DETAIL_ROUTE = re.compile(r"^/v1/learning/replays/([^/]+)$")
-CONVERSION_DETAIL_ROUTE = re.compile(r"^/v1/learning/conversions/([^/]+)$")
-
-
-class SidecarHandler(BaseHTTPRequestHandler):
-    server_version = "ReplyOpsSidecar/1"
-    sys_version = ""
-    config: SidecarConfig  # set by make_server
-
-    def log_message(self, fmt: str, *args: Any) -> None:
-        if os.environ.get(VERBOSE_ENV):  # request line and status only, never bodies
-            super().log_message(fmt, *args)
-
-    def _send(self, status: int, payload: dict[str, Any],
-              extra: dict[str, str] | None = None) -> None:
-        body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        for key, value in {**SECURITY_HEADERS, **(extra or {})}.items():
-            self.send_header(key, value)
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
-
-    def _reject_method(self) -> None:
-        self._send(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "read-only sidecar: GET only"},
-                   {"Allow": "GET"})
-
-    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = _reject_method
-    do_TRACE = do_CONNECT = _reject_method
-
-    def _authorised(self) -> bool:
-        try:
-            expected = self.config.token_file.read_text(encoding="utf-8").strip()
-        except OSError:  # absent, unreadable, or not a file
-            self._send(HTTPStatus.SERVICE_UNAVAILABLE,
-                       {"error": "sidecar token not provisioned; grant proxy consent for "
-                                 "'replyops' in WebUI Settings -> Extensions"})
-            return False
-        supplied = self.headers.get(TOKEN_HEADER, "")
-        if not TOKEN_RE.match(expected) or not hmac.compare_digest(
-                supplied.encode("utf-8"), expected.encode("utf-8")):
-            self._send(HTTPStatus.UNAUTHORIZED, {"error": "missing or invalid sidecar token"})
-            return False
-        return True
-
-    def do_GET(self) -> None:  # noqa: N802 (http.server naming)
-        url = urlsplit(self.path)
-        if url.path == "/health":
-            # WebUI's Settings -> Extensions monitor probes /health from the browser
-            # (cross-origin). Only this data-free route allows that.
-            self._send(HTTPStatus.OK, {"ok": True, "extension": EXTENSION_ID},
-                       {"Access-Control-Allow-Origin": "*"})
-            return
-        if not self._authorised():
-            return
-        try:
-            status, payload = self._dispatch(url.path)
-        except NotFound as exc:
-            status, payload = HTTPStatus.NOT_FOUND, {"error": str(exc)}
-        except Unavailable as exc:
-            status, payload = HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
-        except OperatorDenied:
-            status, payload = HTTPStatus.FORBIDDEN, {
-                "error": "the OS user running the sidecar is not a pinned operator of this "
-                         "account"}
-        except ReplyOpsError as exc:  # an unexpected refusal: code only, never content
-            status, payload = HTTPStatus.CONFLICT, {"error": exc.code}
-        except sqlite3.Error:
-            status, payload = HTTPStatus.SERVICE_UNAVAILABLE, {"error": "registry busy or "
-                                                                        "unreadable; retry"}
-        except Exception:  # noqa: BLE001 - never drop the connection or print a traceback
-            status, payload = HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"}
-        self._send(status, payload)
-
-    def _dispatch(self, path: str) -> tuple[int, dict[str, Any]]:
-        job_match = JOB_ROUTE.match(path)
-        imp_match = IMPORT_MESSAGES_ROUTE.match(path)
-        snap_match = SNAPSHOT_MESSAGES_ROUTE.match(path)
-        rpl_match = REPLAY_DETAIL_ROUTE.match(path)
-        conv_match = CONVERSION_DETAIL_ROUTE.match(path)
-        if path not in ROUTES and not (job_match or imp_match or snap_match or rpl_match
-                                       or conv_match):
-            return HTTPStatus.NOT_FOUND, {"error": "unknown route"}
-        with self._data() as data:
-            base = {"account_id": data.account_id, "read_only": True}
-            if job_match:
-                job_id, context = job_match.groups()
-                result = data.job_context(job_id) if context else data.job_detail(job_id)
-                return HTTPStatus.OK, {**base, **result}
-            if imp_match:
-                return HTTPStatus.OK, {**base, **data.import_messages(imp_match.group(1))}
-            if snap_match:
-                return HTTPStatus.OK, {**base, **data.snapshot_messages(snap_match.group(1))}
-            if rpl_match:
-                return HTTPStatus.OK, {**base, **data.replay_detail(rpl_match.group(1))}
-            if conv_match:
-                return HTTPStatus.OK, {**base, **data.conversion_detail(conv_match.group(1))}
-            key, route = ROUTES[path]
-            return HTTPStatus.OK, {**base, key: route(data)}
-
-    def _data(self) -> _DataScope:
-        return _DataScope(self.config)
-
-
+# ---- data scope (one request's read-only connections) ---------------------------------
 class _DataScope:
     """Opens the read-only registry and ledger for one request and closes them after."""
 
@@ -1153,20 +1044,26 @@ class _DataScope:
 
 def make_server(config: SidecarConfig, port: int = DEFAULT_PORT,
                 host: str = LOOPBACK) -> ThreadingHTTPServer:
-    """A threading HTTP server on ``127.0.0.1`` only (anything else is refused)."""
-    if host != LOOPBACK:
-        raise ValueError(f"The ReplyOps sidecar binds to {LOOPBACK} only.")
-    handler = type("BoundReplyOpsHandler", (SidecarHandler,), {"config": config})
-    return ThreadingHTTPServer((LOOPBACK, port), handler)
+    """The read-only ReplyOps API (scope ``read``) on ``127.0.0.1`` only."""
+    from .api import ApiConfig
+    from .api import make_server as api_server
+
+    return api_server(ApiConfig(
+        profile=config.profile, home=config.home, token_file=config.token_file,
+        principal=config.principal, state_db=config.state_db,
+        labels_file=config.labels_file), port, host)
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .accounts import require_id
-    from .identity import os_principal
+    """``replyops-sidecar``: the ReplyOps API server (read scope unless ``--scope draft``).
+
+    Same as ``replyops serve`` / ``hermes replyops serve``."""
+    from .api import add_serve_arguments, run_serve
 
     parser = argparse.ArgumentParser(
         prog="replyops-sidecar",
-        description="Read-only ReplyOps sidecar for the Hermes WebUI ReplyOps extension")
+        description="ReplyOps API server for the Hermes WebUI ReplyOps extension and other "
+                    "local clients")
     parser.add_argument("--profile", default=os.environ.get("REPLYOPS_SIDECAR_PROFILE"),
                         required=not os.environ.get("REPLYOPS_SIDECAR_PROFILE"),
                         help="Account profile (as in replyops --profile / hermes -p)")
@@ -1174,31 +1071,11 @@ def main(argv: list[str] | None = None) -> int:
                                        "lab's artifacts/replyops)")
     parser.add_argument("--state-db", default=os.environ.get("PERSONADESK_STATE_DB"),
                         help="Job ledger SQLite (default: <home>/state/<profile>.db)")
-    parser.add_argument("--labels", help="Optional labels.json for the read-only triage "
-                                         "evaluation view (never reaches any prompt)")
-    parser.add_argument("--host", default=LOOPBACK, help="Must be 127.0.0.1")
-    parser.add_argument("--port", type=int,
-                        default=int(os.environ.get("REPLYOPS_SIDECAR_PORT", DEFAULT_PORT)))
+    add_serve_arguments(parser)
     args = parser.parse_args(argv)
-    if args.host != LOOPBACK:
-        print(f"Refused: the ReplyOps sidecar binds to {LOOPBACK} only.", file=sys.stderr)
-        return 2
-    config = SidecarConfig(
-        profile=require_id(args.profile, "profile"),
-        home=(Path(args.home).expanduser() if args.home else default_home()).resolve(),
-        state_db=Path(args.state_db).expanduser().resolve() if args.state_db else None,
-        labels_file=Path(args.labels).expanduser().resolve() if args.labels else None,
-        token_file=resolve_token_file(), principal=os_principal())
-    server = make_server(config, args.port, args.host)
-    print(f"ReplyOps sidecar for profile {config.profile} on http://{LOOPBACK}:{args.port}"
-          " (read-only; token-v1)", file=sys.stderr)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    return 0
+    home = (Path(args.home).expanduser() if args.home else default_home()).resolve()
+    state_db = Path(args.state_db).expanduser().resolve() if args.state_db else None
+    return run_serve(args, profile=args.profile, home=home, state_db=state_db)
 
 
 if __name__ == "__main__":

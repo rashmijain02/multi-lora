@@ -406,7 +406,7 @@ def test_default_home_does_not_create_anything(tmp_path):
 def test_an_unexpected_error_is_a_content_free_500(server, monkeypatch):
     def boom(self):
         raise ValueError("private detail that must not leak")
-    monkeypatch.setitem(sidecar.ROUTES, "/v1/imports", ("imports", boom))
+    monkeypatch.setattr(sidecar.ReplyOpsData, "imports", boom)
     status, body, _, raw = call(server[0], "/v1/imports")
     assert status == 500 and body == {"error": "internal error"}
     assert b"private detail" not in raw

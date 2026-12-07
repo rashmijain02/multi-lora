@@ -39,7 +39,15 @@
     },
     {
       "path": "WORKBENCH.md",
-      "title": "Phase 5: read-only ReplyOps panels in Hermes WebUI"
+      "title": "Phase 5: ReplyOps panels in Hermes WebUI"
+    },
+    {
+      "path": "API.md",
+      "title": "ReplyOps API: one interface for the WebUI, the CLI and other systems"
+    },
+    {
+      "path": "PROMPTS.md",
+      "title": "ReplyOps prompts: Hermes-style skill files read through config"
     },
     {
       "path": "evidence/phase-0.md",
@@ -184,14 +192,14 @@
       "kind": "check",
       "label": "Read-only sidecar tests (loopback, token, GET only, no-store, read-only registry)",
       "cwd": "workshops/prompt-evolution-lab",
-      "run": "uv run pytest tests/test_sidecar.py -q"
+      "run": "uv run pytest tests/test_sidecar.py tests/test_api.py -q"
     },
     {
       "kind": "try",
-      "label": "Read-only ReplyOps sidecar for the WebUI panel",
+      "label": "ReplyOps API server for the WebUI panel (read scope)",
       "cwd": "workshops/prompt-evolution-lab",
       "run": "uv run replyops-sidecar --profile ro-demo",
-      "note": "127.0.0.1:8767 only, GET only, token-v1 from WebUI. Add --home <replyops-home> (or set REPLYOPS_HOME) for your own registry and --state-db if the job ledger is not <home>/state/<profile>.db. Set HERMES_WEBUI_STATE_DIR to the WebUI state folder so it finds the proxy token. See WORKBENCH.md."
+      "note": "127.0.0.1:8767 only, token-v1 from WebUI; GET only unless --scope draft --model <m> enables drafting runs (see API.md). Add --home <replyops-home> (or set REPLYOPS_HOME) for your own registry and --state-db if the job ledger is not <home>/state/<profile>.db. Set HERMES_WEBUI_STATE_DIR to the WebUI state folder so it finds the proxy token. See WORKBENCH.md."
     },
     {
       "kind": "try",

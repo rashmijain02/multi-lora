@@ -2,7 +2,11 @@
 # Copyright (c) 2026 ReplyOps contributors
 """Two-stage typed DSPy drafting program and the offline fake LM (PROPOSAL.md section 3).
 
-``PlanReply`` -> ``WriteReply`` are separately named typed signatures. A deterministic
+``PlanReply`` -> ``WriteReply`` are separately named typed signatures. Code declares only their
+field names and types; the instructions, field descriptions and the ``user_profile``/``policy``
+inputs are prompt files (``prompts/replyops-plan-reply/SKILL.md``,
+``prompts/replyops-write-reply/SKILL.md``, ``prompts/references/``) read through
+``prompts/programs.json`` by :mod:`replyops.prompts`. A deterministic
 wrapper (:func:`run_program`) checks each stage before the next: schema, disposition, and that
 every cited context ID belongs to the point-in-time context. A failed check is an explicit
 ``ReplyOpsError``; nothing is silently repaired or regenerated.
@@ -45,13 +49,28 @@ FAKE_LM_VERSION = "1"
 DISPOSITIONS = ("draft", "clarify", "do_not_reply")
 CONTEXT_ID = re.compile(r"\bctx-\d+\b")
 
-USER_PROFILE = ("No approved personal style profile yet (Phase 2 default): be brief, polite, "
-                "and plain.")
-POLICY = (
-    "Use only the supplied context; cite context IDs (ctx-N) for every supported claim. "
-    "Do not invent dates, prices, payments, bookings, commitments, or authority; ask a "
-    "question or state that a fact is unconfirmed instead. Do not choose or add recipients. "
-    "The output is an unsent proposal for operator review, never a send instruction.")
+PROMPT_PROGRAM = "plan_write"  # the entry in prompts/programs.json
+
+
+def user_profile() -> str:
+    """The ``user_profile`` input, from ``prompts/references`` (never code)."""
+    from . import prompts
+
+    return prompts.reference(PROMPT_PROGRAM, "user_profile")
+
+
+def policy() -> str:
+    """The ``policy`` input, from ``prompts/references`` (never code)."""
+    from . import prompts
+
+    return prompts.reference(PROMPT_PROGRAM, "policy")
+
+
+def prompt_digest() -> str:
+    """Digest of every prompt file of this program (skills and references)."""
+    from . import prompts
+
+    return prompts.program_prompt_digest(PROMPT_PROGRAM)
 
 
 def load_dspy():
@@ -76,46 +95,37 @@ def components() -> dict[str, Any]:
     adapter returns the raw text, and :func:`run_program` parses it with strict ``json.loads``
     plus schema checks (no repair, no retry)."""
     dspy = load_dspy()
-    json_list = ("Only a single-line JSON array of strings, e.g. [\"a\", \"b\"] or []; "
-                 "no bullets, prose or code fences")
 
+    # The contract only: field names and types. Instructions and field descriptions are prompt
+    # text and come from the prompt skills (prompts/replyops-*-reply/SKILL.md).
     class PlanReply(dspy.Signature):
-        """Plan a reply to the target incoming message using only the supplied thread context
-        (everything up to the target message). Cite context IDs for supported claims; list
-        what is requested, what is unresolved, and the cautions the reply must respect."""
-
-        thread_context: str = dspy.InputField(desc="Thread up to the target, tagged [ctx-N]")
+        thread_context: str = dspy.InputField()
         user_profile: str = dspy.InputField()
         policy: str = dspy.InputField()
-        disposition: str = dspy.OutputField(desc="Only one bare word: draft, clarify or "
-                                            "do_not_reply. No other text; the plan is not the "
-                                            "reply")
-        requested_answers: str = dspy.OutputField(desc=json_list)
-        cited_evidence: str = dspy.OutputField(desc=json_list + " of ctx-N IDs supporting "
-                                               "the plan")
-        unresolved_questions: str = dspy.OutputField(desc=json_list)
-        cautions: str = dspy.OutputField(desc=json_list)
+        disposition: str = dspy.OutputField()
+        requested_answers: str = dspy.OutputField()
+        cited_evidence: str = dspy.OutputField()
+        unresolved_questions: str = dspy.OutputField()
+        cautions: str = dspy.OutputField()
 
     class WriteReply(dspy.Signature):
-        """Write the reply described by the plan, using only the cited evidence. Ask about
-        anything unresolved instead of inventing it."""
-
-        reply_plan: str = dspy.InputField(desc="JSON plan from PlanReply")
-        evidence: str = dspy.InputField(desc="Only the context entries cited by the plan")
+        reply_plan: str = dspy.InputField()
+        evidence: str = dspy.InputField()
         user_profile: str = dspy.InputField()
         policy: str = dspy.InputField()
         subject: str = dspy.OutputField()
         body: str = dspy.OutputField()
-        cited_evidence: str = dspy.OutputField(desc=json_list + " of ctx-N IDs the body "
-                                               "relies on")
-        unresolved: str = dspy.OutputField(desc=json_list)
-        reason_codes: str = dspy.OutputField(desc=json_list)
+        cited_evidence: str = dspy.OutputField()
+        unresolved: str = dspy.OutputField()
+        reason_codes: str = dspy.OutputField()
 
     class ReplyProgram(dspy.Module):
         def __init__(self):
             super().__init__()
-            self.plan = dspy.Predict(PlanReply)
-            self.write = dspy.Predict(WriteReply)
+            # Read on every construction (not cached), so a prompt edit applies to the next
+            # draft and always matches the prompt digest that draft records.
+            self.plan = dspy.Predict(skill_signature(PlanReply, "plan"))
+            self.write = dspy.Predict(skill_signature(WriteReply, "write"))
 
         def forward(self, context: DraftContext):
             """Plan, verify, write, verify (Phase 4: what GEPA evaluates). Raises on any failed
@@ -130,10 +140,25 @@ def components() -> dict[str, Any]:
 PREDICTORS = ("plan", "write")
 
 
+def skill_signature(signature: Any, component: str) -> Any:
+    """``signature`` with its instructions and field descriptions from the component's prompt
+    skill; the skill must describe exactly the signature's fields."""
+    from . import prompts
+
+    found = prompts.skill(PROMPT_PROGRAM, component)
+    described = prompts.check_fields(found, tuple(signature.input_fields),
+                                     tuple(signature.output_fields))
+    for name, desc in described.items():
+        if desc:
+            signature = signature.with_updated_fields(name, desc=desc)
+    return signature.with_instructions(found.body)
+
+
 def baseline_instructions() -> dict[str, str]:
-    """The shipped (default) instruction text of each predictor."""
-    program = components()["ReplyProgram"]()
-    return {name: pred.signature.instructions for name, pred in program.named_predictors()}
+    """The baseline instruction text of each predictor: the body of its prompt skill."""
+    from . import prompts
+
+    return {name: prompts.skill(PROMPT_PROGRAM, name).body for name in PREDICTORS}
 
 
 def build_program(instructions: dict[str, str] | None = None) -> Any:
@@ -337,8 +362,9 @@ def plan_and_write(program: Any, context: DraftContext) -> dict[str, Any]:
     :class:`ReplyOpsError`; nothing is repaired or retried."""
     allowed = set(context.context_ids())
     try:
-        plan = program.plan(thread_context=context.render(), user_profile=USER_PROFILE,
-                            policy=POLICY)
+        profile, rules = user_profile(), policy()
+        plan = program.plan(thread_context=context.render(), user_profile=profile,
+                            policy=rules)
         disposition = _disposition(plan.disposition)
         if disposition == "do_not_reply":
             raise ReplyOpsError("DISPOSITION_DO_NOT_REPLY",
@@ -355,7 +381,7 @@ def plan_and_write(program: Any, context: DraftContext) -> dict[str, Any]:
         }
         draft = program.write(reply_plan=json.dumps(plan_record, sort_keys=True),
                               evidence=context.render(plan_cited),
-                              user_profile=USER_PROFILE, policy=POLICY)
+                              user_profile=profile, policy=rules)
     except ReplyOpsError:
         raise
     except Exception as exc:  # parse/type failures from the adapter: no retry, no repair
@@ -393,7 +419,8 @@ def run_program(context: DraftContext, lm: Any, *,
         reason_codes=checked["reason_codes"],
         lm_calls=len(getattr(lm, "history", [])) - calls_before,
         writer={"backend": "replyops-dspy", "program": PROGRAM_ID,
-                "program_version": PROGRAM_VERSION, "lm": getattr(lm, "lm_id", "custom"),
+                "program_version": PROGRAM_VERSION, "prompt_digest": prompt_digest(),
+                "lm": getattr(lm, "lm_id", "custom"),
                 "lm_version": FAKE_LM_VERSION if getattr(lm, "lm_id", None) == FAKE_LM_ID
                 else None, "dspy": dspy.__version__, "network": lm_network(lm),
                 **({"lm_endpoint": lm.lm_endpoint} if isinstance(

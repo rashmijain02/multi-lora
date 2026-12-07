@@ -1,12 +1,14 @@
-# Phase 5: Read-only ReplyOps Panels in Hermes WebUI
+# Phase 5: ReplyOps Panels in Hermes WebUI
 
-**Status:** implemented offline. A read-only loopback sidecar
-(`workshops/prompt-evolution-lab/replyops/sidecar.py`, console script `replyops-sidecar`) and
-a **ReplyOps** extension in the Hermes WebUI fork (`external/hermes-webui/extensions/replyops/`,
-branch `replyops-panels`) show one ReplyOps account. Its gates are offline tests
-(`workshops/prompt-evolution-lab/tests/test_sidecar.py`); the panel was not exercised in a
-browser against a running WebUI for this phase. Scheduling, revocation/restart drills and any
-write interface from [HERMES_INTEGRATION.md](HERMES_INTEGRATION.md#4-phased-implementation-with-hard-exit-gates)
+**Status:** implemented and exercised in the Hermes WebUI. The panel is a client of the
+[ReplyOps API](API.md) (`workshops/prompt-evolution-lab/replyops/api.py`; served by
+`replyops serve`, `hermes replyops serve` or the console script `replyops-sidecar`) through a
+**ReplyOps** extension in the Hermes WebUI fork (`external/hermes-webui/extensions/replyops/`,
+branch `replyops-panels`) and shows one ReplyOps account. Its gates are offline tests
+(`workshops/prompt-evolution-lab/tests/test_sidecar.py`, `tests/test_api.py`). The panel is
+read-only unless the server runs with the `draft` scope, which adds **Start a new run** to
+Production drafting. Scheduling and revocation/restart drills from
+[HERMES_INTEGRATION.md](HERMES_INTEGRATION.md#4-phased-implementation-with-hard-exit-gates)
 Phase 5 remain design.
 
 Commands below start from the repository root unless a step says otherwise.
@@ -17,14 +19,17 @@ Commands below start from the repository root unless a step says otherwise.
 |---|---|---|
 | Overview | Account binding (profile, `fictional_demo`, `learning_consent`, number of owned addresses), counts per side, active program release | Pinned configuration and registry rows |
 | Imports | Metadata list (class, stage, source, record/duplicate counts, digests, blocking codes, snapshot integrity) plus an integrity-checked **Messages** view per import (threads and messages with from, to, cc, date, subject and full body; sealed-test imports are refused) | `service.dataset_view` and `/v1/imports/<id>/messages` (`drafter.resolve_draft_source`) |
-| Production drafting | Jobs list with target message preview (subject, sender, short body preview up to 140 chars — never post-cutoff messages or draft text), triage labels, mode, status, review state, revisions, source integrity; **job detail** shows the point-in-time input email thread and model output (priority, tag and reply body for `triage_reply`, or plan and reply body for `plan_write`) side by side, plus the revision timeline, hashes, receipts, reviews (`STALE_REVISION`) and correction metadata | PersonaDesk job ledger, `drafter.job_receipt`, and `/v1/jobs/<id>/context` (`context.build_context`, only after source re-verification) |
-| Triage eval | Predicted versus dataset priority and tag per `triage_reply` job, accuracy totals and per-label priority/tag confusion tables. Dataset labels come only from the optional sidecar flag `--labels <labels.json>` (`--replyops-labels` in `start_workspace.py`) and never reach any prompt | `/v1/triage` (ledger + optional read-only `--labels` JSON) |
+| Production drafting | **Start a new run** (only when the server has the `draft` scope): dataset, program, a model from the server's allowlist, and either the first N threads or one thread; progress, cancel and recent runs (API `runs.*`). Jobs list with target message preview (subject, sender, short body preview up to 140 chars — never post-cutoff messages or draft text), triage labels, model, mode, status, review state, revisions, source integrity; **job detail** shows the point-in-time input email thread and model output (priority, tag and reply body for `triage_reply`, or plan and reply body for `plan_write`) side by side, plus the revision timeline, hashes, receipts, reviews (`STALE_REVISION`) and correction metadata | PersonaDesk job ledger, `drafter.job_receipt`, `/v1/jobs/<id>/context` (`context.build_context`, only after source re-verification), `/v1/runs` (`drafting.draft_reply`) |
+| Triage eval | Predicted versus dataset priority and tag per `triage_reply` job, accuracy totals, **accuracy by model**, and per-label priority/tag confusion tables. Dataset labels come only from the optional server flag `--labels <labels.json>` (`--replyops-labels` in `start_workspace.py`) and never reach any prompt | `/v1/triage` (ledger + optional read-only `--labels` JSON) |
 | Learning (synthetic) | Conversions with gate codes/counts plus a per-case **Conversion view** (abstract enum spec, generated fictional thread, gate outcome/codes, and read-only real source thread for the owner's own real import in the same account; sealed-test conversions stay hidden); approved snapshots with a **Messages** view for non-sealed snapshots; source-family splits (opaque handles); replay summaries plus a per-case **Replay view** (draft, hidden reference, token F1 and prohibited claim codes for **development splits only** — train and validation; sealed-test references and drafts stay hidden); optimization jobs; evaluations (decision, gain, 95% CI, reasons; totals only, never per-case rows); program releases and history | Registry rows, digest-checked reports, `/v1/learning/snapshots/<id>/messages`, `/v1/learning/conversions/<id>`, `/v1/learning/replays/<id>` |
 | Audit | Content-free audit trail: time, actor, action, handle, outcome, code | `audit` table |
 
 Production drafts of your own real mail are labelled **production · real**; learning views are
-labelled synthetic. Every draft is labelled **not sent**. The panel has no approve, reject,
-revise, correct, promote or send controls: those stay on the `replyops` CLI. All email values
+labelled synthetic. Every draft is labelled **not sent**. The panel's only action is
+**Start a new run**: the browser never calls a model; the ReplyOps server runs the same drafting
+code as `replyops draft` with a server-side model allowlist (see [API.md](API.md)). It has no
+approve, reject, revise, correct, promote or send controls: those stay on the `replyops` CLI.
+All email values
 are rendered as plain text (`textContent` only, no `innerHTML` and no links built from mail
 content).
 
@@ -34,7 +39,8 @@ content).
 |---|---|
 | Binds to `127.0.0.1` only; any other host is refused before a socket opens | `test_non_loopback_bind_is_refused`, `test_binds_to_loopback_and_health_is_data_free` |
 | token-v1 header required on every data route (503 before consent, 401 when wrong, rotation picked up) | `test_token_is_required`, `test_absent_token_file_is_503_and_rotation_is_picked_up` |
-| `GET` only; `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `HEAD`, `TRACE` get 405 | `test_write_methods_are_refused` |
+| `GET` only without the `draft` scope; `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `HEAD`, `TRACE` get 405. With `--scope draft`, `POST` is accepted only for `runs.start` and `runs.cancel` | `test_write_methods_are_refused`, `test_read_only_server_refuses_runs` (`tests/test_api.py`) |
+| Runs: model allowlist, capped batch size, strict request fields, a pinned operator only, one run at a time, cancel between threads, the CLI's drafting path | `tests/test_api.py` |
 | `Cache-Control: no-store`, `nosniff` and a `default-src 'none'` CSP on every response | `test_every_response_is_no_store`, `test_html_payload_in_email_has_safe_headers_and_stays_data` |
 | Registry and ledger opened read-only (`mode=ro`, `query_only`); no data is written (SQLite may recreate a WAL ledger's `-wal`/`-shm` coordination files); no audit write, re-pin or handle-key read | `test_registry_and_ledger_are_opened_read_only`, `test_read_only_workspace_refuses_writes`, `test_missing_registry_is_503_and_nothing_is_created` |
 | Only a pinned operator of the account (the OS user running the sidecar) gets data | `test_operator_outside_the_pinned_allowlist_is_403` |
@@ -105,15 +111,21 @@ $env:HERMES_WEBUI_STATE_DIR = "<webui-state-dir>"
 uv run replyops-sidecar --profile <profile> --home <replyops-home>
 ```
 
+To enable **Start a new run**, add `--scope draft` and the models to allow (for example
+`--model fake --model litellm/claude-haiku-5.5`), or pass `--replyops-draft-model` (repeatable)
+to `start_workspace.py`. Hosted models also need `LITELLM_MASTER_KEY` in the server's
+environment; see [API.md](API.md#running-it).
+
 Opening the sidecar never migrates a registry: a registry from an older phase that the CLI
 has not opened since is shown as it is, and one that was never created gives 503.
 
 ## Limits
 
-- Offline evidence only: the panel's JavaScript was syntax-checked and its manifest validated
-  with the fork's loader; it was not driven in a browser here.
-- One account per sidecar process; the panel shows at most 200 rows per list and the latest
-  200 audit entries.
+- Exercised in the Hermes WebUI against a running server (tabs, run form, model allowlist,
+  missing-key warning, single-thread picker); hosted-model runs from the panel depend on the
+  LiteLLM proxy and the server's key.
+- One account per server process; the panel shows at most 200 rows per list and the latest
+  200 audit entries. Run records are kept in memory by the server.
 - Approval validity is recomputed from the stored records on every request (as the CLI's
   `show` does); production jobs re-hash the private import, so very large imports make the
   job list slower.

@@ -119,7 +119,9 @@ def draft_reply(
         except ReplyOpsError as exc:
             ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
             raise
-        program_key = f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}"
+        # the instructions' artifact digest and every prompt file: an edited prompt is a new job
+        program_key = (f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}"
+                       f"#{active.digest[:12]}:{dspy_program.prompt_digest()[:12]}")
         lm = lm if lm is not None else dspy_program.FakeReplyLM()
     release_id = active.release_id if active is not None else None
     lm_id = getattr(lm, "lm_id", "custom")

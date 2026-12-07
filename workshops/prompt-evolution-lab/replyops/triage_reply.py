@@ -4,7 +4,9 @@
 
 ``replyops.triage_reply`` 1.0.0 is a deliberately simple first reply prompt, selectable with
 ``draft ... --program triage_reply`` (the default stays ``replyops.plan_write``). It sends one
-user message built from the versioned prompt file ``prompts/triage_reply_v1.md`` and the
+user message built from the body of the prompt skill ``prompts/replyops-triage-reply/SKILL.md``
+(read through ``prompts/programs.json`` by :mod:`replyops.prompts`; no prompt text lives here)
+and the
 point-in-time context of the target message (:meth:`replyops.context.DraftContext.render`: the
 target plus earlier messages of its thread, nothing after the cutoff). The instructions are in
 the user message itself, because Copilot-backed LiteLLM models drop the system message.
@@ -32,7 +34,6 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from .context import DraftContext
@@ -44,8 +45,8 @@ from .records import digest_json, sha256_bytes
 PROGRAM_NAME = "triage_reply"
 PROGRAM_ID = "replyops.triage_reply"
 PROGRAM_VERSION = "1.0.0"
-PROMPT_FILE = "prompts/triage_reply_v1.md"  # relative to the workshop folder
-PROMPT_PATH = Path(__file__).resolve().parents[1] / PROMPT_FILE
+PROMPT_PROGRAM = "triage_reply"  # the entry in prompts/programs.json
+PLACEHOLDERS = ("{{PRIORITIES}}", "{{TAGS}}", "{{EMAIL}}")
 OUTPUT_KEYS = ("priority", "tag", "body")
 PRIORITIES = tuple(_PRIORITY_ENUMS)  # low, medium, high
 TAGS = tuple(QUEUES)  # the dataset's queue names, e.g. "Technical Support"
@@ -60,29 +61,40 @@ def _invalid(message: str) -> ReplyOpsError:
     return ReplyOpsError("INVALID_PROGRAM_OUTPUT", message)
 
 
-# ---- prompt --------------------------------------------------------------------------------
-def prompt_file_text() -> str:
-    """The prompt file with line endings normalized (a CRLF checkout digests like LF)."""
-    try:
-        raw = PROMPT_PATH.read_text(encoding="utf-8")
-    except OSError:
-        raise ReplyOpsError("PROGRAM_PROMPT_MISSING",
-                            "The triage_reply prompt file is missing.") from None
-    return raw.replace("\r\n", "\n")
+# ---- prompt (a prompt skill file, never code) --------------------------------------------
+def prompt_skill() -> Any:
+    """The program's prompt skill (``prompts/replyops-triage-reply/SKILL.md`` through
+    ``prompts/programs.json``), read on every call so an edit applies to the next draft."""
+    from . import prompts
+
+    return prompts.skill(PROMPT_PROGRAM, "template")
+
+
+def prompt_file() -> str:
+    return prompt_skill().file
 
 
 def prompt_digest() -> str:
-    return sha256_bytes(prompt_file_text().encode("utf-8"))
+    """SHA-256 of the whole skill file (frontmatter included; line endings normalized)."""
+    return prompt_skill().sha256
 
 
 def prompt_template() -> str:
-    """The text sent to the model, before filling: the file minus its leading comments."""
-    return _COMMENTS.sub("", prompt_file_text(), count=1)
+    """The text sent to the model before filling: the skill body. Every placeholder must
+    appear exactly once."""
+    body = prompt_skill().body
+    if any(body.count(p) != 1 for p in PLACEHOLDERS):
+        raise ReplyOpsError("PROMPT_CONFIG_INVALID",
+                            "The triage prompt must use each of {{PRIORITIES}}, {{TAGS}} and "
+                            "{{EMAIL}} exactly once.")
+    return body
 
 
 def program_digest() -> str:
+    found = prompt_skill()
     return digest_json({"program_id": PROGRAM_ID, "version": PROGRAM_VERSION,
-                        "prompt_file": PROMPT_FILE, "prompt_sha256": prompt_digest(),
+                        "prompt_file": found.file, "prompt_sha256": found.sha256,
+                        "prompt_version": found.version,
                         "output_keys": list(OUTPUT_KEYS), "priorities": list(PRIORITIES),
                         "tags": list(TAGS)})
 
@@ -248,7 +260,8 @@ def writer_meta(lm: Any) -> dict[str, Any]:
     lm_id = str(getattr(lm, "lm_id", None) or "custom")
     return {"backend": "replyops-triage", "program": PROGRAM_ID,
             "program_version": PROGRAM_VERSION, "program_digest": program_digest(),
-            "prompt_file": PROMPT_FILE, "prompt_digest": prompt_digest(),
+            "prompt_file": prompt_file(), "prompt_digest": prompt_digest(),
+            "prompt_version": prompt_skill().version,
             "program_release": None, "lm": lm_id,
             "lm_version": FAKE_LM_VERSION if isinstance(lm, FakeTriageLM) else None,
             "network": lm_network(lm),

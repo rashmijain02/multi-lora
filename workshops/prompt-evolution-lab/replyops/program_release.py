@@ -87,7 +87,7 @@ def release_candidate(ws: Workspace, *, principal: str, account_id: str, job_id:
                   "base_version": dspy_program.PROGRAM_VERSION,
                   "base_program_digest": job["base_program_digest"],
                   "base_release_id": job["base_release_id"], "lm": report["lm"]},
-            policy_version="replyops-policy-" + digest_json(dspy_program.POLICY)[:12])
+            policy_version="replyops-policy-" + digest_json(dspy_program.policy())[:12])
     except _releases().ReleaseError as exc:
         raise _refused(ws, principal, account_id, "release_candidate", job_id, exc) from None
     ws.conn.execute(

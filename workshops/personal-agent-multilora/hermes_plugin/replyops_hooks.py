@@ -11,7 +11,9 @@ commands are unchanged. When enabled it adds, under the separate ``replyops`` to
 * a ``pre_tool_call`` guard that restricts ReplyOps-bound profiles to their granted tools;
 * the operator-only ``hermes replyops`` command tree (import/declare/approve/list/fake-draft,
   and Phase 2 draft/revise/review/history/correct/purge; ``draft`` needs DSPy, which is not
-  installed into Hermes, so there it fails with ``DSPY_UNAVAILABLE``).
+  installed into Hermes, so there it fails with ``DSPY_UNAVAILABLE``), plus ``serve`` and
+  ``api``: the ReplyOps API (``replyops.api``), one operation catalog for the WebUI panel, the
+  CLI and other local systems.
 
 The ``replyops`` package is standard-library only and lives in
 ``workshops/prompt-evolution-lab``; it is located from this file (or the ``replyops_root``
@@ -86,12 +88,13 @@ def register_replyops(ctx: Any, *, settings: dict[str, Any], persona_root: Path,
     def handle_cli(args: Any) -> int:
         # The operator is the OS account (never LOGNAME/USER/USERNAME, which getpass honors).
         cc = ro_cli.CommandContext(profile=profile_name(), principal=ro_identity.os_principal(),
-                                   workspace_factory=workspace, store_factory=store_factory)
+                                   workspace_factory=workspace, store_factory=store_factory,
+                                   home=Path(home).expanduser() if home else None)
         return ro_cli.dispatch(cc, args)
 
     ctx.register_cli_command(
         name="replyops",
-        help="ReplyOps import, declaration, approval, and offline fake drafts (operator-only)",
+        help="ReplyOps operator commands and the ReplyOps API (serve, api)",
         setup_fn=ro_cli.setup_parser,
         handler_fn=handle_cli,
     )

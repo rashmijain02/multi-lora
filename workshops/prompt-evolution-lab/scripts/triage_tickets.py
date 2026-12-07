@@ -116,7 +116,7 @@ def triage_tickets(ws: Any, store: Any, *, principal: str, account_id: str, data
         "schema": REPORT_SCHEMA, "dataset_id": dataset_id, "mode": source.mode,
         "program": {"id": triage_reply.PROGRAM_ID, "version": triage_reply.PROGRAM_VERSION,
                     "digest": triage_reply.program_digest(),
-                    "prompt_file": triage_reply.PROMPT_FILE},
+                    "prompt_file": triage_reply.prompt_file()},
         "lm": str(getattr(lm, "lm_id", None) or "custom"),
         "network": triage_reply.lm_network(lm),
         "counts": {"tickets": len(rows),
