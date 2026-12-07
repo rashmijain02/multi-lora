@@ -432,8 +432,7 @@ class ReplyOpsData:
                 "SELECT COUNT(*) FROM corrections WHERE account_id = ? AND job_id = ?",
                 (self.account_id, job["job_id"])).fetchone()[0]
             writer = (receipt.get("draft") or {}).get("writer") or {}
-            receipt["triage"] = ({k: writer.get(k) for k in ("priority", "tag")}
-                                 if "priority" in writer else None)
+            receipt["triage"] = (_triage_labels(writer) if "priority" in writer else None)
             receipt["lm"] = writer.get("lm")
             receipt["program"] = writer.get("program")
             receipt["target_preview"] = self._target_preview(job)
@@ -476,8 +475,8 @@ class ReplyOpsData:
                     if r["decision"] == "approve" else None,
                 } for r in reviews if r["draft_hash"] == draft["artifact_hash"]],
             })
-        labels = None if latest is None or "priority" not in latest["writer"] else {
-            k: latest["writer"].get(k) for k in ("priority", "tag")}
+        labels = None if latest is None or "priority" not in latest["writer"] else (
+            _triage_labels(latest["writer"]))
         return {"job": receipt, "approval_state": approval_state(job, receipt, reviews),
                 "triage": labels, "revisions": revisions,
                 "corrections": corrections_for_job(self.ws, self.account_id, job_id),
@@ -816,7 +815,7 @@ class ReplyOpsData:
         Dataset labels come only from the optional --labels file and never reach any prompt."""
         from collections import Counter
 
-        from .triage_reply import TAG_FOR_QUEUE
+        from .triage_reply import PROGRAM_ID, TAG_FOR_QUEUE, predicted_tags
 
         labels = _load_labels(self.config.labels_file)
         rows = []
@@ -829,19 +828,20 @@ class ReplyOpsData:
                 continue
             latest = drafts[-1]
             writer = latest["writer"]
-            if "priority" not in writer or "tag" not in writer or writer.get("revoked"):
+            if writer.get("program") != PROGRAM_ID or writer.get("revoked"):
                 continue
             first = drafts[0]
             cutoff = first["writer"].get("cutoff") or {}
             target = cutoff.get("target_message_id") or next(
                 (e.get("message_id") for e in first["evidence"] if e.get("message_id")), None)
-            pred_p, pred_t = writer.get("priority"), writer.get("tag")
+            pred_p, pred_tags = writer.get("priority"), predicted_tags(writer)
+            pred_t = ", ".join(pred_tags) or None
             gold = labels.get(target) if (labels is not None and target) else None
             gold_p = gold.get("priority") if isinstance(gold, dict) else None
             gold_q = gold.get("queue") if isinstance(gold, dict) else None
             gold_t = TAG_FOR_QUEUE.get(gold_q, gold_q) if gold_q is not None else None
             p_match = (pred_p == gold_p) if gold_p is not None else None
-            t_match = (pred_t == gold_t) if gold_t is not None else None
+            t_match = (gold_t in pred_tags) if gold_t is not None else None  # gold among tags
             if gold_p is not None and gold_t is not None:
                 labeled += 1
                 p_ok += int(bool(p_match))
@@ -855,7 +855,8 @@ class ReplyOpsData:
                 "lm": writer.get("lm"),
                 "predicted_priority": pred_p, "gold_priority": gold_p,
                 "priority_correct": p_match,
-                "predicted_tag": pred_t, "gold_tag": gold_t, "tag_correct": t_match,
+                "predicted_tag": pred_t, "predicted_tags": pred_tags,
+                "gold_tag": gold_t, "tag_correct": t_match,
             })
         by_model: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -965,6 +966,14 @@ def _load_labels(path: Path | None) -> dict[str, dict[str, Any]] | None:
     if isinstance(raw, dict) and isinstance(raw.get("labels"), dict):
         return raw["labels"]
     return raw if isinstance(raw, dict) else None
+
+
+def _triage_labels(writer: dict[str, Any]) -> dict[str, Any]:
+    """Priority and tags of a draft (drafts before the reply contract carry one ``tag``)."""
+    from .triage_reply import predicted_tags
+
+    tags = predicted_tags(writer)
+    return {"priority": writer.get("priority"), "tag": ", ".join(tags) or None, "tags": tags}
 
 
 def _body_preview(text: str, limit: int = PREVIEW_CHARS) -> str:

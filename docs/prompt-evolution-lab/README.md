@@ -722,7 +722,7 @@ release needs nothing new. Provenance, the rubric, the legitimate unlock route a
 commands: [HELPDESK_TICKETS.md](HELPDESK_TICKETS.md). Offline only so far (fake generator LM);
 a real generator LM uses the `litellm/<model>` factory. The shipped `ro-helpdesk-owner` account starts locked (`fictional_demo: false`).
 A baseline one-call program, `draft|replay --program triage_reply`
-(`prompts/replyops-triage-reply/SKILL.md`, strict JSON `priority`/`tag`/`body`), and
+(`prompts/replyops-triage-reply/SKILL.md`, strict JSON `priority`/`tags`/`subject`/`body`), and
 `scripts/triage_tickets.py` (predicted vs dataset queue and priority on the raw tickets)
 are described in [HELPDESK_TICKETS.md](HELPDESK_TICKETS.md#baseline-triage-prompt---program-triage_reply);
 offline only so far.

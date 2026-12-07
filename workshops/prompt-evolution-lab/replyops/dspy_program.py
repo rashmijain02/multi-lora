@@ -38,12 +38,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import reply_contract
 from .context import DraftContext
 from .errors import ReplyOpsError
 from .records import sha256_bytes
 
 PROGRAM_ID = "replyops.plan_write"
-PROGRAM_VERSION = "2.1.0"  # 2.1: list/literal outputs are str fields parsed strictly here
+PROGRAM_VERSION = "3.0.0"  # 3.0: the writer returns the shared JSON reply contract
 FAKE_LM_ID = "fake"
 FAKE_LM_VERSION = "1"
 DISPOSITIONS = ("draft", "clarify", "do_not_reply")
@@ -113,8 +114,7 @@ def components() -> dict[str, Any]:
         evidence: str = dspy.InputField()
         user_profile: str = dspy.InputField()
         policy: str = dspy.InputField()
-        subject: str = dspy.OutputField()
-        body: str = dspy.OutputField()
+        reply: str = dspy.OutputField()  # the JSON reply contract (replyops.reply_contract)
         cited_evidence: str = dspy.OutputField()
         unresolved: str = dspy.OutputField()
         reason_codes: str = dspy.OutputField()
@@ -219,7 +219,8 @@ def fake_responder(inputs: dict[str, str], outputs: list[str]) -> dict[str, Any]
             "and will follow up once I have checked the details.\n\nBest regards\n\n"
             f"[ReplyOps offline fake-LM draft {marker}: deterministic placeholder from a fake "
             "LM, not a model; not sent.]")
-    return {"subject": f"Re: {subject}", "body": body, "cited_evidence": ids[-1:],
+    return {"reply": reply_contract.dumps("medium", ["general"], f"Re: {subject}", body),
+            "cited_evidence": ids[-1:],
             "unresolved": [], "reason_codes": ["FAKE_LM_PLACEHOLDER"]}
 
 
@@ -304,6 +305,8 @@ class ProgramResult:
     cited: list[str]  # context IDs, verified
     unresolved: list[str]
     reason_codes: list[str]
+    priority: str = "medium"
+    tags: list[str] = field(default_factory=list)
     lm_calls: int = 0
     writer: dict[str, Any] = field(default_factory=dict)
 
@@ -391,11 +394,11 @@ def plan_and_write(program: Any, context: DraftContext) -> dict[str, Any]:
         raise ReplyOpsError("INVALID_PROGRAM_OUTPUT",
                             f"The program output failed its typed schema ({type(exc).__name__})."
                             ) from None
-    if not isinstance(draft.body, str) or not draft.body.strip():
-        raise ReplyOpsError("INVALID_PROGRAM_OUTPUT", "The writer produced an empty body.")
+    reply = reply_contract.parse_reply(draft.reply)
     cited = _check_citations(_string_list(draft.cited_evidence, "cited_evidence"),
                              set(plan_cited), "writer")
-    return {"plan": plan_record, "subject": str(draft.subject), "body": draft.body,
+    return {"plan": plan_record, "subject": reply["subject"], "body": reply["body"],
+            "priority": reply["priority"], "tags": reply["tags"],
             "cited": cited, "unresolved": _string_list(draft.unresolved, "unresolved"),
             "reason_codes": _string_list(draft.reason_codes, "reason_codes")}
 
@@ -417,6 +420,7 @@ def run_program(context: DraftContext, lm: Any, *,
         plan=checked["plan"], subject=checked["subject"], body=checked["body"],
         cited=checked["cited"], unresolved=checked["unresolved"],
         reason_codes=checked["reason_codes"],
+        priority=checked["priority"], tags=checked["tags"],
         lm_calls=len(getattr(lm, "history", [])) - calls_before,
         writer={"backend": "replyops-dspy", "program": PROGRAM_ID,
                 "program_version": PROGRAM_VERSION, "prompt_digest": prompt_digest(),

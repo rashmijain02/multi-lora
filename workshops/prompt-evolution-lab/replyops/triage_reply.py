@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 ReplyOps contributors
-"""Baseline triage-and-reply program: one LM call, strict JSON ``{priority, tag, body}``.
+"""Baseline triage-and-reply program: one LM call, strict JSON reply contract
+``{priority, tags, subject, body}`` (:mod:`replyops.reply_contract`).
 
-``replyops.triage_reply`` 1.0.0 is a deliberately simple first reply prompt, selectable with
+``replyops.triage_reply`` 2.0.0 is a deliberately simple first reply prompt, selectable with
 ``draft ... --program triage_reply`` (the default stays ``replyops.plan_write``). It sends one
 user message built from the body of the prompt skill ``prompts/replyops-triage-reply/SKILL.md``
 (read through ``prompts/programs.json`` by :mod:`replyops.prompts`; no prompt text lives here)
@@ -12,8 +13,9 @@ target plus earlier messages of its thread, nothing after the cutoff). The instr
 the user message itself, because Copilot-backed LiteLLM models drop the system message.
 
 The model must answer with strict JSON and nothing else (:func:`parse_output`): exactly the
-keys ``priority`` (``low``/``medium``/``high``), ``tag`` (one of the dataset's 10 queue names,
-:data:`replyops.helpdesk.QUEUES`) and a non-empty ``body``. Code fences, prose, trailing text,
+keys ``priority`` (``low``/``medium``/``high``), ``tags`` (queue
+names, :data:`replyops.helpdesk.QUEUES`, one or more), a one-line
+``subject`` and a non-empty ``body``. Code fences, prose, trailing text,
 a missing or extra key, a duplicate key, an unknown enum or an empty body are refused with
 ``INVALID_PROGRAM_OUTPUT``; nothing is repaired or retried, and no draft is saved.
 
@@ -36,6 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import reply_contract
 from .context import DraftContext
 from .errors import ReplyOpsError
 from .helpdesk import PRIORITIES as _PRIORITY_ENUMS
@@ -44,14 +47,13 @@ from .records import digest_json, sha256_bytes
 
 PROGRAM_NAME = "triage_reply"
 PROGRAM_ID = "replyops.triage_reply"
-PROGRAM_VERSION = "1.0.0"
+PROGRAM_VERSION = "2.0.0"  # 2.0: the shared reply contract
 PROMPT_PROGRAM = "triage_reply"  # the entry in prompts/programs.json
 PLACEHOLDERS = ("{{PRIORITIES}}", "{{TAGS}}", "{{EMAIL}}")
-OUTPUT_KEYS = ("priority", "tag", "body")
+OUTPUT_KEYS = reply_contract.KEYS  # priority, tags, subject, body
 PRIORITIES = tuple(_PRIORITY_ENUMS)  # low, medium, high
 TAGS = tuple(QUEUES)  # the dataset's queue names, e.g. "Technical Support"
 TAG_FOR_QUEUE = {enum: name for name, enum in QUEUES.items()}  # spec enum -> queue name
-MAX_BODY_CHARS = 20000
 FAKE_LM_ID = "fake"
 FAKE_LM_VERSION = "triage-1"
 _COMMENTS = re.compile(r"\A(?:\s*<!--.*?-->)*\s*", re.S)
@@ -109,39 +111,10 @@ def build_prompt(context: DraftContext) -> str:
 
 
 # ---- strict output parsing -----------------------------------------------------------------
-def _reject_constant(name: str) -> Any:
-    raise ValueError(name)
-
-
-def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    keys = [k for k, _ in pairs]
-    if len(keys) != len(set(keys)):
-        raise ValueError("duplicate key")
-    return dict(pairs)
-
-
-def parse_output(text: Any) -> dict[str, str]:
-    """Strict ``json.loads`` of the whole output (surrounding whitespace only), exact key set,
-    enum checks and a non-empty body. Raises ``INVALID_PROGRAM_OUTPUT``; never repairs."""
-    if not isinstance(text, str):
-        raise _invalid("The model returned no text.")
-    try:
-        value = json.loads(text, parse_constant=_reject_constant,
-                           object_pairs_hook=_no_duplicates)
-    except ValueError:
-        raise _invalid("The model output is not one strict JSON object.") from None
-    if not isinstance(value, dict) or set(value) != set(OUTPUT_KEYS):
-        raise _invalid("The model output must have exactly priority, tag and body.")
-    if not isinstance(value["priority"], str) or value["priority"] not in PRIORITIES:
-        raise _invalid("The model output has an unknown priority.")
-    if not isinstance(value["tag"], str) or value["tag"] not in TAGS:
-        raise _invalid("The model output has an unknown tag.")
-    body = value["body"]
-    if not isinstance(body, str) or not body.strip():
-        raise _invalid("The model output has an empty body.")
-    if len(body) > MAX_BODY_CHARS:
-        raise _invalid("The model output body exceeds the size limit.")
-    return {"priority": value["priority"], "tag": value["tag"], "body": body.strip()}
+def parse_output(text: Any) -> dict[str, Any]:
+    """The shared reply contract (:mod:`replyops.reply_contract`) with tags restricted to the
+    helpdesk queues. Raises ``INVALID_PROGRAM_OUTPUT``; never repairs."""
+    return reply_contract.parse_reply(text, allowed_tags=TAGS)
 
 
 def _output_text(raw: Any) -> Any:
@@ -178,8 +151,8 @@ def fake_triage_text(prompt: str) -> str:
     while subject.lower().startswith("re:"):
         subject = subject[3:].strip()
     lowered = target.lower()
-    tag = next((name for pattern, name in _FAKE_TAGS if re.search(pattern, lowered)),
-               "General Inquiry")
+    tags = [name for pattern, name in _FAKE_TAGS if re.search(pattern, lowered)][:2] or [
+        "General Inquiry"]
     priority = ("high" if _FAKE_HIGH.search(target) else
                 "low" if _FAKE_LOW.search(target) else "medium")
     marker = sha256_bytes(target.encode("utf-8"))[:8]
@@ -187,7 +160,7 @@ def fake_triage_text(prompt: str) -> str:
             "I have read it and will follow up once I have checked the details.\n\n"
             f"Best regards\n\n[ReplyOps offline fake-LM triage draft {marker}: deterministic "
             "placeholder from a fake LM, not a model; not sent.]")
-    return json.dumps({"priority": priority, "tag": tag, "body": body})
+    return reply_contract.dumps(priority, tags, f"Re: {subject or 'your message'}", body)
 
 
 class FakeTriageLM:
@@ -245,7 +218,7 @@ class TriageResult:
     """Same attribute names the drafting ledger reads from a plan_write result."""
 
     priority: str
-    tag: str
+    tags: list[str]
     subject: str
     body: str
     cited: list[str]  # the target's context ID (this program cites nothing itself)
@@ -254,6 +227,15 @@ class TriageResult:
     plan: dict[str, Any] | None = None
     lm_calls: int = 0
     writer: dict[str, Any] = field(default_factory=dict)
+
+
+def predicted_tags(writer: dict[str, Any]) -> list[str]:
+    """The tags of a triage draft: ``tags`` (the reply contract) or, for drafts made before
+    it, the single ``tag``."""
+    tags = writer.get("tags")
+    if isinstance(tags, list) and tags:
+        return [str(t) for t in tags]
+    return [str(writer["tag"])] if writer.get("tag") else []
 
 
 def writer_meta(lm: Any) -> dict[str, Any]:
@@ -280,10 +262,7 @@ def run_program(context: DraftContext, lm: Any) -> TriageResult:
                             {"error": "LMError" if _is_lm_error(exc) else type(exc).__name__}
                             ) from None
     fields = parse_output(_output_text(raw))
-    subject = context.target.subject.strip()
-    while subject.lower().startswith("re:"):
-        subject = subject[3:].strip()
     target_id = context.id_for(context.target.message_id)
-    return TriageResult(priority=fields["priority"], tag=fields["tag"],
-                        subject=f"Re: {subject or 'your message'}", body=fields["body"],
+    return TriageResult(priority=fields["priority"], tags=fields["tags"],
+                        subject=fields["subject"], body=fields["body"],
                         cited=[target_id], lm_calls=1, writer=writer_meta(lm))

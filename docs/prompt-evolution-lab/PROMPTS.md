@@ -29,6 +29,21 @@ Each `SKILL.md` follows the Hermes skill conventions (`hermes-agent-skill-author
   with a "Done when" check), **Rules**, **Pitfalls** and **Verification**. The body is exactly
   what the model receives: a DSPy predictor's instructions, or the triage user message.
 
+## Reply contract
+
+Both programs return the same strict JSON reply object
+(`replyops/reply_contract.py`):
+
+```json
+{"priority": "high", "tags": ["IT Support"], "subject": "Re: ...", "body": "Hello, ..."}
+```
+
+`priority` is exactly one of low, medium, high; `tags` holds one or more different tags
+(helpdesk queues for `triage_reply`, short topic labels for `plan_write`); `subject` is one
+line; `body` is the reply. Nothing else. The triage template returns it directly; the `plan_write` writer returns it in its
+`reply` field. Anything else (prose, code fences, extra keys) is rejected and no draft is saved.
+The skills document the contract; the parser enforces it.
+
 ## What code still owns
 
 Only the contract: field names and types, the triage placeholders, strict output parsing and

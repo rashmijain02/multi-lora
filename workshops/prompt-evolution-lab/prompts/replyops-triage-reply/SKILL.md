@@ -1,7 +1,7 @@
 ---
 name: replyops-triage-reply
 description: Triage a support email and draft an unsent reply.
-version: 2.0.0
+version: 3.0.0
 author: ReplyOps contributors, Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -26,11 +26,16 @@ reviews; it is never sent automatically.
 ## Output Contract
 
 Respond with one JSON object and nothing else: no code fences, no markdown, no text before or
-after the object. The object has exactly these three keys:
+after the object. The object has exactly these four keys:
+
+```json
+{"priority": "high", "tags": ["IT Support", "Technical Support"], "subject": "Re: ...", "body": "Hello, ..."}
+```
 
 - "priority": exactly one of {{PRIORITIES}}
-- "tag": exactly one of {{TAGS}} (the support queue that should handle this email)
-- "body": the full reply to the customer, as a non-empty string
+- "tags": one or more different queues, each exactly one of {{TAGS}}
+- "subject": the reply subject, one line, "Re: " plus the target's subject
+- "body": the full reply to the customer, as a non-empty string (line breaks as \n)
 
 Use the exact spellings above and add no other key.
 
@@ -43,11 +48,11 @@ Use the exact spellings above and add no other key.
    - medium: something is broken or degraded but a workaround exists, or a deadline is named;
    - low: a question, request or feature idea with no stated impact.
    Done when the choice rests on words in the thread, not on tone alone.
-3. Choose "tag": the queue that must act on the request, not the product it mentions.
-   Done when exactly one listed queue is chosen.
-4. Write "body": acknowledge the request in the first sentence, answer what the thread
-   supports, ask for each missing detail you need, and say what happens next. Done when every
-   request in the target is answered or asked about.
+3. Choose "tags": every queue that must act on the request (the action needed, not the
+   product named). Done when every tag is a listed queue.
+4. Write "subject" and "body": acknowledge the request in the first sentence, answer what the
+   thread supports, ask for each missing detail you need, and say what happens next. Done
+   when every request in the target is answered or asked about.
 
 ## Rules
 
@@ -60,12 +65,14 @@ Use the exact spellings above and add no other key.
 
 - Marking everything high because the customer sounds upset: priority follows impact.
 - Picking a queue from a product name rather than from the action needed.
+- Adding every plausible queue to "tags": only queues that must act belong there.
 - Wrapping the JSON in code fences or adding a sentence around it: the output is rejected.
 
 ## Verification
 
-- The output parses as one JSON object with exactly "priority", "tag" and "body".
-- "priority" and "tag" are spelled exactly as listed.
+- The output parses as one JSON object with exactly "priority", "tags", "subject" and
+  "body".
+- "priority" and every tag are spelled exactly as listed; "tags" has no duplicates.
 - "body" is non-empty and contains no request for credentials.
 
 ## Email Thread

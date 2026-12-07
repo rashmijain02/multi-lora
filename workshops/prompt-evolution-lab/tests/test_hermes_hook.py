@@ -200,7 +200,9 @@ def test_job_receipts_stay_metadata_only_through_phase2(enabled, ws, store):
     assert status["job"]["draft"]["artifact_hash"] == revised["draft"]["artifact_hash"]
     assert status["job"]["approval_valid"] is False
     writer = status["job"]["draft"]["writer"]
-    assert writer["backend"] == "operator-edit" and set(writer) <= {"backend", "network"}
+    # an operator edit keeps only the model draft's reply labels (priority, tags), no content
+    assert writer["backend"] == "operator-edit" and set(writer) <= {
+        "backend", "network", "priority", "tags"}
     rendered = json.dumps(status)
     for private in ("REVISED-BODY-MARKER", "EDIT-REASON-MARKER", "CORRECTION-MARKER",
                     "Acknowledge and answer", "Delivery window", "Any update", "body",

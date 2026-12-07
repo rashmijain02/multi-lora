@@ -103,7 +103,8 @@ def scripted_responder(inputs, outputs, system):
     edits = sum(1 for _, text in optimizer.EDITS if text in system)
     if edits:
         body = SCRIPTED_BODY.format(closing=CLOSINGS if edits >= 2 else "")
-        answer = {**answer, "body": body}
+        reply = json.loads(answer["reply"])  # the writer's JSON reply contract
+        answer = {**answer, "reply": json.dumps({**reply, "body": body})}
     return answer
 
 

@@ -103,7 +103,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                           "LITELLM_MASTER_KEY; networked, production drafting only)")
     dsp.add_argument("--program", choices=list(drafting.PROGRAMS), default="plan_write",
                      help="plan_write (DSPy planner -> writer, default; uses an active release) "
-                          "or triage_reply (one call, strict JSON priority/tag/body baseline "
+                          "or triage_reply (one call, strict JSON reply: priority, tags, "
+                          "subject, body; baseline "
                           "from the prompt skill prompts/replyops-triage-reply/SKILL.md)")
 
     show = subs.add_parser("show", help="Show a ReplyOps job's draft for operator review")

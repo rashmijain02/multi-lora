@@ -194,7 +194,7 @@ def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], source: Any, c
               "subject": result.subject, "plan": result.plan,
               "reason_codes": result.reason_codes, "input_class": source.input_class,
               "mode": source.mode,
-              **({"priority": result.priority, "tag": result.tag} if triage else {})}
+              "priority": result.priority, "tags": list(result.tags)}  # reply contract
     store.save_draft(
         job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
         uncertainties=[*dict.fromkeys([*(result.plan or {}).get("unresolved_questions", []),
@@ -226,7 +226,8 @@ def revise_draft(
               "reason": reason, "input_class": "real", "learning_eligible": False,
               "network": False,
               # triage labels of the model draft stay visible on the edited revision
-              **{k: parent["writer"][k] for k in ("priority", "tag") if k in parent["writer"]}}
+              **{k: parent["writer"][k] for k in ("priority", "tags", "tag")
+                 if k in parent["writer"]}}
     try:
         draft = store.revise_snapshot_draft(
             job_id=job_id, client_id=account_id, expected_hash=expected_hash, body=body,
@@ -290,6 +291,7 @@ def draft_history(ws: Workspace, store: Any, *, principal: str, account_id: str,
                   "backend": d["writer"].get("backend"), "author": d["writer"].get("author"),
                   "parent_hash": d["writer"].get("parent_hash"),
                   "priority": d["writer"].get("priority"), "tag": d["writer"].get("tag"),
+                  "tags": d["writer"].get("tags"),
                   "cited_message_ids": [e.get("message_id") for e in d["evidence"]]}
                  for d in store.drafts(job_id)]
     reviews = [{k: r[k] for k in ("review_id", "draft_hash", "reviewer", "decision",

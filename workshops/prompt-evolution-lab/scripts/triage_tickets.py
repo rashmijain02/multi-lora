@@ -97,7 +97,9 @@ def triage_tickets(ws: Any, store: Any, *, principal: str, account_id: str, data
         gold = labels.get(target) or {}
         gold_tag = triage_reply.TAG_FOR_QUEUE.get(gold.get("queue"))
         gold_priority = gold.get("priority")
-        predicted_priority, predicted_tag = writer.get("priority"), writer.get("tag")
+        predicted_priority = writer.get("priority")
+        tags = triage_reply.predicted_tags(writer)
+        predicted_tag = ", ".join(tags) or None
         rows.append({
             "n": item["n"], "target_message_id": target, "job_id": item["job_id"],
             "status": item["status"], "error": item["error"],
@@ -105,8 +107,8 @@ def triage_tickets(ws: Any, store: Any, *, principal: str, account_id: str, data
             "priority_correct": None if gold_priority is None or predicted_priority is None
             else predicted_priority == gold_priority,
             "predicted_tag": predicted_tag, "gold_tag": gold_tag,
-            "tag_correct": None if gold_tag is None or predicted_tag is None
-            else predicted_tag == gold_tag})
+            "tag_correct": None if gold_tag is None or not tags
+            else gold_tag in tags})  # the dataset queue is among the predicted tags
 
     def accuracy(key: str) -> float | None:
         marks = [r[key] for r in rows if r[key] is not None]

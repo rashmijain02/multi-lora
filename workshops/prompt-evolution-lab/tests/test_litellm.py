@@ -98,10 +98,12 @@ class Wire:
                     "[[ ## completed ## ]]")
         evidence = text.split("[[ ## evidence ## ]]")[-1]
         ids = list(dict.fromkeys(re.findall(r"\bctx-\d+\b", evidence)))
-        return ("[[ ## subject ## ]]\nRe: Delivery window\n\n"
-                "[[ ## body ## ]]\nHi Dana,\n\nThanks for checking in. I am still confirming "
-                "the delivery window with the warehouse and will reply as soon as I hear back."
-                "\n\nBest regards\n\n"
+        reply = {"priority": "medium", "tags": ["delivery", "order status"],
+                 "subject": "Re: Delivery window",
+                 "body": "Hi Dana,\n\nThanks for checking in. I am still confirming the "
+                         "delivery window with the warehouse and will reply as soon as I hear "
+                         "back.\n\nBest regards"}
+        return (f"[[ ## reply ## ]]\n{json.dumps(reply)}\n\n"
                 f"[[ ## cited_evidence ## ]]\n{json.dumps(ids[-1:])}\n\n"
                 '[[ ## unresolved ## ]]\n["Delivery window"]\n\n'
                 '[[ ## reason_codes ## ]]\n["STATUS_UPDATE"]\n\n'
@@ -285,7 +287,7 @@ def test_malformed_model_output_fails_without_a_half_draft(ws, store, key_env, m
 def test_writer_citing_outside_the_plan_saves_nothing(ws, store, key_env, monkeypatch):
     def answer(payload):
         text = Wire.realistic(payload)
-        if "[[ ## body ## ]]" in text:
+        if "[[ ## reply ## ]]" in text:
             text = re.sub(r"(\[\[ ## cited_evidence ## \]\]\n)\[.*?\]", r'\1["ctx-1", "ctx-7"]',
                           text)
         return text
