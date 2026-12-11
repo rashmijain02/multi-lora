@@ -37,7 +37,7 @@ from replyops.registry import Workspace
 TOKEN = "s" * 32
 REAL_CONNECT = socket.socket.connect
 PROFILE = "ro-demo"
-DATA_ROUTES = ("/v1/overview", "/v1/imports", "/v1/jobs", "/v1/corrections",
+DATA_ROUTES = ("/v1/overview", "/v1/imports", "/v1/jobs", "/v1/triage", "/v1/corrections",
                "/v1/learning/conversions", "/v1/learning/snapshots", "/v1/learning/splits",
                "/v1/learning/replays", "/v1/learning/optimizations",
                "/v1/learning/evaluations", "/v1/learning/releases", "/v1/audit")
@@ -80,13 +80,14 @@ def production(ws, store):
             "real_dataset": receipt["dataset_id"]}
 
 
-def start(home: Path, tmp_path: Path, *, principal="alice", state_db=None):
+def start(home: Path, tmp_path: Path, *, principal="alice", state_db=None, labels_file=None):
     token_file = tmp_path / "webui" / "sidecar-auth" / "replyops.token"
     token_file.parent.mkdir(parents=True, exist_ok=True)
     if not token_file.exists():
         token_file.write_text(TOKEN, encoding="utf-8")
     config = sidecar.SidecarConfig(profile=PROFILE, home=home, token_file=token_file,
-                                   principal=principal, state_db=state_db)
+                                   principal=principal, state_db=state_db,
+                                   labels_file=labels_file)
     server = sidecar.make_server(config, port=0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, token_file
@@ -235,17 +236,25 @@ def test_lists_never_carry_source_or_draft_text(server):
     for path in DATA_ROUTES:
         _, body, _, raw = call(srv, path)
         text = raw.decode("utf-8")
-        for needle in (*SOURCE_TEXT, "Edited production reply."):
-            assert needle not in text, (path, needle)
+        assert "Edited production reply." not in text, path
+        assert FUTURE_BODY not in text, path
+        if path != "/v1/jobs":
+            for needle in SOURCE_TEXT:
+                assert needle not in text, (path, needle)
     _, jobs, _, _ = call(srv, "/v1/jobs")
     by_id = {j["job_id"]: j for j in jobs["jobs"]}
     real = by_id[production["real_job"]]
     assert (real["mode"], real["input_class"]) == ("production", "real")
     assert real["approval_state"] == "STALE_REVISION" and real["revisions"] == 2
     assert real["snapshot_integrity"] == "verified" and real["approval_valid"] is False
-    assert "body" not in json.dumps(real) and "evidence" not in real
+    assert "evidence" not in real
+    assert real["target_preview"]["subject"]
+    assert real["target_preview"]["from"]
+    assert "Any update?" in real["target_preview"]["body_preview"]
+    assert FUTURE_BODY not in real["target_preview"]["body_preview"]
     synth = by_id[production["synthetic_job"]]
     assert synth["mode"] == "synthetic" and synth["approval_state"] == "AWAITING_REVIEW"
+    assert synth["target_preview"]["subject"] and synth["target_preview"]["body_preview"]
 
 
 def test_job_detail_has_revision_chain_reviews_and_draft_text(server):
@@ -397,7 +406,7 @@ def test_default_home_does_not_create_anything(tmp_path):
 def test_an_unexpected_error_is_a_content_free_500(server, monkeypatch):
     def boom(self):
         raise ValueError("private detail that must not leak")
-    monkeypatch.setitem(sidecar.ROUTES, "/v1/imports", ("imports", boom))
+    monkeypatch.setattr(sidecar.ReplyOpsData, "imports", boom)
     status, body, _, raw = call(server[0], "/v1/imports")
     assert status == 500 and body == {"error": "internal error"}
     assert b"private detail" not in raw
@@ -424,3 +433,337 @@ def test_audit_lists_only_this_accounts_events(server, home):
     status, body, _, _ = call(server[0], "/v1/audit")
     assert status == 200
     assert all(event["actor"] != "someone-else" for event in body["audit"])
+
+
+def test_import_messages_view_checks_integrity(server, home):
+    srv, production, _ = server
+    ds = production["real_dataset"]
+    status, body, headers, _ = call(srv, f"/v1/imports/{ds}/messages")
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert body["available"] is True and body["mode"] == "production"
+    assert body["thread_count"] >= 1 and body["message_count"] >= 2
+    first_msg = body["threads"][0]["messages"][0]
+    assert {"message_id", "from", "to", "sent_at", "subject", "body"} <= set(first_msg)
+    assert any("Any update?" in m["body"] for t in body["threads"] for m in t["messages"])
+    assert call(srv, "/v1/imports/imp-000000000000/messages")[0] == 404
+    assert call(srv, "/v1/imports/../bad/messages")[0] == 404
+
+    records = next(home.rglob(f"private/{DEMO}/{ds}/records.jsonl"))
+    records.write_bytes(records.read_bytes() + b"\n")
+    status, changed, _, raw = call(srv, f"/v1/imports/{ds}/messages")
+    assert status == 200 and changed["available"] is False
+    assert changed["code"] == "DIGEST_MISMATCH"
+    assert "Any update?" not in raw.decode("utf-8")
+
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_snapshot_messages_allows_dev_and_blocks_sealed(home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+    finally:
+        lws.close()
+    sealed_bodies = []
+    for name in ("messages.jsonl", "references.jsonl"):
+        for path in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/{name}"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                item = json.loads(line)
+                m = item.get("message", item)
+                if isinstance(m, dict) and m.get("body_text"):
+                    sealed_bodies.append(m["body_text"])
+    assert sealed_bodies
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        status, dev_msgs, _, _ = call(srv, f"/v1/learning/snapshots/{data.dev_snapshot}/messages")
+        assert status == 200 and dev_msgs["available"] is True
+        assert dev_msgs["mode"] == "synthetic" and dev_msgs["thread_count"] >= 1
+        assert dev_msgs["threads"][0]["messages"][0]["body"]
+
+        status, sealed_snap, _, raw1 = call(
+            srv, f"/v1/learning/snapshots/{data.sealed_snapshot}/messages")
+        assert status == 200 and sealed_snap["available"] is False
+        assert sealed_snap["code"] == "SEALED_TEST_RESTRICTED"
+        status, sealed_imp, _, raw2 = call(srv, f"/v1/imports/{data.sealed}/messages")
+        assert status == 200 and sealed_imp["available"] is False
+        assert sealed_imp["code"] == "SEALED_TEST_RESTRICTED"
+        for text in (raw1.decode("utf-8"), raw2.decode("utf-8")):
+            for needle in sealed_bodies:
+                assert needle not in text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_replay_detail_shows_dev_draft_and_ref_and_hides_sealed(home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    from replyops import replay
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+        dev_rep = replay.replay(lws, principal="alice", account_id=DEMO, dataset_id=data.dev)
+        sealed_rep = replay.replay(lws, principal="bob", account_id=DEMO, dataset_id=data.sealed,
+                                   sealed_evaluation=True)
+    finally:
+        lws.close()
+    sealed_refs = [
+        json.loads(x)["message"]["body_text"]
+        for p in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/references.jsonl")
+        for x in p.read_text(encoding="utf-8").splitlines() if x
+    ]
+    assert sealed_refs
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        status, dev_view, _, _ = call(srv, f"/v1/learning/replays/{dev_rep['replay_id']}")
+        assert status == 200 and dev_view["available"] is True
+        assert dev_view["cases"]
+        assert all(c["split"] in ("train", "validation") for c in dev_view["cases"])
+        assert all(c["draft_body"] and c["reference_body"] for c in dev_view["cases"])
+        assert all("reference_token_f1" in c and "prohibited_claim_codes" in c
+                   for c in dev_view["cases"])
+
+        status, sealed_view, _, raw = call(srv, f"/v1/learning/replays/{sealed_rep['replay_id']}")
+        assert status == 200 and sealed_view["available"] is False
+        assert sealed_view["code"] == "SEALED_TEST_RESTRICTED"
+        text = raw.decode("utf-8")
+        for needle in sealed_refs:
+            assert needle not in text
+        assert call(srv, "/v1/learning/replays/rpl-000000000000")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_triage_eval_view_with_and_without_labels(ws, store, home, tmp_path):
+    _, receipt = import_csv(ws, rows_with_future_reply())
+    drafted = drafting.draft_reply(ws, store, principal="alice", account_id=DEMO,
+                                   dataset_id=receipt["dataset_id"], thread_id=THREAD_ROOT,
+                                   message_id=TARGET, program="triage_reply")
+    store.conn.close()
+    state_db = tmp_path / "state.db"
+    srv, _ = start(home.resolve(), tmp_path, state_db=state_db)
+    try:
+        status, body, _, _ = call(srv, "/v1/triage")
+        assert status == 200
+        t = body["triage"]
+        assert t["labels_configured"] is False and t["total_triage_jobs"] == 1
+        assert t["labeled_jobs"] == 0 and t["priority_accuracy"] is None
+        assert t["rows"][0]["job_id"] == drafted["job_id"]
+        assert t["rows"][0]["predicted_priority"] in ("low", "medium", "high")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    pred_p = drafted["draft"]["writer"]["priority"]
+    labels_path = tmp_path / "labels.json"
+    labels_path.write_text(json.dumps({
+        "schema": "replyops.helpdesk_labels/1",
+        "labels": {TARGET: {"priority": pred_p, "queue": "technical_support"}},
+    }), encoding="utf-8")
+    srv2, _ = start(home.resolve(), tmp_path, state_db=state_db, labels_file=labels_path)
+    try:
+        status, body, _, _ = call(srv2, "/v1/triage")
+        assert status == 200
+        t = body["triage"]
+        assert t["labels_configured"] is True and t["labels_loaded"] is True
+        assert t["labeled_jobs"] == 1 and t["priority_accuracy"] == 1.0
+        assert t["rows"][0]["gold_priority"] == pred_p
+        assert t["rows"][0]["gold_tag"] == "Technical Support"
+        assert t["priority_confusion"] == [
+            {"gold": pred_p, "predicted": pred_p, "count": 1, "correct": True}]
+        assert len(t["tag_confusion"]) == 1
+    finally:
+        srv2.shutdown()
+        srv2.server_close()
+
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_conversion_detail_shows_spec_fictional_gates_and_source_and_blocks_sealed(
+        home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+        convs = {
+            r["scope"]: r["conversion_id"]
+            for r in lws.conn.execute("SELECT conversion_id, scope FROM conversions").fetchall()
+        }
+    finally:
+        lws.close()
+    sealed_bodies = [
+        json.loads(x)["body_text"]
+        for p in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/messages.jsonl")
+        for x in p.read_text(encoding="utf-8").splitlines() if x
+    ]
+    assert sealed_bodies
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        before = snapshot_files(home)
+        status, dev_view, headers, _ = call(
+            srv, f"/v1/learning/conversions/{convs['development']}")
+        assert status == 200 and headers["Cache-Control"] == "no-store"
+        assert dev_view["available"] is True and dev_view["scope"] == "development"
+        assert dev_view["cases"]
+        c0 = dev_view["cases"][0]
+        assert c0["spec"] and c0["fictional_thread"] and c0["gate_outcome"] == "accepted"
+        assert c0["source_thread"] and c0["source_thread"][0]["body"]
+        assert snapshot_files(home) == before  # strictly read-only
+
+        status, sealed_view, _, raw = call(
+            srv, f"/v1/learning/conversions/{convs['sealed_test']}")
+        assert status == 200 and sealed_view["available"] is False
+        assert sealed_view["code"] == "SEALED_TEST_RESTRICTED"
+        text = raw.decode("utf-8")
+        for needle in sealed_bodies:
+            assert needle not in text
+        assert call(srv, "/v1/learning/conversions/conv-000000000000")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# ---- W4: rendering safety and comprehensive sealed-test isolation --------------------------
+def test_panel_js_uses_text_content_only_no_inner_html_or_content_links():
+    import re
+    import shutil
+    import subprocess
+
+    repo = Path(__file__).resolve().parents[3]
+    js_path = repo / "external" / "hermes-webui" / "extensions" / "replyops" / "replyops.js"
+    src = js_path.read_text(encoding="utf-8")
+    # Strip block and line comments before checking for unsafe DOM sinks.
+    no_comments = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    no_comments = re.sub(r"//[^\n]*", "", no_comments)
+    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write",
+                      "eval(", "new Function", "setAttribute('href'", 'setAttribute("href"',
+                      "href:", "javascript:"):
+        assert forbidden not in no_comments, f"Unsafe DOM sink in replyops.js: {forbidden}"
+    assert "node.textContent" in no_comments
+
+    # Verify in Node that rendering an HTML/XSS payload via textContent escapes it as text.
+    node = shutil.which("node")
+    if node:
+        script = (
+            "const payload = '<img src=x onerror=alert(1)><script>alert(1)</script>';\n"
+            "const escapeHtml = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')"
+            ".replace(/>/g,'&gt;').replace(/\"/g,'&quot;');\n"
+            "class FakeNode { constructor(t){ this.tag=t; this._text=''; this.children=[]; }"
+            " set textContent(v){ this._text=String(v); }"
+            " get textContent(){ return this._text; }"
+            " setAttribute(){}"
+            " appendChild(c){ this.children.push(c); }"
+            " toHTML(){ return '<'+this.tag+'>'+escapeHtml(this._text)"
+            "+this.children.map(c=>c.toHTML()).join('')+'</'+this.tag+'>'; } }\n"
+            "const pre = new FakeNode('pre');\n"
+            "pre.textContent = payload;\n"
+            "const out = pre.toHTML();\n"
+            "if (out.includes('<script>') || out.includes('<img ')) process.exit(1);\n"
+            "if (!out.includes('&lt;script&gt;') || !out.includes('&lt;img ')) process.exit(2);\n"
+        )
+        res = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+
+
+def test_html_payload_in_email_has_safe_headers_and_stays_data(ws, store, home, tmp_path):
+    xss = "<img src=x onerror=alert(1)><script>alert(1)</script>"
+    rows = rows_with_future_reply()
+    for row in rows:
+        if row["Message-ID"] == TARGET:
+            row["Subject"] = f"Help {xss}"
+            row["Body"] = f"Body with {xss} inside."
+    _, receipt = import_csv(ws, rows)
+    drafted = drafting.draft_reply(ws, store, principal="alice", account_id=DEMO,
+                                   dataset_id=receipt["dataset_id"], thread_id=THREAD_ROOT,
+                                   message_id=TARGET)
+    store.conn.close()
+    srv, _ = start(home.resolve(), tmp_path, state_db=tmp_path / "state.db")
+    try:
+        for path in (
+            f"/v1/imports/{receipt['dataset_id']}/messages",
+            "/v1/jobs",
+            f"/v1/jobs/{drafted['job_id']}/context",
+        ):
+            status, body, headers, _ = call(srv, path)
+            assert status == 200, path
+            assert headers["Content-Type"].startswith("application/json")
+            assert headers["Cache-Control"] == "no-store"
+            assert headers["X-Content-Type-Options"] == "nosniff"
+            assert headers["Content-Security-Policy"].startswith("default-src 'none'")
+            assert call(srv, path, token=None)[0] == 401
+            assert call(srv, path, method="POST")[0] == 405
+            assert xss in json.dumps(body)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.skipif(pii.unavailable_reason() is not None,
+                    reason=f"Presidio unavailable: {pii.unavailable_reason()}")
+def test_sealed_test_content_never_appears_in_any_route(home, config, tmp_path):
+    from phase4_fixtures import grant_learning_consent, learning_data
+
+    from replyops import evaluation, optimizer, replay
+
+    grant_learning_consent(config)
+    lws = Workspace.open(home, config)
+    try:
+        data = learning_data(lws)
+        dev_rpl = replay.replay(lws, principal="alice", account_id=DEMO, dataset_id=data.dev)
+        sealed_rpl = replay.replay(lws, principal="bob", account_id=DEMO, dataset_id=data.sealed,
+                                   sealed_evaluation=True)
+        job = optimizer.optimize(lws, principal="alice", account_id=DEMO)
+        evaluation.evaluate(lws, principal="bob", account_id=DEMO,
+                            job_id=job["job_id"], dataset_id=data.sealed)
+        convs = {
+            r["scope"]: r["conversion_id"]
+            for r in lws.conn.execute("SELECT conversion_id, scope FROM conversions").fetchall()
+        }
+        key = lws.handle_key().hex()
+    finally:
+        lws.close()
+    sealed_needles = []
+    for name in ("messages.jsonl", "references.jsonl"):
+        for path in home.rglob(f"synthetic/{DEMO}/{data.sealed_snapshot}/{name}"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                m = item.get("message", item)
+                if isinstance(m, dict) and m.get("body_text"):
+                    sealed_needles.append(m["body_text"])
+    assert sealed_needles
+    all_routes = (
+        *DATA_ROUTES,
+        f"/v1/imports/{data.sealed}/messages",
+        f"/v1/learning/snapshots/{data.sealed_snapshot}/messages",
+        f"/v1/learning/conversions/{convs['sealed_test']}",
+        f"/v1/learning/replays/{sealed_rpl['replay_id']}",
+        f"/v1/learning/replays/{dev_rpl['replay_id']}",
+        f"/v1/learning/conversions/{convs['development']}",
+        f"/v1/learning/snapshots/{data.dev_snapshot}/messages",
+    )
+    srv, _ = start(home.resolve(), tmp_path)
+    try:
+        for path in all_routes:
+            status, _, headers, raw = call(srv, path)
+            assert status == 200, path
+            assert headers["Cache-Control"] == "no-store"
+            text = raw.decode("utf-8")
+            assert key not in text, path
+            for needle in sealed_needles:
+                assert needle not in text, (path, needle)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+

@@ -19,6 +19,11 @@ and Phase 3 ``split``, ``convert``,
 ``draft --lm litellm/<model>`` calls a networked model (production drafting); every learning
 command runs offline.
 
+``serve`` and ``api`` expose the ReplyOps API (:mod:`replyops.api`), the one operation catalog
+shared by every client: ``serve`` is its HTTP transport on ``127.0.0.1`` (used by the WebUI
+ReplyOps panel and other local systems; ``--scope draft`` enables drafting runs), ``api``
+calls one operation in-process.
+
 The standalone script also has ``replyops demo`` (:mod:`replyops.demo`), a scripted
 single-user walkthrough with a simulated second operator in its own demo home. It is not part
 of :func:`setup_parser`, so Hermes never exposes it, and a demo home opened here is read-only.
@@ -51,6 +56,8 @@ class CommandContext:
     workspace_factory: Callable[..., Workspace]  # accepts verify_config=False
     store_factory: Callable[[], Any]
     out: Callable[[str], None] = print
+    home: Path | None = None  # runtime home for serve/api (default: REPLYOPS_HOME or artifacts/)
+    state_db: Path | None = None  # job ledger for serve/api (default: from store_factory)
 
 
 def setup_parser(parser: argparse.ArgumentParser) -> None:
@@ -96,8 +103,11 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                           "LITELLM_MASTER_KEY; networked, production drafting only)")
     dsp.add_argument("--program", choices=list(drafting.PROGRAMS), default="plan_write",
                      help="plan_write (DSPy planner -> writer, default; uses an active release) "
-                          "or triage_reply (one call, strict JSON priority/tag/body baseline "
-                          "from prompts/triage_reply_v1.md)")
+                          "or triage_reply (one call, strict JSON reply: priority, tags, "
+                          "subject, body; baseline "
+                          "from the prompt skill prompts/replyops-triage-reply/SKILL.md)")
+    dsp.add_argument("--variant", help="A prompt variant of the program to draft with "
+                                       "(see: replyops api variants.list <program>)")
 
     show = subs.add_parser("show", help="Show a ReplyOps job's draft for operator review")
     show.add_argument("job")
@@ -233,9 +243,82 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     purge.add_argument("--confirm-digest", required=True,
                        help="The import's file_digest or the correction's text_digest")
 
+    from .api import BY_NAME, add_serve_arguments
+
+    srv = subs.add_parser("serve", help="Serve the ReplyOps API over HTTP on 127.0.0.1 "
+                                        "(read scope; --scope draft enables runs)")
+    add_serve_arguments(srv)
+    api = subs.add_parser("api", help="Call one ReplyOps API operation in-process "
+                                      "(the same catalog as replyops serve)")
+    api.add_argument("operation", choices=sorted(BY_NAME),
+                     help="Operation name (see: replyops api api.describe)")
+    api.add_argument("args", nargs="*", help="Path arguments of the operation (IDs)")
+    api.add_argument("--json", dest="body",
+                     help="JSON request body (runs.start, variants.*, evals.*)")
+    api.add_argument("--json-file", help="Read the JSON request body from this file")
+    api.add_argument("--prompt-file", action="append", default=[], metavar="PATH=FILE",
+                     help="variants.create/update: set prompt file PATH (relative to prompts/, "
+                          "e.g. replyops-triage-reply/SKILL.md) to the text of FILE; repeatable")
+    api.add_argument("--labels", help="labels.json for triage.evaluation")
+    api.add_argument("--no-wait", action="store_true",
+                     help="runs.start / evals.runs.start: return at once instead of waiting")
+
 
 def _emit(cc: CommandContext, payload: Any) -> None:
     cc.out(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+
+
+def ledger_path(store_factory: Callable[[], Any]) -> Path:
+    """The file behind the job ledger a store factory opens (Hermes: the plugin database)."""
+    store = store_factory()
+    try:
+        row = store.conn.execute("PRAGMA database_list").fetchone()
+    finally:
+        store.conn.close()
+    if row is None or not row[2]:
+        raise ValueError("The job ledger is not a file; pass --state-db.")
+    return Path(row[2])
+
+
+def _api_command(cc: CommandContext, args: argparse.Namespace) -> int:
+    """``serve`` (HTTP transport) and ``api`` (in-process call) of :mod:`replyops.api`."""
+    from . import api
+
+    home = (cc.home or replyops_home(None)).resolve()
+    state_db = cc.state_db or ledger_path(cc.store_factory)
+    if args.ro_command == "serve":
+        return api.run_serve(args, profile=cc.profile, home=home, state_db=state_db)
+    op = api.BY_NAME[args.operation]
+    body = (json.loads(args.body) if args.body else
+            json.loads(Path(args.json_file).read_text(encoding="utf-8-sig"))
+            if args.json_file else None)
+    for item in args.prompt_file:
+        relative, sep, file = item.partition("=")
+        if not sep or not relative or not file:
+            raise ValueError("--prompt-file takes PATH=FILE.")
+        body = body if isinstance(body, dict) else {}
+        body.setdefault("files", {})[relative] = Path(file).read_text(encoding="utf-8-sig")
+    lm = body.get("lm") if isinstance(body, dict) else None
+    judge_lm = body.get("judge_lm") if isinstance(body, dict) else None
+    # In-process, the operator may use any well-formed model, as with ``replyops draft --lm``.
+    models = tuple(dict.fromkeys(m for m in (lm, judge_lm, api.FAKE_LM)
+                                 if isinstance(m, str) and api.valid_model(m)))
+    config = api.ApiConfig(
+        profile=require_id(cc.profile, "profile"), home=home, state_db=state_db,
+        token_file=home / "unused-in-process.token", principal=cc.principal,
+        labels_file=Path(args.labels).resolve() if args.labels else None,
+        scopes=frozenset({"read", "draft", "prompts", "evals"}), models=models,
+        max_limit=api.HARD_MAX_LIMIT)
+    ctx = api.make_context(config)
+    status, payload = api.invoke(ctx, op, tuple(args.args), body)
+    if op.name == "runs.start" and status == 202 and not args.no_wait:
+        payload = {"run": ctx.manager.wait(payload["run"]["run_id"], timeout=24 * 3600)}
+        status = 200
+    if op.name == "evals.runs.start" and status == 202 and not args.no_wait:
+        payload = {"run": ctx.evals.wait(payload["run"]["run_id"], timeout=24 * 3600)}
+        status = 200
+    _emit(cc, {"status": int(status), **payload})
+    return 0 if status < 400 else 2
 
 
 def _json_file(path: str | None) -> dict[str, Any] | None:
@@ -296,7 +379,7 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                "show,revise,review,history,correct,approve-correction,purge,withdraw,"
                "config-pin,split,convert,conversion-status,gates,approve-conversion,"
                "convert-correction,replay,optimize,opt-status,evaluate,release-candidate,"
-               "promote,rollback,revoke-release,releases} ...")
+               "promote,rollback,revoke-release,releases,serve,api} ...")
         return 1
     if command == "config-pin":
         ws = cc.workspace_factory(verify_config=False)
@@ -306,6 +389,8 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
             return 0
         finally:
             ws.close()
+    if command in ("serve", "api"):
+        return _api_command(cc, args)
     ws = cc.workspace_factory()
     try:
         account = ws.accounts.for_profile(cc.profile)
@@ -432,7 +517,7 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                     ws, store, principal=cc.principal, account_id=account_id,
                     dataset_id=args.dataset, thread_id=args.thread, message_id=args.message,
                     lm=resolve_lm(args.lm) if args.program == "triage_reply"
-                    else production_lm(args.lm), program=args.program)
+                    else production_lm(args.lm), program=args.program, variant=args.variant)
             elif command == "revise":
                 result = drafting.revise_draft(
                     ws, store, principal=cc.principal, account_id=account_id, job_id=args.job,
@@ -498,7 +583,10 @@ def main(argv: list[str] | None = None) -> int:
         return open_store(db)
 
     cc = CommandContext(profile=profile, principal=identity.os_principal(),
-                        workspace_factory=workspace, store_factory=store)
+                        workspace_factory=workspace, store_factory=store,
+                        home=replyops_home(args.home),
+                        state_db=Path(args.state_db) if args.state_db else (
+                            replyops_home(args.home) / "state" / f"{profile}.db"))
     return dispatch(cc, args)
 
 

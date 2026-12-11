@@ -1,0 +1,24 @@
+{
+  "_comment": "Prompt configuration. Every prompt a drafting program sends lives in a file under this folder: SKILL.md files (Hermes skill format: YAML frontmatter plus a Markdown body) and references/*.md inputs. replyops/prompts.py reads prompts only through this file; no prompt text lives in code. Each program's prompt digest covers the exact bytes of its files, so any edit is a new prompt version and new draft jobs.",
+  "schema": "replyops.prompt_config/1",
+  "programs": {
+    "plan_write": {
+      "program_id": "replyops.plan_write",
+      "skills": {
+        "plan": "replyops-plan-reply/SKILL.md",
+        "write": "replyops-write-reply/SKILL.md"
+      },
+      "references": {
+        "user_profile": "references/default-user-profile.md",
+        "policy": "references/reply-policy.md"
+      }
+    },
+    "triage_reply": {
+      "program_id": "replyops.triage_reply",
+      "skills": {
+        "template": "replyops-triage-reply/SKILL.md"
+      },
+      "references": {}
+    }
+  }
+}

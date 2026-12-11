@@ -7,8 +7,11 @@ point-in-time replay run offline (template + Faker generator, local Presidio, fa
 Phase 4 (bounded `dspy.GEPA` job, independent sealed-test evaluator, DSPy program releases
 and rollback) runs offline with a fake LM and a fake reflection proposer: it proves the
 machinery and its gates only, and no quality improvement is or can be claimed. Phase 5's
-read-only ReplyOps panels in Hermes WebUI (loopback sidecar plus WebUI extension) are
-implemented offline ([WORKBENCH.md](WORKBENCH.md)); Phase 5 scheduling and drills remain
+ReplyOps panels in Hermes WebUI are implemented as one client of the **ReplyOps API**
+([API.md](API.md)): one operation catalog served by `hermes replyops serve` / `replyops serve`
+for the WebUI, the CLI (`replyops api <operation>`) and other local systems, read-only unless
+the server enables drafting runs (`--scope draft` with a model allowlist)
+([WORKBENCH.md](WORKBENCH.md)); Phase 5 scheduling and drills remain
 design. See [What runs today](#what-runs-today-phases-1-4) and the
 [Phase 0/1 evidence](evidence/phase-0.md).
 **Theme:** personal email drafting, replay, and governed continuous improvement with DSPy/GEPA.
@@ -719,7 +722,7 @@ release needs nothing new. Provenance, the rubric, the legitimate unlock route a
 commands: [HELPDESK_TICKETS.md](HELPDESK_TICKETS.md). Offline only so far (fake generator LM);
 a real generator LM uses the `litellm/<model>` factory. The shipped `ro-helpdesk-owner` account starts locked (`fictional_demo: false`).
 A baseline one-call program, `draft|replay --program triage_reply`
-(`prompts/triage_reply_v1.md`, strict JSON `priority`/`tag`/`body`), and
+(`prompts/replyops-triage-reply/SKILL.md`, strict JSON `priority`/`tags`/`subject`/`body`), and
 `scripts/triage_tickets.py` (predicted vs dataset queue and priority on the raw tickets)
 are described in [HELPDESK_TICKETS.md](HELPDESK_TICKETS.md#baseline-triage-prompt---program-triage_reply);
 offline only so far.

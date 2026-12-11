@@ -140,15 +140,36 @@ def replyops_sidecar_env(sidecar_env: dict[str, str]) -> dict[str, str]:
 
 
 def replyops_sidecar_cmd(profile: str, *, home: str | None = None,
-                         state_db: str | None = None, lab: Path = RO_LAB) -> list[str]:
-    """The read-only ReplyOps sidecar, run with the workshop's own environment (it needs the
-    PersonaDesk ledger package). Always on 127.0.0.1."""
+                         state_db: str | None = None, labels: str | None = None,
+                         draft_models: list[str] | None = None,
+                         models_from_proxy: bool = False,
+                         prompt_variants: bool = False,
+                         evals: bool = False,
+                         lab: Path = RO_LAB) -> list[str]:
+    """The ReplyOps API server (``replyops.sidecar`` = ``replyops serve``), run with the
+    workshop's own environment (it needs the PersonaDesk ledger package). Always on 127.0.0.1.
+    Read scope only unless ``draft_models`` is given: then ``--scope draft`` with exactly those
+    models allowed for drafting runs. ``prompt_variants`` adds ``--scope prompts`` (create,
+    edit and delete prompt variants from the panel); ``evals`` adds ``--scope evals`` (author,
+    approve and run evaluation definitions)."""
     cmd = [str(venv_python(lab / ".venv")), "-m", "replyops.sidecar", "--profile", profile,
            "--host", "127.0.0.1", "--port", str(RO_PORT)]
     if home:
         cmd += ["--home", home]
     if state_db:
         cmd += ["--state-db", state_db]
+    if labels:
+        cmd += ["--labels", labels]
+    if draft_models:
+        cmd += ["--scope", "draft"]
+        for model in draft_models:
+            cmd += ["--model", model]
+        if models_from_proxy:
+            cmd += ["--models-from-proxy"]
+    if prompt_variants:
+        cmd += ["--scope", "prompts"]
+    if evals:
+        cmd += ["--scope", "evals"]
     return cmd
 
 
@@ -229,6 +250,20 @@ def main(argv: list[str] | None = None) -> int:
                         help="ReplyOps runtime home (default: REPLYOPS_HOME or the lab's artifacts/replyops)")
     parser.add_argument("--replyops-state-db", default=None,
                         help="ReplyOps job ledger (default: <home>/state/<profile>.db)")
+    parser.add_argument("--replyops-labels", default=None,
+                        help="Optional labels.json for the ReplyOps read-only triage eval view")
+    parser.add_argument("--replyops-draft-model", action="append", default=None,
+                        help="Enable ReplyOps drafting runs from the panel with this model "
+                             "('fake' or 'litellm/<model>'; repeatable). Off by default.")
+    parser.add_argument("--replyops-models-from-proxy", action="store_true",
+                        help="With --replyops-draft-model: also allow every model the LiteLLM "
+                             "proxy serves (needs LITELLM_MASTER_KEY in this shell)")
+    parser.add_argument("--replyops-prompt-variants", action="store_true",
+                        help="Let the ReplyOps panel create, edit and delete prompt variants "
+                             "(the API's prompts scope). Off by default.")
+    parser.add_argument("--replyops-evals", action="store_true",
+                        help="Let the ReplyOps panel author, approve and run evaluation "
+                             "definitions (the API's evals scope). Off by default.")
     args = parser.parse_args(argv)
 
     if args.setup:
@@ -271,7 +306,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.replyops_profile:
             procs.append(spawn(
                 replyops_sidecar_cmd(args.replyops_profile, home=args.replyops_home,
-                                     state_db=args.replyops_state_db),
+                                     state_db=args.replyops_state_db,
+                                     labels=args.replyops_labels,
+                                     draft_models=args.replyops_draft_model,
+                                     models_from_proxy=args.replyops_models_from_proxy,
+                                     prompt_variants=args.replyops_prompt_variants,
+                                     evals=args.replyops_evals),
                 cwd=RO_LAB, env=replyops_sidecar_env(sidecar_env)))
         procs.append(spawn(
             [str(webui_python), "server.py"], cwd=WEBUI_DIR,

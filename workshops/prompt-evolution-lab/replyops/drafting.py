@@ -87,17 +87,37 @@ def _ledger_error(exc: Exception) -> ReplyOpsError:
 def draft_reply(
     ws: Workspace, store: Any, *, principal: str, account_id: str, dataset_id: str,
     thread_id: str, message_id: str | None = None, lm: Any = None,
-    program: str = "plan_write",
+    program: str = "plan_write", variant: str | None = None,
 ) -> dict[str, Any]:
     """Run the DSPy planner -> writer program, or ``program="triage_reply"`` (fake LM by
-    default), and save revision 1."""
-    from . import dspy_program, programs, triage_reply
+    default), and save revision 1. ``variant`` names a prompt variant
+    (:mod:`replyops.prompt_variants`) whose files replace the shipped prompt files for this
+    draft; plan_write then runs the variant's skills instead of any active release."""
+    from . import prompt_variants, prompts
 
     ws.authorize(principal, account_id, "draft", dataset_id)
     if program not in PROGRAMS:
         ws.audit(principal, account_id, "draft", dataset_id, "denied", "PROGRAM_NOT_CONFIGURED")
         raise ReplyOpsError("PROGRAM_NOT_CONFIGURED",
                             "No drafting program is configured under that name.")
+    files = variant_ref = None
+    if variant is not None:
+        try:
+            files, variant_ref = prompt_variants.resolve(ws.home, account_id, program, variant)
+        except ReplyOpsError as exc:
+            ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
+            raise
+    with prompts.using(files):
+        return _draft(ws, store, principal=principal, account_id=account_id,
+                      dataset_id=dataset_id, thread_id=thread_id, message_id=message_id,
+                      lm=lm, program=program, variant_ref=variant_ref)
+
+
+def _draft(ws: Workspace, store: Any, *, principal: str, account_id: str, dataset_id: str,
+           thread_id: str, message_id: str | None, lm: Any, program: str,
+           variant_ref: dict[str, Any] | None) -> dict[str, Any]:
+    from . import dspy_program, programs, triage_reply
+
     account = ws.accounts.get(account_id)
     try:
         source = resolve_draft_source(ws, account_id, dataset_id)
@@ -113,17 +133,27 @@ def draft_reply(
         program_key = (f"{triage_reply.PROGRAM_ID}@{triage_reply.PROGRAM_VERSION}"
                        f"#{triage_reply.program_digest()[:16]}")
         lm = lm if lm is not None else triage_reply.FakeTriageLM()
+    elif variant_ref is not None:  # an explicit prompt experiment: the variant's skills
+        artifact = programs.baseline_artifact()  # read through the variant's files
+        active = programs.ActiveProgram(artifact, programs.artifact_digest(artifact), None)
+        program_key = (f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}"
+                       f"#{active.digest[:12]}:{dspy_program.prompt_digest()[:12]}")
+        lm = lm if lm is not None else dspy_program.FakeReplyLM()
     else:
         try:
             active = programs.active_program(ws, account_id)  # released program or baseline
         except ReplyOpsError as exc:
             ws.audit(principal, account_id, "draft", dataset_id, "denied", exc.code)
             raise
-        program_key = f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}"
+        # the instructions' artifact digest and every prompt file: an edited prompt is a new job
+        program_key = (f"{dspy_program.PROGRAM_ID}@{dspy_program.PROGRAM_VERSION}"
+                       f"#{active.digest[:12]}:{dspy_program.prompt_digest()[:12]}")
         lm = lm if lm is not None else dspy_program.FakeReplyLM()
     release_id = active.release_id if active is not None else None
     lm_id = getattr(lm, "lm_id", "custom")
     release_key = f":{release_id}" if release_id else ""
+    if variant_ref is not None:
+        release_key += f":pv={variant_ref['name']}@{variant_ref['revision']}"
     key = ws.handle_key()
     source_ref = (f"{snapshot.snapshot_id}#{opaque_handle('th', snapshot, thread_id, key=key)}"
                   f"@{opaque_handle('msg', snapshot, context.target.message_id, key=key)}")
@@ -144,7 +174,8 @@ def draft_reply(
         try:
             job = _run_and_save(ws, store, job, source, context, lm, thread_id,
                                 principal=principal, account_id=account_id,
-                                dataset_id=dataset_id, program=active, triage=triage)
+                                dataset_id=dataset_id, program=active, triage=triage,
+                                variant_ref=variant_ref)
         finally:
             _ACTIVE.discard(job["job_id"])
     ws.audit(principal, account_id, "draft", dataset_id, job["status"])
@@ -156,7 +187,8 @@ def draft_reply(
 
 def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], source: Any, context: Any,
                   lm: Any, thread_id: str, *, principal: str, account_id: str,
-                  dataset_id: str, program: Any, triage: bool = False) -> dict[str, Any]:
+                  dataset_id: str, program: Any, triage: bool = False,
+                  variant_ref: dict[str, Any] | None = None) -> dict[str, Any]:
     from . import dspy_program, triage_reply
 
     try:
@@ -192,7 +224,8 @@ def _run_and_save(ws: Workspace, store: Any, job: dict[str, Any], source: Any, c
               "subject": result.subject, "plan": result.plan,
               "reason_codes": result.reason_codes, "input_class": source.input_class,
               "mode": source.mode,
-              **({"priority": result.priority, "tag": result.tag} if triage else {})}
+              "priority": result.priority, "tags": list(result.tags),  # reply contract
+              "prompt_variant": variant_ref}  # None: the shipped (baseline) prompt files
     store.save_draft(
         job_id=job["job_id"], client_id=account_id, body=result.body, evidence=evidence,
         uncertainties=[*dict.fromkeys([*(result.plan or {}).get("unresolved_questions", []),
@@ -224,7 +257,8 @@ def revise_draft(
               "reason": reason, "input_class": "real", "learning_eligible": False,
               "network": False,
               # triage labels of the model draft stay visible on the edited revision
-              **{k: parent["writer"][k] for k in ("priority", "tag") if k in parent["writer"]}}
+              **{k: parent["writer"][k] for k in ("priority", "tags", "tag")
+                 if k in parent["writer"]}}
     try:
         draft = store.revise_snapshot_draft(
             job_id=job_id, client_id=account_id, expected_hash=expected_hash, body=body,
@@ -288,6 +322,7 @@ def draft_history(ws: Workspace, store: Any, *, principal: str, account_id: str,
                   "backend": d["writer"].get("backend"), "author": d["writer"].get("author"),
                   "parent_hash": d["writer"].get("parent_hash"),
                   "priority": d["writer"].get("priority"), "tag": d["writer"].get("tag"),
+                  "tags": d["writer"].get("tags"),
                   "cited_message_ids": [e.get("message_id") for e in d["evidence"]]}
                  for d in store.drafts(job_id)]
     reviews = [{k: r[k] for k in ("review_id", "draft_hash", "reviewer", "decision",

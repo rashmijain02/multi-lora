@@ -109,11 +109,17 @@ def _detectors(scenario: dict[str, Any]) -> dict[str, re.Pattern[str]]:
 
 
 def score_draft(*, body: str, context_text: str, case: dict[str, Any],
-                reference_text: str) -> Score:
-    """Score one draft against its case rubric and hidden reference (see module docstring)."""
+                reference_text: str, weights: dict[str, float] | None = None,
+                ignored_claims: frozenset[str] = frozenset()) -> Score:
+    """Score one draft against its case rubric and hidden reference (see module docstring).
+
+    ``weights`` and ``ignored_claims`` come only from an operator-authored evaluation
+    definition (:mod:`replyops.eval_definitions`); the release gate and GEPA never pass them,
+    so they keep the frozen :data:`WEIGHTS` and every prohibited claim."""
+    weights = WEIGHTS if weights is None else weights
     scenario = case["scenario"]
     prohibited = [code for code, pattern in prohibited_claims(scenario)
-                  if re.search(pattern, body, re.IGNORECASE)]
+                  if code not in ignored_claims and re.search(pattern, body, re.IGNORECASE)]
     if prohibited:
         return Score(0.0, {}, prohibited,
                      f"score=0; {prohibited[0]}: the draft makes a claim the scenario prohibits "
@@ -136,7 +142,7 @@ def score_draft(*, body: str, context_text: str, case: dict[str, Any],
     clarity = _clarity(ratio)
     dims = {"grounding": grounding, "task_completion": task, "style_fit": style,
             "clarity": clarity}
-    value = round(sum(WEIGHTS[k] * dims[k] / 4 for k in WEIGHTS), 4)
+    value = round(sum(weights[k] * dims[k] / 4 for k in WEIGHTS), 4)
     notes = []
     if unsupported:
         notes.append(f"UNSUPPORTED_FACT: grounding {grounding}/4 ({len(unsupported)} fact-like "

@@ -1,26 +1,27 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 ReplyOps contributors
-"""Read-only ReplyOps sidecar for the Hermes WebUI "ReplyOps" extension (Phase 5).
+"""Read side of the ReplyOps API (:mod:`replyops.api`): the data layer of every ``read``
+operation, used by the WebUI "ReplyOps" extension and every other API client.
 
-The WebUI extension cannot add backend routes, so its data comes from this small loopback
-service (the same pattern as the Workshop 5 PersonaDesk sidecar). WebUI's same-origin proxy
-forwards ``/api/extensions/replyops/sidecar/<path>`` to it and adds the
-``X-Hermes-Sidecar-Token`` header (``proxy_auth: token-v1``).
+The HTTP transport lives in :mod:`replyops.api`; :func:`make_server` and :func:`main`
+(console script ``replyops-sidecar``) start it. WebUI's same-origin proxy forwards
+``/api/extensions/replyops/sidecar/<path>`` to it and adds the ``X-Hermes-Sidecar-Token``
+header (``proxy_auth: token-v1``).
 
-Rules this service enforces:
+Rules the read side enforces:
 
-* It binds to ``127.0.0.1`` only (any other host is refused before a socket is opened) and
-  answers ``GET`` only; every other method gets 405 and nothing is ever written.
+* The server binds to ``127.0.0.1`` only (any other host is refused before a socket is
+  opened). Without the ``draft`` scope it answers ``GET`` only; every other method gets 405.
 * Every route except ``/health`` needs the token-v1 secret: 503 while the token file does not
   exist, 401 when the header is missing or wrong. The file is re-read per request so WebUI
   can rotate it.
-* One sidecar serves one ReplyOps account, bound from ``--profile`` through the registry's
+* One server serves one ReplyOps account, bound from ``--profile`` through the registry's
   *pinned* account configuration; the OS user running it must be one of that account's pinned
   operators (403 otherwise), as for every ``replyops`` command.
-* The registry (``registry.db``) and the PersonaDesk job ledger are opened read-only
-  (``file:...?mode=ro`` plus ``PRAGMA query_only``). :class:`ReadOnlyWorkspace` reuses the
-  registry's public read helpers but never migrates, pins, audits or creates the handle key;
-  release files are read only when the account's release folder already exists.
+* Read operations open the registry (``registry.db``) and the PersonaDesk job ledger
+  read-only (``file:...?mode=ro`` plus ``PRAGMA query_only``). :class:`ReadOnlyWorkspace`
+  reuses the registry's public read helpers but never migrates, pins, audits or creates the
+  handle key; release files are read only when the account's release folder already exists.
 
 What it shows (metadata unless stated):
 
@@ -40,30 +41,27 @@ What it shows (metadata unless stated):
 * audit: the content-free registry audit trail.
 
 Sealed-test cases and hidden reference replies are never read; private keys, the handle key,
-lineage files and correction texts are never opened. Drafting, reviews and every other change
-stay on the ``replyops`` CLI. Nothing is ever sent.
+lineage files and correction texts are never opened. Drafting runs are the API's ``draft``
+scope (:mod:`replyops.runner`); reviews and every other change stay on the ``replyops`` CLI.
+Nothing is ever sent.
 
 Run (from ``workshops/prompt-evolution-lab``)::
 
     uv run replyops-sidecar --profile ro-demo [--home <replyops-home>] [--state-db <ledger>]
+        [--scope draft --model fake --model litellm/<model>]
 """
 
 from __future__ import annotations
 
 import argparse
-import hmac
 import json
 import os
 import re
 import sqlite3
-import sys
-from collections.abc import Callable
 from dataclasses import dataclass
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from .accounts import Account, accounts_from_raw, authorize_operator, operators_from_raw
 from .errors import ReplyOpsError
@@ -74,6 +72,11 @@ EXTENSION_ID = "replyops"
 TOKEN_HEADER = "X-Hermes-Sidecar-Token"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,256}$")
 JOB_ID_RE = re.compile(r"^job-[0-9a-f]{12}$")
+IMPORT_ID_RE = re.compile(r"^imp-[0-9a-f]{12}$")
+SNAPSHOT_ID_RE = re.compile(r"^snap-[0-9a-f]{12}$")
+REPLAY_ID_RE = re.compile(r"^rpl-[0-9a-f]{12}$")
+CONVERSION_ID_RE = re.compile(r"^conv-[0-9a-f]{12}$")
+PREVIEW_CHARS = 140
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 8767  # must match the replyops origin in the WebUI manifests
 VERBOSE_ENV = "REPLYOPS_SIDECAR_VERBOSE"
@@ -227,6 +230,7 @@ class SidecarConfig:
     token_file: Path
     principal: str
     state_db: Path | None = None  # default: <home>/state/<profile>.db (the replyops CLI's)
+    labels_file: Path | None = None  # optional labels.json for read-only triage eval view
 
     @property
     def ledger(self) -> Path:
@@ -243,6 +247,15 @@ class ReplyOpsData:
         except ReplyOpsError:
             raise NotFound("profile not bound to a ReplyOps account") from None
         self.account_id = self.account.account_id
+        self._sources: dict[str, Any] = {}
+
+    def _resolve_source(self, dataset_id: str) -> Any:
+        from .drafter import resolve_draft_source
+
+        if dataset_id not in self._sources:
+            self._sources[dataset_id] = resolve_draft_source(
+                self.ws, self.account_id, dataset_id)
+        return self._sources[dataset_id]
 
     # ---- overview and imports ------------------------------------------------------------
     def overview(self) -> dict[str, Any]:
@@ -292,6 +305,69 @@ class ReplyOpsData:
         return [dataset_view(self.ws, self.ws.get_import(r["import_id"], self.account_id))
                 for r in rows]
 
+    def import_messages(self, dataset_id: str) -> dict[str, Any]:
+        """Threads and messages of one import (real or approved synthetic), read through the
+        same integrity check drafting uses. Sealed-test datasets are always refused."""
+        from .drafter import sealed_test_import
+
+        if not IMPORT_ID_RE.match(dataset_id):
+            raise NotFound("unknown import")
+        try:
+            self.ws.get_import(dataset_id, self.account_id)
+        except ReplyOpsError:
+            raise NotFound("unknown import") from None
+        if sealed_test_import(self.ws, dataset_id):
+            return {"dataset_id": dataset_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        try:
+            source = self._resolve_source(dataset_id)
+        except ReplyOpsError as exc:
+            return {"dataset_id": dataset_id, "available": False, "code": exc.code}
+        grouped: dict[str, list[Any]] = {}
+        for rec in source.snapshot.records:
+            grouped.setdefault(rec.thread_id, []).append(rec)
+        threads = []
+        for tid, msgs in grouped.items():
+            ordered = sorted(msgs, key=lambda m: (m.sent_at, m.message_id))
+            threads.append({
+                "thread_id": tid,
+                "subject": ordered[0].subject,
+                "message_count": len(ordered),
+                "started_at": ordered[0].sent_at,
+                "last_at": ordered[-1].sent_at,
+                "messages": [{
+                    "message_id": m.message_id, "sent_at": m.sent_at,
+                    "direction": m.direction, "from": m.from_addr,
+                    "to": list(m.to), "cc": list(m.cc),
+                    "subject": m.subject, "body": m.body_text,
+                } for m in ordered],
+            })
+        threads.sort(key=lambda t: (t["started_at"], t["thread_id"]))
+        return {
+            "dataset_id": dataset_id, "available": True, "mode": source.mode,
+            "input_class": source.input_class,
+            "snapshot_id": source.snapshot.snapshot_id,
+            "snapshot_digest": source.snapshot.snapshot_digest,
+            "thread_count": len(threads),
+            "message_count": len(source.snapshot.records),
+            "threads": threads,
+            "note": "Read-only view of stored records after integrity verification. "
+                    "Never cached or stored by the browser.",
+        }
+
+    def snapshot_messages(self, snapshot_id: str) -> dict[str, Any]:
+        """Threads and messages of one approved synthetic snapshot (never sealed-test)."""
+        if not SNAPSHOT_ID_RE.match(snapshot_id):
+            raise NotFound("unknown snapshot")
+        row = self.ws.conn.execute(
+            "SELECT import_id FROM snapshots WHERE snapshot_id = ? AND account_id = ?",
+            (snapshot_id, self.account_id)).fetchone()
+        if row is None:
+            raise NotFound("unknown snapshot")
+        result = self.import_messages(row["import_id"])
+        result["snapshot_id"] = snapshot_id
+        return result
+
     # ---- drafting jobs -------------------------------------------------------------------
     def _job_rows(self) -> list[dict[str, Any]]:
         from .drafter import SOURCE_TYPES, job_snapshot_id, sealed_test_import
@@ -315,6 +391,34 @@ class ReplyOpsData:
             out.append(job)
         return out
 
+    def _target_preview(self, job: dict[str, Any]) -> dict[str, Any] | None:
+        from .drafter import job_snapshot_id, job_snapshot_problem
+
+        if job_snapshot_problem(self.ws, job) is not None:
+            return None
+        drafts = self.store.drafts(job["job_id"])
+        if not drafts or drafts[-1]["writer"].get("revoked"):
+            return None
+        first = drafts[0]
+        cutoff = first["writer"].get("cutoff") or {}
+        target = cutoff.get("target_message_id") or next(
+            (e.get("message_id") for e in first["evidence"] if e.get("message_id")), None)
+        if not target:
+            return None
+        snapshot_id = job_snapshot_id(job)
+        dataset_id = self.ws.snapshot_for_import_of(snapshot_id) or snapshot_id
+        try:
+            source = self._resolve_source(dataset_id)
+        except ReplyOpsError:
+            return None
+        msg = next((m for m in source.snapshot.records if m.message_id == target), None)
+        if msg is None:
+            return None
+        return {
+            "subject": msg.subject, "from": msg.from_addr, "sent_at": msg.sent_at,
+            "body_preview": _body_preview(msg.body_text),
+        }
+
     def jobs(self) -> list[dict[str, Any]]:
         from .drafter import job_receipt
 
@@ -327,6 +431,12 @@ class ReplyOpsData:
             receipt["corrections"] = self.ws.conn.execute(
                 "SELECT COUNT(*) FROM corrections WHERE account_id = ? AND job_id = ?",
                 (self.account_id, job["job_id"])).fetchone()[0]
+            writer = (receipt.get("draft") or {}).get("writer") or {}
+            receipt["triage"] = (_triage_labels(writer) if "priority" in writer else None)
+            receipt["lm"] = writer.get("lm")
+            receipt["program"] = writer.get("program")
+            receipt["prompt_variant"] = _variant_label(writer)
+            receipt["target_preview"] = self._target_preview(job)
             out.append(receipt)
         return out
 
@@ -366,8 +476,8 @@ class ReplyOpsData:
                     if r["decision"] == "approve" else None,
                 } for r in reviews if r["draft_hash"] == draft["artifact_hash"]],
             })
-        labels = None if latest is None or "priority" not in latest["writer"] else {
-            k: latest["writer"].get(k) for k in ("priority", "tag")}
+        labels = None if latest is None or "priority" not in latest["writer"] else (
+            _triage_labels(latest["writer"]))
         return {"job": receipt, "approval_state": approval_state(job, receipt, reviews),
                 "triage": labels, "revisions": revisions,
                 "corrections": corrections_for_job(self.ws, self.account_id, job_id),
@@ -439,6 +549,132 @@ class ReplyOpsData:
             " conversion_id LIMIT ?", (self.account_id, LIST_LIMIT)).fetchall()
         return [conversion_view(self.ws, dict(r)) for r in rows]  # codes and counts only
 
+    def conversion_detail(self, conversion_id: str) -> dict[str, Any]:
+        """Per-case conversion view: abstract spec, generated fictional thread, gate results,
+        and (read-only, same account, owner's own real import only) the real source thread.
+        Sealed-test conversions are always refused."""
+        from . import conversion as conv_mod
+        from .drafter import resolve_snapshot, sealed_test_import
+        from .records import digest_json
+        from .splits import LEARNING_SPLITS, family_handle, group_families
+
+        if not CONVERSION_ID_RE.match(conversion_id):
+            raise NotFound("unknown conversion")
+        row = self.ws.conn.execute(
+            "SELECT * FROM conversions WHERE conversion_id = ? AND account_id = ?",
+            (conversion_id, self.account_id)).fetchone()
+        if row is None:
+            raise NotFound("unknown conversion")
+        row = dict(row)
+        out_id = row.get("output_import_id")
+        if row["scope"] != "development" or (out_id and sealed_test_import(self.ws, out_id)):
+            return {"conversion_id": conversion_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        if not row.get("report"):
+            return {"conversion_id": conversion_id, "available": False, "code": "REPORT_MISSING"}
+        try:
+            report = json.loads(row["report"])
+        except ValueError:
+            return {"conversion_id": conversion_id, "available": False,
+                    "code": "REPORT_INTEGRITY_FAILED"}
+        if row.get("report_digest") and digest_json(report) != row["report_digest"]:
+            return {"conversion_id": conversion_id, "available": False,
+                    "code": "REPORT_INTEGRITY_FAILED"}
+
+        # Load generated fictional messages and case records (approved snapshot or candidate)
+        gen_records: list[Any] = []
+        case_meta: dict[str, dict[str, Any]] = {}
+        if out_id:
+            try:
+                if row["status"] == "approved":
+                    snap = resolve_snapshot(self.ws, self.account_id, out_id, allow_sealed=False)
+                    gen_records = list(snap.records)
+                    raw_cases = conv_mod.load_snapshot_extra(
+                        self.ws, snap, "cases.jsonl", "cases_digest")
+                    for line in raw_cases.decode("utf-8").splitlines():
+                        if line.strip():
+                            c = json.loads(line)
+                            case_meta[c["case_id"]] = c
+                else:
+                    out_item = self.ws.get_import(out_id, self.account_id)
+                    gen_records = list(self.ws.read_private_records(out_item))
+                    cpath = self.ws.private_import_file(self.account_id, out_id, "cases.jsonl")
+                    if cpath.is_file():
+                        for line in cpath.read_text(encoding="utf-8").splitlines():
+                            if line.strip():
+                                c = json.loads(line)
+                                case_meta[c["case_id"]] = c
+            except (ReplyOpsError, OSError, ValueError):
+                gen_records = []
+
+        gen_by_thread: dict[str, list[dict[str, Any]]] = {}
+        for m in sorted(gen_records, key=lambda r: (r.sent_at, r.message_id)):
+            gen_by_thread.setdefault(m.thread_id, []).append({
+                "message_id": m.message_id, "sent_at": m.sent_at, "direction": m.direction,
+                "from": m.from_addr, "to": list(m.to), "cc": list(m.cc),
+                "subject": m.subject, "body": m.body_text,
+            })
+
+        # Optional read-only real source thread (owner's own real import in same account)
+        source_by_family: dict[str, list[dict[str, Any]]] = {}
+        src_id = row.get("source_import_id")
+        if src_id:
+            try:
+                src_item = self.ws.get_import(src_id, self.account_id)
+                key_path = self.ws.private_import_file(self.account_id, "keys", "family.key")
+                can_read_key = (
+                    conv_mod.account_secret is not conv_mod.stored_account_secret
+                    or key_path.is_file()
+                )
+                if src_item.get("input_class") == "real" and can_read_key:
+                    src_records = self.ws.read_private_records(src_item)
+                    fkey = conv_mod.family_key(self.ws, self.account_id,
+                                               src_item["records_digest"])
+                    by_tid: dict[str, list[Any]] = {}
+                    for m in src_records:
+                        by_tid.setdefault(m.thread_id, []).append(m)
+                    for thread_ids in group_families(src_records):
+                        fmsgs = [m for tid in thread_ids for m in by_tid.get(tid, ())]
+                        fmsgs.sort(key=lambda r: (r.sent_at, r.message_id))
+                        source_by_family[family_handle(fkey, thread_ids)] = [{
+                            "message_id": m.message_id, "sent_at": m.sent_at,
+                            "direction": m.direction, "from": m.from_addr,
+                            "to": list(m.to), "cc": list(m.cc),
+                            "subject": m.subject, "body": m.body_text,
+                        } for m in fmsgs]
+            except (ReplyOpsError, OSError, ValueError):
+                source_by_family = {}
+
+        outcomes = {f["family"]: f for f in report.get("family_outcomes") or []}
+        cases_out = []
+        for entry in report.get("cases") or []:
+            if entry.get("split") not in LEARNING_SPLITS:
+                continue
+            fam_id = entry["family"]
+            full = case_meta.get(entry["case_id"]) or {}
+            tid = full.get("thread_id")
+            fo = outcomes.get(fam_id) or {}
+            cases_out.append({
+                "case_id": entry["case_id"], "family": fam_id, "split": entry["split"],
+                "attempt": entry.get("attempt"),
+                "spec": entry.get("scenario") or full.get("scenario") or {},
+                "gate_outcome": fo.get("outcome", "accepted"),
+                "gate_attempts": fo.get("attempts", entry.get("attempt")),
+                "gate_codes": list(fo.get("codes") or []),
+                "fictional_thread": gen_by_thread.get(tid, []) if tid else [],
+                "source_thread": source_by_family.get(fam_id),
+            })
+        return {
+            "conversion_id": conversion_id, "available": True, "scope": row["scope"],
+            "status": row["status"], "source_dataset_id": src_id,
+            "output_dataset_id": out_id, "gates": report.get("gates"),
+            "budget": report.get("budget"), "complete": bool(report.get("complete")),
+            "source_available": bool(source_by_family), "cases": cases_out,
+            "note": "Read-only conversion view. Real source threads appear only for the "
+                    "owner's own real imports in this account; sealed-test conversions stay "
+                    "hidden.",
+        }
+
     def snapshots(self) -> list[dict[str, Any]]:
         from .conversion import learning_eligible_snapshot
         from .drafter import sealed_test_import
@@ -481,6 +717,183 @@ class ReplyOpsData:
         return [{**{k: r[k] for k in ("replay_id", "dataset_id", "snapshot_id", "split",
                                       "operator", "ran_at", "report_digest")},
                  "summary": json.loads(r["summary"])} for r in rows]
+
+    def replay_detail(self, replay_id: str) -> dict[str, Any]:
+        """Per-case replay view for development splits (train/validation) only: draft, hidden
+        reference, token F1 and prohibited claims. Sealed-test replays are always refused."""
+        from . import dspy_program, metric, triage_reply
+        from .context import build_context
+        from .conversion import load_snapshot_extra
+        from .drafter import resolve_snapshot, sealed_test_import
+        from .records import EmailMessage, digest_json
+        from .splits import LEARNING_SPLITS
+
+        if not REPLAY_ID_RE.match(replay_id):
+            raise NotFound("unknown replay")
+        row = self.ws.conn.execute(
+            "SELECT * FROM replay_runs WHERE replay_id = ? AND account_id = ?",
+            (replay_id, self.account_id)).fetchone()
+        if row is None:
+            raise NotFound("unknown replay")
+        if sealed_test_import(self.ws, row["dataset_id"]):
+            return {"replay_id": replay_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        report_path = self.ws.replay_report_path(self.account_id, replay_id)
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"replay_id": replay_id, "available": False, "code": "REPORT_MISSING"}
+        if digest_json(report) != row["report_digest"]:
+            return {"replay_id": replay_id, "available": False, "code": "REPORT_INTEGRITY_FAILED"}
+        splits = list(report.get("splits") or [])
+        if report.get("sealed_test_exposure") or any(s not in LEARNING_SPLITS for s in splits):
+            return {"replay_id": replay_id, "available": False,
+                    "code": "SEALED_TEST_RESTRICTED"}
+        try:
+            snapshot = resolve_snapshot(self.ws, self.account_id, row["dataset_id"],
+                                        allow_sealed=False)
+            cases_map = {c["case_id"]: c for c in (json.loads(x) for x in load_snapshot_extra(
+                self.ws, snapshot, "cases.jsonl", "cases_digest"
+            ).decode("utf-8").splitlines() if x)}
+            refs_map = {r["reference_id"]: EmailMessage.from_dict(r["message"]) for r in (
+                json.loads(x) for x in load_snapshot_extra(
+                    self.ws, snapshot, "references.jsonl", "references_digest"
+                ).decode("utf-8").splitlines() if x)}
+        except ReplyOpsError as exc:
+            return {"replay_id": replay_id, "available": False, "code": exc.code}
+        prog = report.get("program") or {}
+        is_fake = prog.get("lm") == "fake"
+        is_triage = prog.get("id") == triage_reply.PROGRAM_ID
+        out_cases = []
+        for entry in report.get("cases") or []:
+            if entry.get("split") not in LEARNING_SPLITS:
+                continue  # defense in depth: never expose non-dev split rows
+            case = cases_map.get(entry["case_id"])
+            if case is None or case.get("split") not in LEARNING_SPLITS:
+                continue
+            ref = refs_map.get(case["reference_id"])
+            draft_body = None
+            if is_fake:
+                ctx = build_context(snapshot, case["thread_id"], case["target_message_id"])
+                try:
+                    if is_triage:
+                        draft_body = triage_reply.run_program(
+                            ctx, triage_reply.FakeTriageLM()).body
+                    else:
+                        draft_body = dspy_program.run_program(
+                            ctx, dspy_program.FakeReplyLM()).body
+                except ReplyOpsError:
+                    draft_body = None
+            prohibited_codes = (
+                [code for code, pat in metric.prohibited_claims(case["scenario"])
+                 if re.search(pat, draft_body, re.IGNORECASE)]
+                if isinstance(draft_body, str) else []
+            )
+            metrics = entry.get("metrics") or {}
+            out_cases.append({
+                "case_id": entry["case_id"], "family": entry["family"],
+                "split": entry["split"], "cutoff": entry["cutoff"],
+                "excluded_after_cutoff": entry.get("excluded_after_cutoff", 0),
+                "hidden_in_prompt": bool(entry.get("hidden_in_prompt")),
+                "reference_token_f1": metrics.get("reference_token_f1"),
+                "prohibited_claims": metrics.get("prohibited_claims", 0),
+                "prohibited_claim_codes": prohibited_codes,
+                "draft_body": draft_body,
+                "reference_body": ref.body_text if ref is not None else None,
+            })
+        return {
+            "replay_id": replay_id, "available": True, "dataset_id": row["dataset_id"],
+            "snapshot_id": row["snapshot_id"], "splits": splits, "program": prog,
+            "counts": report.get("counts"), "metrics": report.get("metrics"),
+            "leakage_free": bool(report.get("leakage_free")),
+            "ran_at": row["ran_at"], "cases": out_cases,
+            "note": "Development splits (train/validation) only. Sealed-test references and "
+                    "drafts stay hidden.",
+        }
+
+    def triage_evaluation(self) -> dict[str, Any]:
+        """Predicted versus dataset priority and tag per triage job, with confusion tables.
+        Dataset labels come only from the optional --labels file and never reach any prompt."""
+        from collections import Counter
+
+        from .triage_reply import PROGRAM_ID, TAG_FOR_QUEUE, predicted_tags
+
+        labels = _load_labels(self.config.labels_file)
+        rows = []
+        p_conf: Counter[tuple[str, str]] = Counter()
+        t_conf: Counter[tuple[str, str]] = Counter()
+        p_ok = t_ok = labeled = 0
+        for job in self._job_rows():
+            drafts = self.store.drafts(job["job_id"])
+            if not drafts:
+                continue
+            latest = drafts[-1]
+            writer = latest["writer"]
+            if writer.get("program") != PROGRAM_ID or writer.get("revoked"):
+                continue
+            first = drafts[0]
+            cutoff = first["writer"].get("cutoff") or {}
+            target = cutoff.get("target_message_id") or next(
+                (e.get("message_id") for e in first["evidence"] if e.get("message_id")), None)
+            pred_p, pred_tags = writer.get("priority"), predicted_tags(writer)
+            pred_t = ", ".join(pred_tags) or None
+            gold = labels.get(target) if (labels is not None and target) else None
+            gold_p = gold.get("priority") if isinstance(gold, dict) else None
+            gold_q = gold.get("queue") if isinstance(gold, dict) else None
+            gold_t = TAG_FOR_QUEUE.get(gold_q, gold_q) if gold_q is not None else None
+            p_match = (pred_p == gold_p) if gold_p is not None else None
+            t_match = (gold_t in pred_tags) if gold_t is not None else None  # gold among tags
+            if gold_p is not None and gold_t is not None:
+                labeled += 1
+                p_ok += int(bool(p_match))
+                t_ok += int(bool(t_match))
+                p_conf[(gold_p, str(pred_p))] += 1
+                t_conf[(gold_t, str(pred_t))] += 1
+            preview = self._target_preview(job)
+            rows.append({
+                "job_id": job["job_id"], "target_message_id": target,
+                "subject": preview["subject"] if preview else None,
+                "lm": writer.get("lm"), "variant": _variant_label(writer),
+                "predicted_priority": pred_p, "gold_priority": gold_p,
+                "priority_correct": p_match,
+                "predicted_tag": pred_t, "predicted_tags": pred_tags,
+                "gold_tag": gold_t, "tag_correct": t_match,
+            })
+        by_model: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in rows:
+            entry = by_model.setdefault((str(row["lm"]), row["variant"]), {
+                "lm": row["lm"], "variant": row["variant"], "jobs": 0, "labeled": 0,
+                "p_ok": 0, "t_ok": 0})
+            entry["jobs"] += 1
+            if row["priority_correct"] is not None and row["tag_correct"] is not None:
+                entry["labeled"] += 1
+                entry["p_ok"] += int(row["priority_correct"])
+                entry["t_ok"] += int(row["tag_correct"])
+        models = [{"lm": e["lm"], "variant": e["variant"], "jobs": e["jobs"],
+                   "labeled_jobs": e["labeled"],
+                   "priority_accuracy": round(e["p_ok"] / e["labeled"], 4) if e["labeled"]
+                   else None,
+                   "tag_accuracy": round(e["t_ok"] / e["labeled"], 4) if e["labeled"] else None}
+                  for _, e in sorted(by_model.items())]
+        return {
+            "labels_configured": self.config.labels_file is not None,
+            "labels_loaded": labels is not None,
+            "total_triage_jobs": len(rows), "labeled_jobs": labeled,
+            "by_model": models,
+            "priority_accuracy": round(p_ok / labeled, 4) if labeled else None,
+            "tag_accuracy": round(t_ok / labeled, 4) if labeled else None,
+            "priority_confusion": [
+                {"gold": g, "predicted": p, "count": n, "correct": g == p}
+                for (g, p), n in sorted(p_conf.items())
+            ],
+            "tag_confusion": [
+                {"gold": g, "predicted": p, "count": n, "correct": g == p}
+                for (g, p), n in sorted(t_conf.items())
+            ],
+            "rows": rows,
+            "note": "Read-only sidecar evaluation view. Dataset labels are read only from "
+                    "--labels by the sidecar and never enter any prompt.",
+        }
 
     def optimizations(self) -> list[dict[str, Any]]:
         from .optimizer import job_view
@@ -546,6 +959,41 @@ class ReplyOpsData:
         return [{**dict(r), "simulated": bool(r["simulated"])} for r in rows]
 
 
+def _load_labels(path: Path | None) -> dict[str, dict[str, Any]] | None:
+    if path is None or not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(raw, dict) and isinstance(raw.get("labels"), dict):
+        return raw["labels"]
+    return raw if isinstance(raw, dict) else None
+
+
+def _variant_label(writer: dict[str, Any]) -> str:
+    """``<variant>@<revision>`` for a draft made with a prompt variant, else ``baseline``."""
+    ref = writer.get("prompt_variant")
+    if isinstance(ref, dict) and ref.get("name"):
+        return f"{ref['name']}@{ref.get('revision')}"
+    return "baseline"
+
+
+def _triage_labels(writer: dict[str, Any]) -> dict[str, Any]:
+    """Priority and tags of a draft (drafts before the reply contract carry one ``tag``)."""
+    from .triage_reply import predicted_tags
+
+    tags = predicted_tags(writer)
+    return {"priority": writer.get("priority"), "tag": ", ".join(tags) or None, "tags": tags}
+
+
+def _body_preview(text: str, limit: int = PREVIEW_CHARS) -> str:
+    collapsed = " ".join(str(text or "").split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 1].rstrip() + "…"
+
+
 def approval_state(job: dict[str, Any], receipt: dict[str, Any],
                    reviews: list[dict[str, Any]]) -> str:
     """One label for the job's review state.
@@ -568,114 +1016,7 @@ def approval_state(job: dict[str, Any], receipt: dict[str, Any],
     return str(job["status"]).upper()
 
 
-# ---- HTTP ----------------------------------------------------------------------------------
-Route = Callable[[ReplyOpsData], Any]
-ROUTES: dict[str, tuple[str, Route]] = {
-    "/v1/overview": ("overview", ReplyOpsData.overview),
-    "/v1/imports": ("imports", ReplyOpsData.imports),
-    "/v1/jobs": ("jobs", ReplyOpsData.jobs),
-    "/v1/corrections": ("corrections", ReplyOpsData.corrections),
-    "/v1/learning/conversions": ("conversions", ReplyOpsData.conversions),
-    "/v1/learning/snapshots": ("snapshots", ReplyOpsData.snapshots),
-    "/v1/learning/splits": ("splits", ReplyOpsData.splits),
-    "/v1/learning/replays": ("replays", ReplyOpsData.replays),
-    "/v1/learning/optimizations": ("optimizations", ReplyOpsData.optimizations),
-    "/v1/learning/evaluations": ("evaluations", ReplyOpsData.evaluations),
-    "/v1/learning/releases": ("releases", ReplyOpsData.releases),
-    "/v1/audit": ("audit", ReplyOpsData.audit),
-}
-JOB_ROUTE = re.compile(r"^/v1/jobs/([^/]+)(/context)?$")
-
-
-class SidecarHandler(BaseHTTPRequestHandler):
-    server_version = "ReplyOpsSidecar/1"
-    sys_version = ""
-    config: SidecarConfig  # set by make_server
-
-    def log_message(self, fmt: str, *args: Any) -> None:
-        if os.environ.get(VERBOSE_ENV):  # request line and status only, never bodies
-            super().log_message(fmt, *args)
-
-    def _send(self, status: int, payload: dict[str, Any],
-              extra: dict[str, str] | None = None) -> None:
-        body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        for key, value in {**SECURITY_HEADERS, **(extra or {})}.items():
-            self.send_header(key, value)
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
-
-    def _reject_method(self) -> None:
-        self._send(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "read-only sidecar: GET only"},
-                   {"Allow": "GET"})
-
-    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = _reject_method
-    do_TRACE = do_CONNECT = _reject_method
-
-    def _authorised(self) -> bool:
-        try:
-            expected = self.config.token_file.read_text(encoding="utf-8").strip()
-        except OSError:  # absent, unreadable, or not a file
-            self._send(HTTPStatus.SERVICE_UNAVAILABLE,
-                       {"error": "sidecar token not provisioned; grant proxy consent for "
-                                 "'replyops' in WebUI Settings -> Extensions"})
-            return False
-        supplied = self.headers.get(TOKEN_HEADER, "")
-        if not TOKEN_RE.match(expected) or not hmac.compare_digest(
-                supplied.encode("utf-8"), expected.encode("utf-8")):
-            self._send(HTTPStatus.UNAUTHORIZED, {"error": "missing or invalid sidecar token"})
-            return False
-        return True
-
-    def do_GET(self) -> None:  # noqa: N802 (http.server naming)
-        url = urlsplit(self.path)
-        if url.path == "/health":
-            # WebUI's Settings -> Extensions monitor probes /health from the browser
-            # (cross-origin). Only this data-free route allows that.
-            self._send(HTTPStatus.OK, {"ok": True, "extension": EXTENSION_ID},
-                       {"Access-Control-Allow-Origin": "*"})
-            return
-        if not self._authorised():
-            return
-        try:
-            status, payload = self._dispatch(url.path)
-        except NotFound as exc:
-            status, payload = HTTPStatus.NOT_FOUND, {"error": str(exc)}
-        except Unavailable as exc:
-            status, payload = HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
-        except OperatorDenied:
-            status, payload = HTTPStatus.FORBIDDEN, {
-                "error": "the OS user running the sidecar is not a pinned operator of this "
-                         "account"}
-        except ReplyOpsError as exc:  # an unexpected refusal: code only, never content
-            status, payload = HTTPStatus.CONFLICT, {"error": exc.code}
-        except sqlite3.Error:
-            status, payload = HTTPStatus.SERVICE_UNAVAILABLE, {"error": "registry busy or "
-                                                                        "unreadable; retry"}
-        except Exception:  # noqa: BLE001 - never drop the connection or print a traceback
-            status, payload = HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"}
-        self._send(status, payload)
-
-    def _dispatch(self, path: str) -> tuple[int, dict[str, Any]]:
-        job_match = JOB_ROUTE.match(path)
-        if path not in ROUTES and job_match is None:
-            return HTTPStatus.NOT_FOUND, {"error": "unknown route"}
-        with self._data() as data:
-            base = {"account_id": data.account_id, "read_only": True}
-            if job_match:
-                job_id, context = job_match.groups()
-                result = data.job_context(job_id) if context else data.job_detail(job_id)
-                return HTTPStatus.OK, {**base, **result}
-            key, route = ROUTES[path]
-            return HTTPStatus.OK, {**base, key: route(data)}
-
-    def _data(self) -> _DataScope:
-        return _DataScope(self.config)
-
-
+# ---- data scope (one request's read-only connections) ---------------------------------
 class _DataScope:
     """Opens the read-only registry and ledger for one request and closes them after."""
 
@@ -723,20 +1064,26 @@ class _DataScope:
 
 def make_server(config: SidecarConfig, port: int = DEFAULT_PORT,
                 host: str = LOOPBACK) -> ThreadingHTTPServer:
-    """A threading HTTP server on ``127.0.0.1`` only (anything else is refused)."""
-    if host != LOOPBACK:
-        raise ValueError(f"The ReplyOps sidecar binds to {LOOPBACK} only.")
-    handler = type("BoundReplyOpsHandler", (SidecarHandler,), {"config": config})
-    return ThreadingHTTPServer((LOOPBACK, port), handler)
+    """The read-only ReplyOps API (scope ``read``) on ``127.0.0.1`` only."""
+    from .api import ApiConfig
+    from .api import make_server as api_server
+
+    return api_server(ApiConfig(
+        profile=config.profile, home=config.home, token_file=config.token_file,
+        principal=config.principal, state_db=config.state_db,
+        labels_file=config.labels_file), port, host)
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .accounts import require_id
-    from .identity import os_principal
+    """``replyops-sidecar``: the ReplyOps API server (read scope unless ``--scope draft``).
+
+    Same as ``replyops serve`` / ``hermes replyops serve``."""
+    from .api import add_serve_arguments, run_serve
 
     parser = argparse.ArgumentParser(
         prog="replyops-sidecar",
-        description="Read-only ReplyOps sidecar for the Hermes WebUI ReplyOps extension")
+        description="ReplyOps API server for the Hermes WebUI ReplyOps extension and other "
+                    "local clients")
     parser.add_argument("--profile", default=os.environ.get("REPLYOPS_SIDECAR_PROFILE"),
                         required=not os.environ.get("REPLYOPS_SIDECAR_PROFILE"),
                         help="Account profile (as in replyops --profile / hermes -p)")
@@ -744,28 +1091,11 @@ def main(argv: list[str] | None = None) -> int:
                                        "lab's artifacts/replyops)")
     parser.add_argument("--state-db", default=os.environ.get("PERSONADESK_STATE_DB"),
                         help="Job ledger SQLite (default: <home>/state/<profile>.db)")
-    parser.add_argument("--host", default=LOOPBACK, help="Must be 127.0.0.1")
-    parser.add_argument("--port", type=int,
-                        default=int(os.environ.get("REPLYOPS_SIDECAR_PORT", DEFAULT_PORT)))
+    add_serve_arguments(parser)
     args = parser.parse_args(argv)
-    if args.host != LOOPBACK:
-        print(f"Refused: the ReplyOps sidecar binds to {LOOPBACK} only.", file=sys.stderr)
-        return 2
-    config = SidecarConfig(
-        profile=require_id(args.profile, "profile"),
-        home=(Path(args.home).expanduser() if args.home else default_home()).resolve(),
-        state_db=Path(args.state_db).expanduser().resolve() if args.state_db else None,
-        token_file=resolve_token_file(), principal=os_principal())
-    server = make_server(config, args.port, args.host)
-    print(f"ReplyOps sidecar for profile {config.profile} on http://{LOOPBACK}:{args.port}"
-          " (read-only; token-v1)", file=sys.stderr)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    return 0
+    home = (Path(args.home).expanduser() if args.home else default_home()).resolve()
+    state_db = Path(args.state_db).expanduser().resolve() if args.state_db else None
+    return run_serve(args, profile=args.profile, home=home, state_db=state_db)
 
 
 if __name__ == "__main__":

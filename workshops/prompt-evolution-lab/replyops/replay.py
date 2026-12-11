@@ -99,17 +99,17 @@ def _triage_metrics(case: dict[str, Any], drafted: Any, invalid: str | None, *,
     scenario = case.get("scenario") if isinstance(case.get("scenario"), dict) else {}
     gold_priority = scenario.get("priority")
     gold_tag = TAG_FOR_QUEUE.get(scenario.get("queue"))
-    predicted = {"priority": None, "tag": None} if drafted is None else {
-        "priority": drafted.priority, "tag": drafted.tag}
+    predicted = {"priority": None, "tags": []} if drafted is None else {
+        "priority": drafted.priority, "tags": list(drafted.tags)}
     scored = failure(invalid) if drafted is None else score_draft(
         body=drafted.body, context_text=context.render(), case=case,
         reference_text=reference.body_text)
     return {"invalid_output": invalid, "predicted_priority": predicted["priority"],
-            "gold_priority": gold_priority, "predicted_tag": predicted["tag"],
+            "gold_priority": gold_priority, "predicted_tags": predicted["tags"],
             "gold_tag": gold_tag,
             "priority_correct": None if gold_priority is None
             else predicted["priority"] == gold_priority,
-            "tag_correct": None if gold_tag is None else predicted["tag"] == gold_tag,
+            "tag_correct": None if gold_tag is None else gold_tag in predicted["tags"],
             "rubric": scored.as_dict()}
 
 
