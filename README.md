@@ -150,6 +150,15 @@ under [Intended result](#intended-result). For managed hosting, see the email wo
 
 ## Proposed research workshops
 
+[Verified Reply Lab](docs/verified-reply-lab/PROPOSAL.md) proposes a neurosymbolic
+extension to the email-response learning path: Hermes/PersonaDesk proposes typed reply
+plans, independent Python/Z3 checks enforce approved policy, and restricted rendering
+binds verification to the exact unsent draft and evidence snapshot. It compares ordinary
+rules with solver-backed verification, preserves human review, and explicitly separates
+verified plans from unverified free prose. Six core labs reuse Priya, Daniel, and Noah;
+optional labs explore autoformalization and small-model learning. Proposal only: no
+runtime implementation, measured results, or sending capability.
+
 [Leadership Evidence Lab](docs/leadership-evidence-lab/PROPOSAL.md) proposes a
 neuroscience-informed, Hugging Face-based workshop on whether communication contains
 enough evidence for empathy, decision-process, and leadership-style inferences. It separates
