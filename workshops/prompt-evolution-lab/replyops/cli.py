@@ -106,6 +106,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                           "or triage_reply (one call, strict JSON reply: priority, tags, "
                           "subject, body; baseline "
                           "from the prompt skill prompts/replyops-triage-reply/SKILL.md)")
+    dsp.add_argument("--variant", help="A prompt variant of the program to draft with "
+                                       "(see: replyops api variants.list <program>)")
 
     show = subs.add_parser("show", help="Show a ReplyOps job's draft for operator review")
     show.add_argument("job")
@@ -251,10 +253,15 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     api.add_argument("operation", choices=sorted(BY_NAME),
                      help="Operation name (see: replyops api api.describe)")
     api.add_argument("args", nargs="*", help="Path arguments of the operation (IDs)")
-    api.add_argument("--json", dest="body", help="JSON request body (runs.start)")
+    api.add_argument("--json", dest="body",
+                     help="JSON request body (runs.start, variants.*, evals.*)")
+    api.add_argument("--json-file", help="Read the JSON request body from this file")
+    api.add_argument("--prompt-file", action="append", default=[], metavar="PATH=FILE",
+                     help="variants.create/update: set prompt file PATH (relative to prompts/, "
+                          "e.g. replyops-triage-reply/SKILL.md) to the text of FILE; repeatable")
     api.add_argument("--labels", help="labels.json for triage.evaluation")
     api.add_argument("--no-wait", action="store_true",
-                     help="runs.start: return at once instead of waiting for the run")
+                     help="runs.start / evals.runs.start: return at once instead of waiting")
 
 
 def _emit(cc: CommandContext, payload: Any) -> None:
@@ -282,20 +289,33 @@ def _api_command(cc: CommandContext, args: argparse.Namespace) -> int:
     if args.ro_command == "serve":
         return api.run_serve(args, profile=cc.profile, home=home, state_db=state_db)
     op = api.BY_NAME[args.operation]
-    body = json.loads(args.body) if args.body else None
+    body = (json.loads(args.body) if args.body else
+            json.loads(Path(args.json_file).read_text(encoding="utf-8-sig"))
+            if args.json_file else None)
+    for item in args.prompt_file:
+        relative, sep, file = item.partition("=")
+        if not sep or not relative or not file:
+            raise ValueError("--prompt-file takes PATH=FILE.")
+        body = body if isinstance(body, dict) else {}
+        body.setdefault("files", {})[relative] = Path(file).read_text(encoding="utf-8-sig")
     lm = body.get("lm") if isinstance(body, dict) else None
+    judge_lm = body.get("judge_lm") if isinstance(body, dict) else None
     # In-process, the operator may use any well-formed model, as with ``replyops draft --lm``.
-    models = (lm,) if isinstance(lm, str) and api.valid_model(lm) else (api.FAKE_LM,)
+    models = tuple(dict.fromkeys(m for m in (lm, judge_lm, api.FAKE_LM)
+                                 if isinstance(m, str) and api.valid_model(m)))
     config = api.ApiConfig(
         profile=require_id(cc.profile, "profile"), home=home, state_db=state_db,
         token_file=home / "unused-in-process.token", principal=cc.principal,
         labels_file=Path(args.labels).resolve() if args.labels else None,
-        scopes=frozenset({"read", "draft"}), models=models,
+        scopes=frozenset({"read", "draft", "prompts", "evals"}), models=models,
         max_limit=api.HARD_MAX_LIMIT)
     ctx = api.make_context(config)
     status, payload = api.invoke(ctx, op, tuple(args.args), body)
     if op.name == "runs.start" and status == 202 and not args.no_wait:
         payload = {"run": ctx.manager.wait(payload["run"]["run_id"], timeout=24 * 3600)}
+        status = 200
+    if op.name == "evals.runs.start" and status == 202 and not args.no_wait:
+        payload = {"run": ctx.evals.wait(payload["run"]["run_id"], timeout=24 * 3600)}
         status = 200
     _emit(cc, {"status": int(status), **payload})
     return 0 if status < 400 else 2
@@ -497,7 +517,7 @@ def _dispatch(cc: CommandContext, args: argparse.Namespace) -> int:
                     ws, store, principal=cc.principal, account_id=account_id,
                     dataset_id=args.dataset, thread_id=args.thread, message_id=args.message,
                     lm=resolve_lm(args.lm) if args.program == "triage_reply"
-                    else production_lm(args.lm), program=args.program)
+                    else production_lm(args.lm), program=args.program, variant=args.variant)
             elif command == "revise":
                 result = drafting.revise_draft(
                     ws, store, principal=cc.principal, account_id=account_id, job_id=args.job,

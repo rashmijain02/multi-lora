@@ -191,7 +191,7 @@ def draft_thread(
 WRITER_RECEIPT_FIELDS = ("backend", "version", "model", "program", "program_version", "lm",
                          "lm_version", "dspy", "network", "lm_endpoint", "input_snapshot_digest",
                          "context_digest", "program_digest", "program_release", "prompt_digest",
-                         "priority", "tag", "tags")
+                         "priority", "tag", "tags", "prompt_variant")
 
 
 def job_snapshot_problem(ws: Workspace, job: dict[str, Any]) -> str | None:

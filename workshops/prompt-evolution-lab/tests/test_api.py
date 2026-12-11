@@ -155,6 +155,44 @@ def test_options_list_allowed_models_and_draftable_datasets(served, monkeypatch)
         (dataset_id, "production")]
 
 
+def test_models_from_the_proxy_extend_the_allowlist(home, tmp_path, real_dataset, monkeypatch):
+    calls = []
+
+    def fetch():
+        calls.append(1)
+        return ["claude-haiku-5.5", "gpt-5", "bad name"]  # an invalid name is dropped
+
+    config = config_for(home, tmp_path)
+    config = api.ApiConfig(**{**config.__dict__, "models_from_proxy": True})
+    config.token_file.parent.mkdir(parents=True, exist_ok=True)
+    config.token_file.write_text(TOKEN, encoding="utf-8")
+    ctx = api.make_context(config)
+    ctx.catalog._fetch = fetch
+    srv = api.make_server(config, port=0, manager=ctx.manager)
+    srv.RequestHandlerClass.ctx = ctx
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        body = call(srv, "/v1/runs/options")[1]
+        assert [m["id"] for m in body["models"]] == [
+            "fake", "litellm/claude-haiku-5.5", "litellm/gpt-5"]
+        assert body["proxy_error"] is None and "proxy" in body["models_source"]
+        assert call(srv, "/v1/runs/options")[0] == 200 and len(calls) == 1  # cached
+        assert call(srv, "/v1/runs", "POST", batch(real_dataset, lm="litellm/other")) == (
+            400, {"error": "MODEL_NOT_ALLOWED"})  # still only what the proxy serves
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_proxy_failure_keeps_the_server_allowlist():
+    def fail():
+        raise api.ReplyOpsError("LM_CALL_FAILED", "down")
+
+    catalog = runner.ModelCatalog(("fake",), from_proxy=True, fetch=fail)
+    assert catalog.models() == ["fake"] and catalog.error == "LM_CALL_FAILED"
+    assert runner.ModelCatalog(("fake",), fetch=fail).models() == ["fake"]  # proxy off
+
+
 # ---- run request validation ----------------------------------------------------------------
 @pytest.mark.parametrize(("change", "code"), [
     ({"lm": "litellm/claude-opus-5.5"}, "MODEL_NOT_ALLOWED"),

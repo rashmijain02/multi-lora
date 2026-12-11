@@ -71,3 +71,21 @@ Hermes.
 2. From `workshops/prompt-evolution-lab`: `uv run pytest tests/test_prompts.py -q`.
 3. Draft again (CLI or **Start a new run**). Compare old and new jobs per model in the
    **Triage eval** tab.
+
+## Prompt variants (experiments without editing the shipped files)
+
+To try a prompt change without touching the repository, create a **variant**
+(`replyops/prompt_variants.py`; operations in [API.md](API.md#programs-and-prompt-variants)).
+A variant is a named copy of a program's files, stored per account in the runtime home, with
+an immutable revision for every save.
+
+1. In the WebUI ReplyOps panel, open **Programs & prompts**, create a variant (a copy of the
+   baseline or of another variant), and edit its files. Saving validates the files exactly as
+   above and stores the next revision. Alternatively, use
+   `replyops api variants.create|variants.update ... --prompt-file PATH=FILE`.
+2. Choose the variant under **Prompt variant** in **Start a new run** (or pass
+   `replyops draft --variant <name>`). The form states which files will run.
+3. Compare in **Triage eval → Accuracy by model and prompt variant**: each model and variant
+   pair has its own jobs, so rows compare like for like.
+4. When a variant wins, copy its text into the shipped skill file, bump `version`, and commit;
+   variants themselves never change the repository.

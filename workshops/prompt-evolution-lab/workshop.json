@@ -50,6 +50,10 @@
       "title": "ReplyOps prompts: Hermes-style skill files read through config"
     },
     {
+      "path": "EVALS.md",
+      "title": "ReplyOps evaluation definitions: eval criteria as data, not code"
+    },
+    {
       "path": "evidence/phase-0.md",
       "title": "Phase 0/1 evidence: baseline and real Hermes registration"
     }

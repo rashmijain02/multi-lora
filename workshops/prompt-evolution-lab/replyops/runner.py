@@ -48,6 +48,47 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+LITELLM_PREFIX = "litellm/"
+PROXY_MODELS_TTL = 60.0  # seconds between refreshes of the proxy's model list
+PROXY_RETRY_AFTER = 5.0  # seconds before retrying a failed refresh
+
+
+class ModelCatalog:
+    """The models a run may use: the server's ``--model`` list, plus every model the LiteLLM
+    proxy serves when ``--models-from-proxy`` is on. The proxy list is fetched by the server
+    (``dspy_program.proxy_model_ids``, key from the server's environment), refreshed at most
+    every minute; on failure the last good list is kept and ``error`` holds the code."""
+
+    def __init__(self, static: tuple[str, ...] | list[str], from_proxy: bool = False,
+                 fetch: Callable[[], list[str]] | None = None):
+        self.static = tuple(static)
+        self.from_proxy = from_proxy
+        self._fetch = fetch
+        self._lock = threading.Lock()
+        self._next = 0.0
+        self._proxy: list[str] = []
+        self.error: str | None = None
+
+    def models(self) -> list[str]:
+        if not self.from_proxy:
+            return list(self.static)
+        with self._lock:
+            now = time.monotonic()
+            if now >= self._next:
+                fetch = self._fetch
+                if fetch is None:
+                    from .dspy_program import proxy_model_ids as fetch
+                try:
+                    found = [LITELLM_PREFIX + m for m in fetch()]
+                    self._proxy = [m for m in found if valid_model(m)]
+                    self.error = None
+                    self._next = now + PROXY_MODELS_TTL
+                except ReplyOpsError as exc:
+                    self.error = exc.code
+                    self._next = now + PROXY_RETRY_AFTER
+            return list(dict.fromkeys([*self.static, *self._proxy]))
+
+
 def valid_model(name: str) -> bool:
     return name == FAKE_LM or bool(MODEL_NAME_RE.match(name))
 
@@ -118,12 +159,14 @@ def resolve_lm(program: str, name: str) -> Any:
 
 
 # ---- request validation -----------------------------------------------------------------
-def parse_run_request(body: Any, config: Any) -> dict[str, Any]:
+def parse_run_request(body: Any, config: Any,
+                      models: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
+    """Validate a run request; ``lm`` must be in ``models`` (default: ``config.models``)."""
     from .drafting import PROGRAMS
 
     if not isinstance(body, dict):
         raise RequestRejected(HTTPStatus.BAD_REQUEST, "INVALID_REQUEST")
-    allowed = {"dataset_id", "program", "lm", "scope", "limit", "thread_id"}
+    allowed = {"dataset_id", "program", "lm", "scope", "limit", "thread_id", "variant"}
     if set(body) - allowed:
         raise RequestRejected(HTTPStatus.BAD_REQUEST, "UNKNOWN_FIELD")
     dataset_id = body.get("dataset_id")
@@ -133,12 +176,20 @@ def parse_run_request(body: Any, config: Any) -> dict[str, Any]:
     if program not in PROGRAMS:
         raise RequestRejected(HTTPStatus.BAD_REQUEST, "PROGRAM_NOT_CONFIGURED")
     lm = body.get("lm")
-    if not isinstance(lm, str) or lm not in config.models:
+    if not isinstance(lm, str) or lm not in (config.models if models is None else models):
         raise RequestRejected(HTTPStatus.BAD_REQUEST, "MODEL_NOT_ALLOWED")
     scope = body.get("scope")
     if scope not in SCOPES:
         raise RequestRejected(HTTPStatus.BAD_REQUEST, "INVALID_SCOPE")
     request = {"dataset_id": dataset_id, "program": program, "lm": lm, "scope": scope}
+    variant = body.get("variant")
+    if variant is not None:
+        from .prompt_variants import BASELINE, NAME_RE
+
+        if not isinstance(variant, str) or not (variant == BASELINE or NAME_RE.match(variant)):
+            raise RequestRejected(HTTPStatus.BAD_REQUEST, "VARIANT_INVALID_NAME")
+        if variant != BASELINE:
+            request["variant"] = variant
     if scope == "batch":
         limit = body.get("limit")
         if isinstance(limit, bool) or not isinstance(limit, int) or not (
@@ -210,6 +261,10 @@ class RunManager:
         try:
             account_id = account_id_for(ws, self.config)
             ws.authorize(self.config.principal, account_id, "draft", request["dataset_id"])
+            if request.get("variant"):
+                from .prompt_variants import resolve
+
+                resolve(ws.home, account_id, request["program"], request["variant"])
         finally:
             ws.close()
         with self._lock:
@@ -287,7 +342,7 @@ class RunManager:
                     receipt = drafting.draft_reply(
                         ws, store, principal=config.principal, account_id=account_id,
                         dataset_id=req["dataset_id"], thread_id=thread_id, lm=lm,
-                        program=req["program"])
+                        program=req["program"], variant=req.get("variant"))
                     item.update(job_id=receipt["job_id"], status=receipt["status"],
                                 created=bool(receipt.get("created")))
                 except ReplyOpsError as exc:

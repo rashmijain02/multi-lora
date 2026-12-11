@@ -31,6 +31,11 @@ def test_replyops_sidecar_command_is_loopback_and_read_only_module():
     assert drafting[drafting.index("--scope") + 1] == "draft"
     assert [drafting[i + 1] for i, a in enumerate(drafting) if a == "--model"] == [
         "fake", "litellm/m"]
+    assert "--models-from-proxy" not in drafting
+    assert sw.replyops_sidecar_cmd("ro-demo", draft_models=["fake"],
+                                   models_from_proxy=True)[-1] == "--models-from-proxy"
+    assert sw.replyops_sidecar_cmd("ro-demo", prompt_variants=True)[-2:] == ["--scope", "prompts"]
+    assert sw.replyops_sidecar_cmd("ro-demo", evals=True)[-2:] == ["--scope", "evals"]
 
 
 @pytest.mark.skipif(not (sw.EXTENSION_DIR / sw.MANIFEST).is_file(),

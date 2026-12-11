@@ -161,6 +161,16 @@ def baseline_instructions() -> dict[str, str]:
     return {name: prompts.skill(PROMPT_PROGRAM, name).body for name in PREDICTORS}
 
 
+def validate_prompts() -> None:
+    """Check the current prompt files (shipped, or a variant's under ``prompts.using``) against
+    the code's contract: each skill describes exactly its signature's fields."""
+    parts = components()
+    skill_signature(parts["PlanReply"], "plan")
+    skill_signature(parts["WriteReply"], "write")
+    user_profile()
+    policy()
+
+
 def build_program(instructions: dict[str, str] | None = None) -> Any:
     """A fresh :class:`ReplyProgram`, with ``instructions`` (a frozen program artifact's
     ``{"plan": ..., "write": ...}``) applied when given. Only instruction text changes: the
@@ -489,6 +499,36 @@ def litellm_endpoint() -> tuple[str, str]:
         raise problem
     shown = f"[{host}]" if ":" in host else host
     return raw.rstrip("/"), f"{shown}:{port}" if port else shown
+
+
+def proxy_model_ids(timeout: float = 5.0) -> list[str]:
+    """The model names the LiteLLM proxy serves (``GET <base>/v1/models``), valid names only.
+
+    Standard library only (no DSPy). The key goes only to the configured proxy: environment
+    HTTP proxies are ignored. Failures are content-free codes (``LM_NOT_CONFIGURED`` without a
+    key, ``LM_CALL_FAILED`` with the error class name otherwise)."""
+    import urllib.request
+
+    key = os.environ.get(LITELLM_KEY_ENV, "").strip()
+    if not key:
+        raise ReplyOpsError("LM_NOT_CONFIGURED",
+                            f"Set {LITELLM_KEY_ENV} to list the LiteLLM proxy's models.")
+    api_base, _ = litellm_endpoint()
+    request = urllib.request.Request(
+        api_base + "/v1/models",
+        headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            data = json.loads(response.read(2_000_000).decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - transport, HTTP or JSON errors: no content
+        raise ReplyOpsError("LM_CALL_FAILED", "Could not list the LiteLLM proxy's models.",
+                            {"error": type(exc).__name__}) from None
+    entries = data.get("data") if isinstance(data, dict) else None
+    ids = {m.get("id") for m in entries or [] if isinstance(m, dict)}
+    # Embedding models cannot write a reply; leave them out of the drafting choices.
+    return sorted(i for i in ids if isinstance(i, str) and LITELLM_MODEL.fullmatch(i)
+                  and "embedding" not in i.lower())
 
 
 def litellm_lm(model: str) -> Any:

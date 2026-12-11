@@ -22,12 +22,20 @@ edit takes effect in the next run.
 The frontmatter parser is standard-library only (the package must load inside Hermes) and
 accepts the subset these files use: ``key: value`` scalars, double-quoted JSON strings,
 ``[a, b]`` inline lists, ``true``/``false``, and nested mappings indented by two spaces.
+
+A **prompt variant** (:mod:`replyops.prompt_variants`) replaces some or all of a program's
+files for one draft: :func:`using` installs its file texts as a context-local override, so
+every read above (skills, references, digests) sees the variant, while ``programs.json`` and
+the code-owned contract stay the shipped ones.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -44,6 +52,20 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 MAX_DESCRIPTION = 60
+
+# {relative path under prompts/: text} of the variant in use, or None for the shipped files
+_OVERRIDE: ContextVar[Mapping[str, str] | None] = ContextVar("replyops_prompt_override",
+                                                             default=None)
+
+
+@contextmanager
+def using(files: Mapping[str, str] | None) -> Iterator[None]:
+    """Read ``files`` (relative path -> text) instead of the shipped files, in this context."""
+    token = _OVERRIDE.set(dict(files) if files is not None else None)
+    try:
+        yield
+    finally:
+        _OVERRIDE.reset(token)
 
 
 def _invalid(message: str) -> ReplyOpsError:
@@ -104,6 +126,9 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 
 # ---- files ----------------------------------------------------------------------------------
 def _read(relative: str) -> str:
+    override = _OVERRIDE.get()
+    if override is not None and relative != CONFIG_FILE and relative in override:
+        return override[relative].lstrip("\ufeff").replace("\r\n", "\n")
     path = (PROMPTS_DIR / relative).resolve()
     if PROMPTS_DIR.resolve() not in path.parents:
         raise _invalid("A prompt path leaves the prompts folder.")
@@ -199,9 +224,19 @@ def check_fields(found: PromptSkill, inputs: tuple[str, ...], outputs: tuple[str
 
 
 def program_files(program: str) -> list[str]:
+    return [f"prompts/{p}" for p in program_relatives(program)]
+
+
+def program_relatives(program: str) -> list[str]:
+    """The program's prompt files, relative to ``prompts/`` (skills first, then references)."""
     entry = _program(program)
-    return [f"prompts/{p}" for p in [*entry["skills"].values(),
-                                     *entry.get("references", {}).values()]]
+    return [*entry["skills"].values(), *entry.get("references", {}).values()]
+
+
+def shipped_files(program: str) -> dict[str, str]:
+    """The shipped text of every prompt file of ``program`` (any override ignored)."""
+    with using(None):
+        return {relative: _read(relative) for relative in program_relatives(program)}
 
 
 def program_prompt_digest(program: str) -> str:
@@ -210,3 +245,20 @@ def program_prompt_digest(program: str) -> str:
     files = {f"prompts/{p}": sha256_bytes(_read(p).encode("utf-8"))
              for p in [*entry["skills"].values(), *entry.get("references", {}).values()]}
     return digest_json({"program": entry.get("program_id"), "files": files})
+
+
+def program_summary(program: str) -> dict[str, Any]:
+    """The prompt files ``program`` sends, for clients that show what a run will use."""
+    entry = _program(program)
+    skills = []
+    for component in entry["skills"]:
+        found = skill(program, component)
+        skills.append({"component": component, "name": found.name, "version": found.version,
+                       "description": found.frontmatter.get("description"), "file": found.file,
+                       "sha256": found.sha256, "body": found.body})
+    references = [{"name": name, "file": f"prompts/{relative}",
+                   "sha256": sha256_bytes(_read(relative).encode("utf-8")),
+                   "body": reference(program, name)}
+                  for name, relative in entry.get("references", {}).items()]
+    return {"program_id": entry.get("program_id"), "prompt_digest": program_prompt_digest(program),
+            "config": f"prompts/{CONFIG_FILE}", "skills": skills, "references": references}

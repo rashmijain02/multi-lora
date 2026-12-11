@@ -435,6 +435,7 @@ class ReplyOpsData:
             receipt["triage"] = (_triage_labels(writer) if "priority" in writer else None)
             receipt["lm"] = writer.get("lm")
             receipt["program"] = writer.get("program")
+            receipt["prompt_variant"] = _variant_label(writer)
             receipt["target_preview"] = self._target_preview(job)
             out.append(receipt)
         return out
@@ -852,26 +853,28 @@ class ReplyOpsData:
             rows.append({
                 "job_id": job["job_id"], "target_message_id": target,
                 "subject": preview["subject"] if preview else None,
-                "lm": writer.get("lm"),
+                "lm": writer.get("lm"), "variant": _variant_label(writer),
                 "predicted_priority": pred_p, "gold_priority": gold_p,
                 "priority_correct": p_match,
                 "predicted_tag": pred_t, "predicted_tags": pred_tags,
                 "gold_tag": gold_t, "tag_correct": t_match,
             })
-        by_model: dict[str, dict[str, Any]] = {}
+        by_model: dict[tuple[str, str], dict[str, Any]] = {}
         for row in rows:
-            entry = by_model.setdefault(str(row["lm"]), {"lm": row["lm"], "jobs": 0,
-                                                         "labeled": 0, "p_ok": 0, "t_ok": 0})
+            entry = by_model.setdefault((str(row["lm"]), row["variant"]), {
+                "lm": row["lm"], "variant": row["variant"], "jobs": 0, "labeled": 0,
+                "p_ok": 0, "t_ok": 0})
             entry["jobs"] += 1
             if row["priority_correct"] is not None and row["tag_correct"] is not None:
                 entry["labeled"] += 1
                 entry["p_ok"] += int(row["priority_correct"])
                 entry["t_ok"] += int(row["tag_correct"])
-        models = [{"lm": e["lm"], "jobs": e["jobs"], "labeled_jobs": e["labeled"],
+        models = [{"lm": e["lm"], "variant": e["variant"], "jobs": e["jobs"],
+                   "labeled_jobs": e["labeled"],
                    "priority_accuracy": round(e["p_ok"] / e["labeled"], 4) if e["labeled"]
                    else None,
                    "tag_accuracy": round(e["t_ok"] / e["labeled"], 4) if e["labeled"] else None}
-                  for e in sorted(by_model.values(), key=lambda e: str(e["lm"]))]
+                  for _, e in sorted(by_model.items())]
         return {
             "labels_configured": self.config.labels_file is not None,
             "labels_loaded": labels is not None,
@@ -966,6 +969,14 @@ def _load_labels(path: Path | None) -> dict[str, dict[str, Any]] | None:
     if isinstance(raw, dict) and isinstance(raw.get("labels"), dict):
         return raw["labels"]
     return raw if isinstance(raw, dict) else None
+
+
+def _variant_label(writer: dict[str, Any]) -> str:
+    """``<variant>@<revision>`` for a draft made with a prompt variant, else ``baseline``."""
+    ref = writer.get("prompt_variant")
+    if isinstance(ref, dict) and ref.get("name"):
+        return f"{ref['name']}@{ref.get('revision')}"
+    return "baseline"
 
 
 def _triage_labels(writer: dict[str, Any]) -> dict[str, Any]:
