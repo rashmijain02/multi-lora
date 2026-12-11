@@ -12,7 +12,8 @@ contains:
   ``STUDIO_VLLM_KEY_FILE``;
 * a path to the owner's Copilot credential files, or a host path to a vLLM key file.
 
-Placeholders such as ``<value>``, ``${VAR}``, ``...`` and empty values are allowed. Optionally,
+Placeholders such as ``<value>``, ``${VAR}``, ``...`` and empty values are allowed, as are
+PowerShell ``Read-Host`` prompts that obtain a key without embedding one. Optionally,
 with ``STUDIO_SCAN_OWNER_KEYS=1`` and the launch variables set, the actual key values are read
 into memory and searched for verbatim; they are never printed (assertion messages name files
 only).
@@ -42,7 +43,8 @@ COPILOT_FILES = (".env." + "claude-copilot", ".github-" + "copilot-auth")
 PATTERNS: dict[str, re.Pattern[str]] = {
     "sk_assignment": re.compile(r"""(?:[=:]|Bearer)\s*["']?""" + re.escape(SK)
                                 + r"[A-Za-z0-9_\-]{4,}"),
-    "litellm_master_key_value": re.compile(re.escape(LITELLM_VAR) + r"\s*[=:]\s*" + VALUE),
+    "litellm_master_key_value": re.compile(re.escape(LITELLM_VAR)
+                                         + r"\s*[=:]\s*(?!Read-Host(?:\s|$))" + VALUE),
     "vllm_api_key_value": re.compile(re.escape(VLLM_VAR) + r"\s*[=:]\s*" + VALUE),
     "api_key_flag_value": re.compile(r"--api" + r"-key[=\s]+" + VALUE),
     "launch_var_value": re.compile("(?:" + "|".join(map(re.escape, ENV_VARS)) + r")\s*=\s*"
@@ -97,6 +99,8 @@ def test_no_key_or_key_path_in_repository(files, name: str) -> None:
     ("litellm_master_key_value", LITELLM_VAR + "=hunter22", True),
     ("litellm_master_key_value", LITELLM_VAR + "=...", False),
     ("litellm_master_key_value", LITELLM_VAR + "=<value>", False),
+    ("litellm_master_key_value", "$env:" + LITELLM_VAR + '=Read-Host -MaskInput "key"', False),
+    ("litellm_master_key_value", LITELLM_VAR + '="Read-Host"', True),
     ("litellm_master_key_value", 'PREFIX = "' + LITELLM_VAR + '="', False),
     ("vllm_api_key_value", VLLM_VAR + "=abcdef123", True),
     ("vllm_api_key_value", VLLM_VAR + "=${VAR}", False),

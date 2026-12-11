@@ -2,8 +2,9 @@
 
 ``jobs.tool_calls`` is an additive, nullable TEXT column holding a JSON array of tool names
 (``^[a-z_][a-z0-9_]{0,63}$``, no arguments). NULL means "no trace recorded", never "no tool
-calls". The migration is guarded by ``PRAGMA table_info`` and is safe on an existing database;
-``artifact_hash`` is unchanged.
+calls". The migration is guarded by ``PRAGMA table_info`` and is safe on an existing database.
+ReplyOps source-schema rebuilds preserve the column and recorded traces; ``artifact_hash``
+is unchanged.
 """
 
 from __future__ import annotations

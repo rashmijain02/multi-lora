@@ -31,7 +31,7 @@ from conftest import (
 from replyops import drafting, dspy_program, pii
 from replyops.errors import ReplyOpsError
 
-KEY = "sk-test-replyops-secret-4f1c9a"
+KEY = "replyops-offline-test-token"
 MODEL = "claude-sonnet-5.5"
 LM_NAME = f"litellm/{MODEL}"
 

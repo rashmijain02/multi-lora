@@ -453,6 +453,21 @@ def test_secret_perms_cli_rejects_unknown_phase(tmp_path) -> None:
 
 # -------------------------------------------------------------------- review and runner images
 
+def test_supervisor_selects_only_the_studio_sidecars() -> None:
+    webui = next(c for c in supervisor.children("pw") if c.name == "webui")
+    manifest_path = (STUDIO.parents[1] / "external" / "hermes-webui" / "extensions"
+                     / webui.env["HERMES_WEBUI_EXTENSION_MANIFEST"])
+    if not manifest_path.is_file():
+        pytest.skip("external/hermes-webui is not initialized")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    origins = {e["id"]: e["sidecar"]["origin"] for e in manifest["extensions"]}
+    assert origins == {
+        "workshop-hub": "http://127.0.0.1:8766",
+        "personadesk": "http://127.0.0.1:8765",
+        "aetherworks-studio": "http://127.0.0.1:8767",
+    }
+
+
 def test_supervisor_gives_upstream_tokens_to_the_control_sidecar_only(monkeypatch) -> None:
     env = {
         "STUDIO_RUNNER_URL": "http://runner:8780",

@@ -171,7 +171,7 @@ def children(password: str) -> list[Child]:
                    "HERMES_WEBUI_PASSWORD": password,
                    "HERMES_WEBUI_HOST": "0.0.0.0", "HERMES_WEBUI_PORT": "8787",
                    "HERMES_WEBUI_EXTENSION_DIR": str(WEBUI_DIR / "extensions"),
-                   "HERMES_WEBUI_EXTENSION_MANIFEST": "multilora-manifest.json",
+                   "HERMES_WEBUI_EXTENSION_MANIFEST": "studio-manifest.json",
                    "HERMES_WEBUI_REHEARSAL_LOCK": "1"}),
     ]
 

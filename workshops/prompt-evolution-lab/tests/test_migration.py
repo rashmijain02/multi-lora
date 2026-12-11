@@ -63,6 +63,21 @@ def test_migration_runs_once_and_is_recorded(tmp_path):
     store.conn.close()
 
 
+def test_studio_tool_trace_survives_source_migrations(tmp_path):
+    path = tmp_path / "studio.db"
+    legacy_db(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE jobs ADD COLUMN tool_calls TEXT")
+        conn.execute("UPDATE jobs SET tool_calls = ?", ('["pd_read_fixture"]',))
+
+    store = open_store(path)
+    try:
+        assert store.job_tool_calls("job-legacy") == ["pd_read_fixture"]
+        assert store.latest_draft("job-legacy")["body"] == "legacy body"
+    finally:
+        store.conn.close()
+
+
 def test_migration_restores_foreign_keys_like_hermes_plugin_db(tmp_path):
     path = tmp_path / "fk.db"
     legacy_db(path)

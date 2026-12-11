@@ -523,7 +523,7 @@ print(json.dumps(out))
 
 EXT_CODE = r"""
 import json
-m = json.load(open('/opt/studio/external/hermes-webui/extensions/multilora-manifest.json'))
+m = json.load(open('/opt/studio/external/hermes-webui/extensions/studio-manifest.json'))
 print(json.dumps([{'id': e['id'], 'sidecar': (e.get('sidecar') or {}).get('origin')}
                   for e in m.get('extensions', [])]))
 """

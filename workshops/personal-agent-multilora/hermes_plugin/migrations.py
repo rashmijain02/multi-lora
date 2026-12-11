@@ -62,6 +62,7 @@ CREATE TABLE jobs_v1 (
     source_type TEXT NOT NULL DEFAULT '{SOURCE_FIXTURE}',
     source_ref TEXT,
     source_digest TEXT,
+    tool_calls TEXT,
     CHECK (
         (source_type = '{SOURCE_FIXTURE}' AND fixture_id IS NOT NULL
          AND source_ref IS NULL AND source_digest IS NULL)
@@ -80,16 +81,22 @@ _V1_COLUMNS = _LEGACY_JOB_COLUMNS + ", source_type, source_ref, source_digest"
 
 def _v2_real_import_jobs(conn: sqlite3.Connection) -> None:
     conn.execute(_JOBS_V2)
-    conn.execute(f"INSERT INTO jobs_v2 ({_V1_COLUMNS}) SELECT {_V1_COLUMNS} FROM jobs")
+    columns = _V1_COLUMNS
+    if "tool_calls" in {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}:
+        columns += ", tool_calls"
+    conn.execute(f"INSERT INTO jobs_v2 ({columns}) SELECT {columns} FROM jobs")
     conn.execute("DROP TABLE jobs")
     conn.execute("ALTER TABLE jobs_v2 RENAME TO jobs")
 
 
 def _v1_job_source_reference(conn: sqlite3.Connection) -> None:
     conn.execute(_JOBS_V1)
+    columns = _LEGACY_JOB_COLUMNS
+    if "tool_calls" in {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}:
+        columns += ", tool_calls"
     conn.execute(
-        f"INSERT INTO jobs_v1 ({_LEGACY_JOB_COLUMNS}, source_type)"
-        f" SELECT {_LEGACY_JOB_COLUMNS}, '{SOURCE_FIXTURE}' FROM jobs"
+        f"INSERT INTO jobs_v1 ({columns}, source_type)"
+        f" SELECT {columns}, '{SOURCE_FIXTURE}' FROM jobs"
     )
     conn.execute("DROP TABLE jobs")
     conn.execute("ALTER TABLE jobs_v1 RENAME TO jobs")
