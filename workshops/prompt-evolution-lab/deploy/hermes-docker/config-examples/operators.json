@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to ../runtime-config/operators.json (git-ignored). Keys are Linux users of the replyops-hermes container (Dockerfile: alice, bob, carol); each acts as a separate operator with `docker compose exec -u <user> hermes hermes -p <profile> replyops ...`. alice proposes and converts, bob confirms and approves, carol approves the sealed-test conversion.",
+  "operators": {
+    "alice": ["ro-demo-owner", "ro-helpdesk-owner"],
+    "bob": ["ro-demo-owner", "ro-helpdesk-owner"],
+    "carol": ["ro-demo-owner", "ro-helpdesk-owner"]
+  }
+}

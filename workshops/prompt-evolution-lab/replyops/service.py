@@ -31,6 +31,7 @@ from .adapters import parse_export
 from .errors import ReplyOpsError
 from .leakage import copying_codes
 from .mapping import FieldMapping
+from .paths import restrict_dir
 from .records import EmailMessage, digest_json, dump_records, records_digest, sha256_bytes
 from .registry import SNAPSHOT_GRANTS, Workspace, atomic_write, now
 from .validation import DETECTOR_NOTE, ValidationReport, validate_synthetic
@@ -350,6 +351,7 @@ def create_snapshot(ws: Workspace, *, principal: str, account_id: str, item: dic
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=target.parent))
     try:
+        restrict_dir(staging)  # mkdtemp's 0700, or 2770 in a group-shared home
         (staging / "messages.jsonl").write_bytes(data)
         (staging / "manifest.json").write_bytes(manifest_bytes)
         for name, content in (files or {}).items():

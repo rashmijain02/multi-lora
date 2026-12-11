@@ -57,7 +57,7 @@ from typing import Any
 
 from . import helpdesk, leakage, pii, splits, synthesis
 from .errors import ReplyOpsError
-from .paths import private_mkdir
+from .paths import private_mkdir, restrict_file
 from .records import (
     EmailMessage,
     canonical_json,
@@ -183,6 +183,7 @@ def stored_account_secret(ws: Workspace, account_id: str) -> bytes:
         private_mkdir(path.parent, ws.home)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-key-")
         try:
+            restrict_file(Path(tmp))  # 0600, or 0660 in a group-shared home
             with os.fdopen(fd, "wb") as handle:
                 handle.write(secrets.token_bytes(32))
             try:

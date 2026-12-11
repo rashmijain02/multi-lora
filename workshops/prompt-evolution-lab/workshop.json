@@ -56,6 +56,14 @@
     {
       "path": "evidence/phase-0.md",
       "title": "Phase 0/1 evidence: baseline and real Hermes registration"
+    },
+    {
+      "path": "HERMES_DOCKER.md",
+      "title": "Self-hosted Hermes in Docker: real Hermes, WebUI panel and sidecar"
+    },
+    {
+      "path": "evidence/phase-2-5-real-hermes.md",
+      "title": "Phase 2-5 evidence: every flow through real Hermes in Docker"
     }
   ],
   "readiness": [
@@ -74,6 +82,10 @@
     {
       "label": "ReplyOps WebUI panel (external/hermes-webui submodule)",
       "path": "external/hermes-webui/extensions/replyops/manifest.json"
+    },
+    {
+      "label": "Docker authorization config (copy deploy/hermes-docker/config-examples)",
+      "path": "workshops/prompt-evolution-lab/deploy/hermes-docker/runtime-config/operators.json"
     }
   ],
   "commands": [
@@ -211,6 +223,27 @@
       "cwd": ".",
       "run": "python ux-workspace/scripts/start_workspace.py --replyops-profile ro-demo --grant-consent",
       "note": "Starts WebUI, the hub sidecar and the ReplyOps sidecar (all loopback). Needs ux-workspace/scripts/start_workspace.py --setup once and uv sync in this workshop. Click ReplyOps (top right). Drafts are unsent; review stays on the CLI."
+    },
+    {
+      "kind": "setup",
+      "label": "Build and start real Hermes + WebUI + sidecar in Docker (WebUI on 127.0.0.1:8897)",
+      "cwd": ".",
+      "run": "docker compose -f workshops/prompt-evolution-lab/deploy/hermes-docker/compose.yaml up -d --build",
+      "note": "Set LITELLM_MASTER_KEY and HERMES_WEBUI_PASSWORD in your shell first (compose secrets; never written to disk). Build the base once with --profile build build hermes-agent-base. Copy config-examples into runtime-config. See HERMES_DOCKER.md."
+    },
+    {
+      "kind": "try",
+      "label": "ReplyOps inside real Hermes as a container operator",
+      "cwd": ".",
+      "run": "docker compose -f workshops/prompt-evolution-lab/deploy/hermes-docker/compose.yaml exec -u alice hermes hermes -p ro-helpdesk replyops --help",
+      "note": "Operators are Linux users alice, bob, carol; a second operator's step uses -u bob. Commands run in the locked worker environment (DSPy available)."
+    },
+    {
+      "kind": "try",
+      "label": "Real Hermes agent turn with the ReplyOps tools",
+      "cwd": ".",
+      "run": "docker compose -f workshops/prompt-evolution-lab/deploy/hermes-docker/compose.yaml exec -u alice hermes hermes -p ro-helpdesk chat -q \"Call pd_ro_dataset_status for <dataset>\"",
+      "note": "Start the operator's gateway first: exec -d -u alice hermes hermes gateway run --no-supervise. The Copilot-backed proxy drops system messages."
     },
     {
       "kind": "check",

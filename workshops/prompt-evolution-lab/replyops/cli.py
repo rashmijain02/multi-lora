@@ -44,7 +44,7 @@ from . import conversion, corrections, drafter, drafting, identity, service, spl
 from .accounts import require_id
 from .errors import ReplyOpsError
 from .mapping import load_mapping
-from .paths import replyops_home
+from .paths import replyops_home, restrict_sqlite, shared_umask
 from .records import sha256_bytes
 from .registry import Workspace
 
@@ -580,8 +580,12 @@ def main(argv: list[str] | None = None) -> int:
 
         db = Path(args.state_db) if args.state_db else (
             replyops_home(args.home) / "state" / f"{profile}.db")
-        return open_store(db)
+        ledger = open_store(db)
+        restrict_sqlite(db)  # 0600, or 0660 in a group-shared home (SQLite's default is 0644)
+        return ledger
 
+    if args.ro_command is not None:
+        shared_umask(replyops_home(args.home))  # group-shared home: operator-group writable
     cc = CommandContext(profile=profile, principal=identity.os_principal(),
                         workspace_factory=workspace, store_factory=store,
                         home=replyops_home(args.home),

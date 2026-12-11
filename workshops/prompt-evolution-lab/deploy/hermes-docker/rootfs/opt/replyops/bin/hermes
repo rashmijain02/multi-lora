@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ReplyOps contributors
+# Operator entry for `docker compose exec -u <operator> hermes hermes ...`.
+# secret-env.sh selects the operator's own Hermes home, a private umask and the LiteLLM key
+# from the compose secret. Then Hermes' own docker-exec shim (which drops root to the hermes
+# user) runs the real CLI.
+. /opt/replyops/bin/secret-env.sh
+exec /opt/hermes/bin/hermes "$@"

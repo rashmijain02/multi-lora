@@ -380,8 +380,13 @@ class ReplyOpsData:
                 f"SELECT * FROM jobs WHERE client_id = ? AND source_type IN ({marks})"
                 " ORDER BY created_at DESC, job_id LIMIT ?",
                 (self.account_id, *SOURCE_TYPES, LIST_LIMIT)).fetchall()
-        except sqlite3.OperationalError:  # a ledger from before ReplyOps: no ReplyOps jobs
-            return []
+        except sqlite3.OperationalError as exc:
+            # Only a ledger from before ReplyOps (no source_type column) has no ReplyOps jobs.
+            # Anything else (for example a WAL ledger whose -shm cannot be created on a
+            # read-only mount) must not look like an empty job list.
+            if "no such column" in str(exc) or "no such table" in str(exc):
+                return []
+            raise Unavailable("job ledger unavailable") from None
         out = []
         for row in rows:
             job = dict(row)
