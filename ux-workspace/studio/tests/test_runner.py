@@ -78,7 +78,8 @@ def test_status_reports_release_and_readiness(studio_env, runner) -> None:
     status, payload, _ = request(runner.port, "GET", "/v1/status", headers=svc_headers())
     assert status == 200
     assert payload == {"ok": True, "ready": True, "code": "ok", "busy": False,
-                       "release_id": "rel-test-0001"}
+                       "release_id": "rel-test-0001",
+                       "live": {"ready": False, "code": "live_not_configured"}}
 
 
 # ---- request validation -----------------------------------------------------------------------
@@ -90,7 +91,9 @@ def test_post_validation_codes(studio_env, runner) -> None:
         (run_body(rev, extra="x"), 400, "unknown_field"),
         ({"exercise_id": "priya-review", "mode": "rehearsal"}, 400, "missing_field"),
         (run_body(rev, exercise_id="daniel-review"), 400, "unknown_exercise"),
-        (run_body(rev, mode="live"), 400, "unsupported_mode"),
+        # Slice C: live needs an authorization id (tests/test_runner_live.py covers the rest).
+        (run_body(rev, mode="live"), 400, "missing_field"),
+        (run_body(rev, mode="remote"), 400, "unsupported_mode"),
         (run_body(rev, mode=1), 400, "invalid_field"),
         ("[1, 2]", 400, "invalid_body"),
         ("{not json", 400, "invalid_json"),

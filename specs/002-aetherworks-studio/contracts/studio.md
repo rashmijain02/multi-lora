@@ -297,24 +297,46 @@ Browser (via sidecar → broker admin port `:8783`):
 
 | Method/path | Notes |
 |---|---|
-| `GET live/status` | `{upstream:"owner-litellm", reachable:bool, key_configured:bool, aliases:[allowlisted], extra_aliases_warning:bool, authorizations:[{…, caps, used}]}`. Never returns the key or upstream URL. Feeds `quota` readiness (M10). |
-| `POST live/authorizations` | Body `{agent:"opencode"\|"hermes", model_alias, data_scope_ack:[...], project_id?}`. `data_scope_ack` must equal the disclosed classes for that agent: opencode = `["learner_copy_files","brief_and_criteria","learner_prompt"]`; hermes = `["synthetic_fixture_priya-001","persona_policy","persona_profile"]`. 201 `{authorization_id, agent, model_alias, caps:{requests, tokens}, expires_at}`. Key absent → 503 `live_not_configured`. |
-| `POST live/authorizations/<id>/revoke` | Immediate: token invalid, in-flight upstream requests closed. 200. |
+| `GET live/status` | `{upstream:"owner-litellm"\|"lab-vllm", reachable:bool, key_configured:bool, aliases:[allowlisted], extra_aliases_warning:bool, system_into_user:{alias:bool}, caps, authorizations:[{…, upstream, caps, used}]}`. Never returns the key or upstream URL. Feeds `quota` readiness (M10). |
+| `POST live/authorizations` | Body `{agent:"opencode"\|"hermes", model_alias, data_scope_ack:[...], project_id?}`. `data_scope_ack` must equal the disclosed classes for that agent: opencode = `["learner_copy_files","brief_and_criteria","learner_prompt"]`; hermes = `["synthetic_fixture_priya-001","synthetic_fixture_priya-003","persona_policy","persona_profile"]` (priya-003 is used by `priya-safety-live`). Requires `Idempotency-Key`. 201 Auth `{authorization_id, agent, model_alias, upstream, data_scope, project_id, state:"active", caps:{requests, tokens, concurrent}, used, created_at, expires_at, system_into_user}`. Key absent → 503 `live_not_configured`. |
+| `GET live/authorizations/<id>` | Auth; `state` `active`\|`revoked`\|`expired`\|`exhausted`. |
+| `POST live/authorizations/<id>/revoke` | Immediate: all its tokens invalid, in-flight upstream requests closed. 200 Auth. |
+| `GET live/agents/<opencode\|hermes>` | `{agent, active: Auth\|null}`. |
+| `GET live/uses/<run_id\|proposal_id>` | The use record (below). |
+
+Admin routes for the projects service (agent `opencode`, uses `prp-*`) and the runner (agent
+`hermes`, uses `run-*`); each caller sees only its own agent and uses (403 otherwise):
+
+| Method/path | Notes |
+|---|---|
+| `GET live/agents/<agent>` | `{agent, active: Auth\|null}`; the caller's own agent only. |
+| `GET live/authorizations/<id>` | Auth (revoke watch while a run/proposal is in flight). |
+| `POST live/authorizations/<id>/tokens` | Body `{use_id, project_id?}` (`use_id` = run id or proposal id). 201 `{token, token_type:"bearer", authorization_id, use_kind:"run"\|"proposal", use_id, issued_at, expires_at, model_alias}`; the token is returned once. Re-issuing for the same use revokes the previous token. 403 `wrong_agent`, 400 `invalid_use`, 409 `project_mismatch` / `authorization_not_active`. |
+| `GET live/uses/<use_id>` | `{use_id, use_kind, authorization_id, agent, model_alias, upstream, active_token, prompt_tokens, completion_tokens, system_into_user:{configured, applied_calls, calls}, items:[call]}`; a call is metadata only (time, status, token counts, upstream, `system_into_user` applied, error code). |
+| `POST live/uses/<use_id>/end` | Ends the use's tokens and cuts its in-flight calls (on completion, failure, stop, discard and at restart). 200 `{use_id, ended_tokens}`. |
+
+The run/proposal records `upstream`, the call count (`model_requests`), `system_into_user`
+(true only when `applied_calls > 0`) and `system_into_user_configured` from its use record; the
+system-into-user disclosure sentence is shown only when it was applied.
 
 Broker networks (M4): admin `:8783` on `studio-internal`, accepting only the tokens in §9 (control,
 projects, runner; each scoped); model `:4100` on `model-net` (members: broker, runner, opencode);
 egress on `model-egress` (broker only). Broker model port `:4100` (agents only): `POST /v1/chat/completions` with `Authorization:
 Bearer <broker-token>`. Checks: token maps to an active authorization of that agent; `model` ∈
-allowlist and equals the authorized alias; caps not exceeded; body ≤ 1 MiB. Forwards to
-`http://host.docker.internal:4000/v1/chat/completions` with the owner key, streaming allowed.
+allowlist and equals the authorized alias; caps not exceeded; body ≤ 1 MiB. Forwards to the
+active upstream's `/v1/chat/completions` with that upstream's key, streaming allowed. Upstreams are
+fixed in the broker; `broker.json` selects one: `owner-litellm`
+(`http://host.docker.internal:4000`, the owner's proxy) is for the owner's **manual** use only and
+is refused under automation (`STUDIO_BROKER_AUTOMATION=1`); `lab-vllm` (the lab vLLM) is the
+upstream for automation and acceptance. Each authorization and call record names its upstream.
 Any other path/host/method → 404/405; inactive/revoked → 403 `not_authorized`; cap → 429.
 `/v1/messages` is not enabled unless an agent needs it (then added to the fixed table by a
 reviewed change). Logs: time, agent, authorization id, alias, status, token counts.
 
 Broker tokens are short-lived and per use (H6): per live run (issued to the runner via its admin
 call, written into that run's Hermes config, removed after the run) and per proposal (passed by
-the projects service to the opencode supervisor for that proposal's process). Revoke/expiry
-invalidates them at the broker immediately.
+the projects service to the opencode supervisor for that proposal's process). Revoke/expiry or
+the use's end invalidates them at the broker immediately.
 
 ## 17. OpenCode proposals (C; FR-204)
 
@@ -324,6 +346,11 @@ invalidates them at the broker immediately.
 | `GET proposals/<proposal_id>` | `{status:"running"\|"ready"\|"failed"\|"kept"\|"discarded", base_revision, changed_files[], diff, agent:{name:"opencode", version:"2.3.2", model_alias}}`. Diff computed by the projects service from the workspace vs `base_revision`, allowlisted files only; changes outside the allowlist are reported and never kept. |
 | `POST proposals/<id>/keep` | Body `{base_revision}`; head moved → 409 `stale_base`. Else commit the proposal tree as a new revision (author "opencode via Studio"), snapshot, update the work tree only if it has no unsaved edits; otherwise mark `working.stale_base` so the next save is a 409 requiring fresh comparison. 201 `{revision}`. |
 | `POST proposals/<id>/discard` | Deletes the workspace; work tree and other projects untouched. 200. |
+
+The projects service gets the proposal's broker token for `use_id` = the proposal id (§16),
+watches the authorization while the process runs and ends the use when the proposal is ready,
+failed, discarded or revoked; `GET proposals/<id>` adds `usage` and `disclosure` (upstream,
+`system_into_user` applied/configured) from the use record.
 
 OpenCode container: a supervisor (`opencode/supervisor.py`, `agent-net`, token
 `opencode-secret/inbound-token-projects`) spawns **one `opencode serve` process per proposal**
@@ -335,8 +362,10 @@ kills it on keep/discard/revoke (H6). Mounts only `agent-workspace`. Networks `a
 ## 18. Hermes live run (C; FR-205 live)
 
 `POST runs` body `{"exercise_id":"priya-review","subject_revision":…, "mode":"live",
-"authorization_id":"lau-…"}` (+ optional project binding). Runner requires an active `hermes`
-authorization (asks the broker); else 409 `live_not_authorized`. Argv as §3 with
+"authorization_id":"lau-…"}` (+ optional project binding). Runner requires that `lau-…` is the
+active `hermes` authorization (`GET live/agents/hermes`); else 409 `live_not_authorized`. Each
+attempt gets a token for `use_id` = the run id, the runner watches `GET live/authorizations/<id>`
+while Hermes runs and ends the use afterwards. Argv as §3 with
 `--hermes-bin <installed hermes>` and a per-run `HERMES_HOME=/var/lib/studio/hermes-home/<run_id>`;
 profile `pd-priya` configured **per run** from the authorization by `setup_hermes.py --provider
 custom --base-url http://broker:4100/v1 --model <alias> --writer template --apply`, with the per-run

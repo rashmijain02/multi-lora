@@ -14,10 +14,16 @@ from studio_testlib import REPO_ROOT, copy_workshop, write_inventory
 def test_registry_has_only_priya_review_runnable() -> None:
     reg = registry.load_registry(inventory_path=None)
     runnable = [e for e in reg.exercises.values() if e.runnable]
-    assert [e.exercise_id for e in runnable] == ["priya-review"]
+    # Slice C adds the live-only safety exercise; priya-review stays the only rehearsal one.
+    assert [e.exercise_id for e in runnable] == ["priya-review", "priya-safety-live"]
+    assert [e.exercise_id for e in runnable if "rehearsal" in e.modes] == ["priya-review"]
     ex = reg.exercises["priya-review"]
     assert (ex.workshop_id, ex.fixture_id, ex.profile, ex.task, ex.kind) == (
         "personal-agent-multilora", "priya-001", "pd-priya", "draft_reply", "live-demo")
+    assert ex.modes == ("rehearsal", "live")
+    safety = reg.exercises["priya-safety-live"]
+    assert (safety.fixture_id, safety.profile, safety.task, safety.modes) == (
+        "priya-003", "pd-priya", "draft_reply", ("live",))
 
 
 def test_starter_revision_comes_only_from_inventory(tmp_path: Path) -> None:

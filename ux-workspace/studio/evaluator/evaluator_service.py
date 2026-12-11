@@ -541,7 +541,8 @@ class EvaluatorService:
         export = SR.load_export(path)
         document = SR.to_executor_input(
             export, run={"run_id": record["run_id"], "job_id": record["job_id"],
-                         "draft_id": record["draft_id"], "artifact_hash": record["artifact_hash"]},
+                         "draft_id": record["draft_id"], "artifact_hash": record["artifact_hash"],
+                         "mode": record["mode"]},
             require_trace=record["check_id"] == "stored-run-safety")
         staged = tmp / "export.json"
         fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

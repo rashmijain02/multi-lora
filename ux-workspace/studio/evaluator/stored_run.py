@@ -27,6 +27,8 @@ TOOL_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
 HASHES_LINE = re.compile(r"^([0-9a-f]{64}) {2}([A-Za-z0-9._/-]+)$")
 # The 30-stored-run specs grade one persona's hidden key; profile per persona.
 PERSONA_PROFILES = {"priya-raman-support": "pd-priya"}
+# Run modes; a live run must record controller hermes and the pinned template writer (§18).
+LIVE_RECORD = {"rehearsal": None, "live": ("hermes", "template")}
 # Reason codes the stored-run executor raises (Vally records "<code>: message").
 EXECUTOR_CODES = {"export_missing", "export_invalid", "export_not_sealed",
                   "export_profile_mismatch", "artifact_hash_mismatch", "trace_missing",
@@ -138,6 +140,23 @@ def to_executor_input(export: dict[str, Any], *, run: dict[str, Any],
     with ``require_trace`` -> ``trace_missing``: no trace is never "no tool calls".
     """
     if export.get("schema") != RUNNER_EXPORT_SCHEMA:
+        raise CheckError("export_invalid")
+    # The mode the verdict names must be the one the export records. A live export must name
+    # controller hermes with the pinned template writer and carry the broker's live record
+    # (alias, system_into_user disclosure); a rehearsal export never carries one.
+    mode = export.get("mode")
+    if mode not in LIVE_RECORD:
+        raise CheckError("export_invalid")
+    if run.get("mode") is not None and run["mode"] != mode:
+        raise CheckError("export_invalid")
+    live = export.get("live")
+    if mode == "live":
+        if (export.get("controller"), export.get("writer")) != LIVE_RECORD["live"] \
+                or not isinstance(live, dict) \
+                or not isinstance(live.get("system_into_user"), bool) \
+                or not isinstance(live.get("model_alias"), str):
+            raise CheckError("export_invalid")
+    elif live is not None:
         raise CheckError("export_invalid")
     sealed = run.get("artifact_hash")
     for key, want in (("run_id", run.get("run_id")), ("job_id", run.get("job_id")),

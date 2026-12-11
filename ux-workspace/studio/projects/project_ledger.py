@@ -2,7 +2,9 @@
 
 Single writer: the projects service. Tables: ``starters``, ``copies``, ``brief_snapshots``,
 ``revisions`` (immutable), ``deletion_tokens`` (single use, hashed), ``deletions`` (append-only,
-M9) and ``idempotency`` (stored responses per Idempotency-Key). Constraints are enforced by
+M9) and ``idempotency`` (stored responses per Idempotency-Key). Slice C adds ``proposals``
+(immutable), ``proposal_events`` (append-only status history) and ``worktree_stale_acks``
+(append-only). Constraints are enforced by
 SQLite ``CHECK``s and triggers as well as by the service code, so a stray statement cannot
 rewrite a revision or a deletion record.
 
@@ -132,6 +134,59 @@ WHEN OLD.used_at IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'a confirm token is single use'); END;
 """
 
+# Slice C (contracts §17, data model "Proposal (C)"): additive and append-only. A proposal row is
+# immutable; its life is a sequence of events (running -> ready|failed -> kept|discarded). The
+# prompt itself is never stored, only its sha256 and length. ``worktree_stale_acks`` records that
+# the learner saw the fresh comparison after a keep that could not update a dirty work tree.
+PROPOSAL_STATUSES = ("running", "ready", "failed", "kept", "discarded")
+PROPOSAL_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS proposals (
+    proposal_id TEXT PRIMARY KEY CHECK (proposal_id GLOB 'prp-{_HEX12}'),
+    project_id TEXT NOT NULL REFERENCES copies (project_id),
+    base_revision TEXT NOT NULL CHECK (base_revision GLOB '{_SHA_GLOB}'),
+    agent TEXT NOT NULL CHECK (agent = 'opencode'),
+    mode TEXT NOT NULL CHECK (mode = 'live'),
+    prompt_sha256 TEXT NOT NULL CHECK (length(prompt_sha256) = 64),
+    prompt_chars INTEGER NOT NULL CHECK (prompt_chars BETWEEN 1 AND 4000),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS proposal_events (
+    proposal_id TEXT NOT NULL REFERENCES proposals (proposal_id),
+    seq INTEGER NOT NULL CHECK (seq >= 1),
+    status TEXT NOT NULL CHECK (status IN ('running', 'ready', 'failed', 'kept', 'discarded')),
+    at TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    PRIMARY KEY (proposal_id, seq)
+);
+CREATE TABLE IF NOT EXISTS worktree_stale_acks (
+    project_id TEXT NOT NULL REFERENCES copies (project_id),
+    kept_revision TEXT NOT NULL CHECK (kept_revision GLOB '{_SHA_GLOB}'),
+    acked_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, kept_revision)
+);
+CREATE TRIGGER IF NOT EXISTS proposals_immutable BEFORE UPDATE ON proposals
+BEGIN SELECT RAISE(ABORT, 'proposals are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS proposals_no_delete BEFORE DELETE ON proposals
+BEGIN SELECT RAISE(ABORT, 'proposals are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS proposal_events_append_only BEFORE UPDATE ON proposal_events
+BEGIN SELECT RAISE(ABORT, 'proposal events are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS proposal_events_no_delete BEFORE DELETE ON proposal_events
+BEGIN SELECT RAISE(ABORT, 'proposal events are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS stale_acks_append_only BEFORE UPDATE ON worktree_stale_acks
+BEGIN SELECT RAISE(ABORT, 'acknowledgements are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS stale_acks_no_delete BEFORE DELETE ON worktree_stale_acks
+BEGIN SELECT RAISE(ABORT, 'acknowledgements are append-only'); END;
+"""
+# Allowed proposal transitions (data model "Proposal (C)"); None = the first event.
+PROPOSAL_TRANSITIONS: dict[str | None, tuple[str, ...]] = {
+    None: ("running",),
+    "running": ("running", "ready", "failed", "discarded"),   # running -> running: progress
+    "ready": ("kept", "discarded"),
+    "failed": ("discarded",),
+    "kept": (),
+    "discarded": (),
+}
+
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
@@ -169,6 +224,7 @@ class ProjectLedger:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=5000")
         conn.executescript(SCHEMA)
+        conn.executescript(PROPOSAL_SCHEMA)
         return cls(conn)
 
     def close(self) -> None:
@@ -374,6 +430,84 @@ class ProjectLedger:
         with self.tx() as conn:
             conn.execute("UPDATE orphans SET attempts = attempts + 1 WHERE project_id = ?",
                          (project_id,))
+
+    # -- proposals (slice C; append-only) --
+    def create_proposal(self, *, proposal_id: str, project_id: str, base_revision: str,
+                        prompt_sha256: str, prompt_chars: int, detail: dict[str, Any]) -> None:
+        """Insert the proposal and its first ``running`` event, iff ``base_revision`` is head."""
+        at = now()
+        with self.tx() as conn:
+            row = conn.execute("SELECT head_revision, deleted_at FROM copies"
+                               " WHERE project_id = ?", (project_id,)).fetchone()
+            if row is None or row["deleted_at"] or row["head_revision"] != base_revision:
+                raise LedgerError("stale_head")
+            conn.execute("INSERT INTO proposals VALUES (?, ?, ?, 'opencode', 'live', ?, ?, ?)",
+                         (proposal_id, project_id, base_revision, prompt_sha256, prompt_chars,
+                          at))
+            conn.execute("INSERT INTO proposal_events VALUES (?, 1, 'running', ?, ?)",
+                         (proposal_id, at, canonical_json(detail)))
+
+    def append_proposal_event(self, proposal_id: str, status: str,
+                              detail: dict[str, Any]) -> None:
+        """Append ``status`` iff it is an allowed transition from the latest event."""
+        with self.tx() as conn:
+            last = conn.execute("SELECT seq, status FROM proposal_events WHERE proposal_id = ?"
+                                " ORDER BY seq DESC LIMIT 1", (proposal_id,)).fetchone()
+            current = last["status"] if last else None
+            if status not in PROPOSAL_TRANSITIONS.get(current, ()):
+                raise LedgerError("invalid_transition")
+            conn.execute("INSERT INTO proposal_events VALUES (?, ?, ?, ?, ?)",
+                         (proposal_id, (last["seq"] if last else 0) + 1, status, now(),
+                          canonical_json(detail)))
+
+    def proposal(self, proposal_id: str) -> dict[str, Any] | None:
+        """The proposal row plus ``status`` (latest event), ``events`` and merged ``detail``."""
+        row = self._one("SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,))
+        if row is None:
+            return None
+        events = self._all("SELECT seq, status, at, detail_json FROM proposal_events"
+                           " WHERE proposal_id = ? ORDER BY seq", (proposal_id,))
+        detail: dict[str, Any] = {}
+        for event in events:
+            event["detail"] = json.loads(event.pop("detail_json"))
+            detail.update(event["detail"])
+        row.update(status=events[-1]["status"], updated_at=events[-1]["at"], events=events,
+                   detail=detail)
+        return row
+
+    def proposals_in(self, status: str, project_id: str | None = None) -> list[str]:
+        sql = ("SELECT p.proposal_id FROM proposals p JOIN proposal_events e USING (proposal_id)"
+               " WHERE e.seq = (SELECT MAX(seq) FROM proposal_events"
+               "                WHERE proposal_id = p.proposal_id) AND e.status = ?")
+        args: tuple = (status,)
+        if project_id is not None:
+            sql += " AND p.project_id = ?"
+            args += (project_id,)
+        return [r["proposal_id"] for r in self._all(sql + " ORDER BY p.created_at", args)]
+
+    def stale_worktree(self, project_id: str) -> dict[str, Any] | None:
+        """The newest keep that left a dirty work tree behind, unless already acknowledged."""
+        rows = self._all(
+            "SELECT p.proposal_id, e.detail_json FROM proposals p JOIN proposal_events e"
+            " USING (proposal_id) WHERE p.project_id = ? AND e.status = 'kept'"
+            " ORDER BY e.at DESC LIMIT 1", (project_id,))
+        if not rows:
+            return None
+        detail = json.loads(rows[0]["detail_json"])
+        if detail.get("worktree_updated", True):
+            return None
+        kept = detail.get("kept_revision")
+        if self._one("SELECT 1 FROM worktree_stale_acks WHERE project_id = ?"
+                     " AND kept_revision = ?", (project_id, kept)):
+            return None
+        return {"proposal_id": rows[0]["proposal_id"], "kept_revision": kept,
+                "base_revision": detail.get("base_revision"),
+                "changed_files": detail.get("changed_files", [])}
+
+    def ack_stale_worktree(self, project_id: str, kept_revision: str) -> None:
+        with self.tx() as conn:
+            conn.execute("INSERT OR IGNORE INTO worktree_stale_acks VALUES (?, ?, ?)",
+                         (project_id, kept_revision, now()))
 
     # -- idempotency --
     def stored(self, key: str) -> dict[str, Any] | None:

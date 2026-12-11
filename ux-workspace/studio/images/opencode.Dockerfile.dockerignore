@@ -1,0 +1,9 @@
+# Build context ux-workspace/studio for images/opencode.Dockerfile: only what it copies.
+# The two vendor files are the prepare-time downloads (git-ignored), verified in the build.
+*
+!opencode/supervisor.py
+!opencode/opencode.json
+!control/service_auth.py
+!images/healthcheck.py
+!.state/vendor/opencode-2.3.2/SHA256SUMS
+!.state/vendor/opencode-2.3.2/opencode-linux-x64.tar.gz

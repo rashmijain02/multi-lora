@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "active_upstream": "lab-vllm",
+  "aliases": {
+    "lab-qwen": {
+      "upstream": "lab-vllm",
+      "model": "qwen3.6-35b-a3b",
+      "system_into_user": false
+    },
+    "claude-sonnet-5.5": {
+      "upstream": "owner-litellm",
+      "model": "claude-sonnet-5.5",
+      "system_into_user": true
+    },
+    "claude-haiku-4.5": {
+      "upstream": "owner-litellm",
+      "model": "claude-haiku-4.5",
+      "system_into_user": true
+    }
+  },
+  "caps": {
+    "requests": 200,
+    "tokens": 400000,
+    "concurrent": 2,
+    "max_tokens_per_request": 4096,
+    "authorization_ttl_minutes": 240,
+    "use_token_ttl_minutes": 60
+  }
+}

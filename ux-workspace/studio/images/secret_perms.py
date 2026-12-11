@@ -14,7 +14,7 @@ init
   * ``forge-secret`` root -> 1000:1000, 0700 (the rootless Forgejo writes it; the projects
     service, also UID 1000, reads it read-only);
   * each callee volume root -> the callee's UID, 0700 (a fresh named volume is root-owned);
-  * each slice-B caller directory ``<callee>-secret/<caller>/`` is created (callee-owned, 0700)
+  * each granted caller directory ``<callee>-secret/<caller>/`` is created (callee-owned, 0700)
     if it does not exist yet, so Compose can mount it as a ``volume.subpath`` into the caller
     before the callee has started. An existing directory is never touched, so a restart never
     revokes a grant.
@@ -26,8 +26,9 @@ about the token itself)
     it as owner; the caller reads it through its primary group; nobody else can. The callee's
     ``write_token_once`` never rewrites an existing token, so the grant persists.
 
-Callers outside slice B (connector, broker, opencode, mockdest) are not granted: their
-directories stay callee-only until their slice adds them here.
+Granted pairs: slice B plus the slice-C broker (callers control, projects, runner) and
+OpenCode supervisor (caller projects). Connector and mockdest (slice D) are not granted yet:
+their directories stay callee-only until that slice adds them here.
 """
 
 from __future__ import annotations
@@ -40,15 +41,21 @@ from collections.abc import Callable
 from pathlib import Path
 
 FORGE_SECRET = ("forge-secret", 1000, 1000)
-# callee -> UID (also its primary GID) of the process that writes <callee>-secret.
-CALLEES: dict[str, int] = {"runner": 10103, "projects": 1000, "evaluator": 10104}
+# callee -> UID of the process that writes <callee>-secret (the volume root is <uid>:<uid> 0700;
+# only the UID matters there). The OpenCode supervisor runs as 1001:1000 (group = projects).
+CALLEES: dict[str, int] = {"runner": 10103, "projects": 1000, "evaluator": 10104,
+                           "broker": 10106, "opencode": 1001}
 # caller -> primary GID of the process that reads <callee>-secret/<caller>/ (review: studio-ctl).
-CALLER_GIDS: dict[str, int] = {"control": 10103, "evaluator": 10104, "projects": 1000}
-# callee -> slice-B callers (contracts §9 "Every service-to-service call").
+CALLER_GIDS: dict[str, int] = {"control": 10103, "evaluator": 10104, "projects": 1000,
+                               "runner": 10103}
+# callee -> callers (contracts §9 "Every service-to-service call"): slice B plus the slice-C
+# broker (admin port) and OpenCode supervisor.
 GRANTS: dict[str, tuple[str, ...]] = {
     "runner": ("control", "evaluator"),
     "projects": ("control", "evaluator"),
     "evaluator": ("control", "projects"),
+    "broker": ("control", "projects", "runner"),
+    "opencode": ("projects",),
 }
 
 Chown = Callable[..., None]

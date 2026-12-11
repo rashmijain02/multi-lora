@@ -194,7 +194,8 @@ def test_runner_holds_no_other_service_token(studio_env, monkeypatch) -> None:
         monkeypatch.setenv(name, str(studio_env["tmp"] / "should-not-be-read"))
     cfg = runner_service.RunnerConfig.from_env()
     token_fields = {k for k in vars(cfg) if "token" in k}
-    assert token_fields == {"service_token_file", "legacy_token_file"}
+    # Slice C (contracts §9): the only other token the runner may hold is the broker's.
+    assert token_fields == {"service_token_file", "legacy_token_file", "broker_token_file"}
     source = (REPO_ROOT / "ux-workspace" / "studio" / "control" / "runner_service.py"
               ).read_text(encoding="utf-8")
     for other in ("projects-secret", "evaluator-secret", "connector-secret", "forge-secret",

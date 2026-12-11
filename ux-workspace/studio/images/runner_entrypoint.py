@@ -15,11 +15,20 @@
    without a holder those readers fail with "unable to open database file". The holder never
    writes and never keeps a transaction open, so checkpoints proceed normally.
 
+4. Slice C: keeps the per-run Hermes home root (``hermes-home`` volume,
+   ``STUDIO_HERMES_HOME_ROOT``) at 0700 and deletes any per-run home left by a crash (each holds
+   one run's broker token; the runner sweeps them again at startup recovery). Live runs need
+   this directory to be writable; when it is not (a slice-A/B volume set without
+   ``hermes-home`` on a read-only root file system), only live mode is disabled (the runner
+   reports ``hermes_home_unavailable``) and rehearsal runs start as before.
+
 It restarts nothing: when the runner exits, this process exits with the runner's code. SIGTERM
 and SIGINT are forwarded to the runner.
 """
 
 import os
+import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -31,6 +40,8 @@ PERSONADESK_STATE = Path("/var/lib/studio/personadesk-state")
 PLAYGROUND_STATE = Path("/var/lib/studio/playground-state")
 SECRET_DIR = Path(os.environ.get("STUDIO_RUNNER_SECRET_DIR") or "/run/studio/runner-secret")
 EXPORTS_DIR = Path(os.environ.get("STUDIO_RUN_EXPORTS_DIR") or "/var/lib/studio/run-exports")
+HERMES_HOMES = Path(os.environ.get("STUDIO_HERMES_HOME_ROOT") or "/var/lib/studio/hermes-home")
+RUN_ID_RE = re.compile(r"^run-[0-9a-f]{12}$")
 RUNNER = "/opt/studio/ux-workspace/studio/control/runner_service.py"
 DATABASES = (Path(os.environ.get("STUDIO_PERSONADESK_DB", PERSONADESK_STATE / "pd-priya.db")),
              Path(os.environ.get("STUDIO_LEDGER_DB", PLAYGROUND_STATE / "ledger.sqlite3")))
@@ -50,7 +61,20 @@ def prepare() -> bool:
         if not os.access(path, os.W_OK):
             log(f"{path} is not writable by uid {os.getuid()}")
             return False
+    prepare_hermes_homes()
     return True
+
+
+def prepare_hermes_homes() -> None:
+    """0700 root for per-run Hermes homes; remove leftovers. Never fatal (live only)."""
+    if not (HERMES_HOMES.is_dir() and os.access(HERMES_HOMES, os.W_OK)):
+        log(f"{HERMES_HOMES.name} is not writable: live runs are disabled")
+        return
+    os.chmod(HERMES_HOMES, 0o700)
+    for child in HERMES_HOMES.iterdir():
+        if RUN_ID_RE.match(child.name) and child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, ignore_errors=True)  # never follows the plugin symlink
+            log(f"removed a leftover Hermes home ({child.name})")
 
 
 def hold(path: Path) -> sqlite3.Connection | None:

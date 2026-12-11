@@ -362,10 +362,16 @@ def test_secret_perms_table_matches_service_auth() -> None:
         for caller in callers:
             assert caller in SA.SCOPES[callee], (callee, caller)
             assert callee in SA.CALLER_MOUNTS[caller], (callee, caller)
-    # Every slice-B pair from service_auth is granted (connector/broker are slices C/D).
+    # Every slice-B pair from service_auth is granted, plus the slice-C callees (broker,
+    # opencode) with all their callers; slice-D callers (connector) are not granted yet.
     b_callers = {"control", "evaluator", "projects"}
+    c_callees = {"broker", "opencode"}
     for callee, scopes in SA.SCOPES.items():
-        assert set(secret_perms.GRANTS[callee]) == set(scopes) & b_callers, callee
+        expected = set(scopes) if callee in c_callees else set(scopes) & b_callers
+        assert set(secret_perms.GRANTS[callee]) == expected, callee
+    assert set(secret_perms.GRANTS["broker"]) == {"control", "projects", "runner"}
+    assert set(secret_perms.GRANTS["opencode"]) == {"projects"}
+    assert (secret_perms.CALLEES["broker"], secret_perms.CALLEES["opencode"]) == (10106, 1001)
 
 
 class FakeOwner:

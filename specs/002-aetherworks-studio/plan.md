@@ -368,8 +368,12 @@ constitution file is not edited by this plan.
 2. **Owner-supplied scoped LiteLLM key** written by the owner into
    `ux-workspace/studio/.state/secrets/broker.json` (template `broker/broker.example.json`).
    The agent never reads it back, prints it or copies it.
-3. **Live calls to the owner's proxy** at `127.0.0.1:4000` during C acceptance only, through the
-   broker. No proxy restart or reconfiguration.
+3. **Live calls.** *Amended by the owner 2026-12-06:* calls to the owner's Copilot LiteLLM proxy
+   (`127.0.0.1:4000`, broker upstream `owner-litellm`) are made **only by the owner, manually**;
+   no agent, test or acceptance run calls it. Automated live acceptance uses the lab vLLM server
+   (`http://10.0.0.25:8000`, broker upstream `lab-vllm`, its API key mounted read-only like the
+   master key). Evidence records which upstream served each run. No proxy restart or
+   reconfiguration.
 4. Local uncommitted edits in `external/hermes-webui` (Studio extension only) and in
    `workshops/agent-evals-vally` (additive).
 5. Local containers as in A, plus the new services; dind for the Linux Engine family.
@@ -402,6 +406,16 @@ owned paths becomes necessary.
 | Workshop 2 schema change (`jobs.tool_calls`) | Stored-run safety needs a persisted trace (H1) | Grading only the body cannot see a blocked tool call; re-running the fixture grades a different job |
 | Per-callee token volumes | Callers get only the scopes they need (H3) | One shared service token lets any service call any other |
 | Per-proposal OpenCode process | Confines cwd and token to one proposal without reload (H6) | One long-lived server would need per-session directories and token swaps (unverified API) |
+| Broker uses the owner's LiteLLM **master** key (owner decision 2026-12-06), not a scoped virtual key | Owner instruction: "use master key, it's a local proxy" | A scoped key (plan Permissions §2) was offered with a minting script and declined by the owner |
+
+**Master-key handling (owner decision 2026-12-06).** The owner's env file is bind-mounted
+read-only into the broker only (host path supplied at launch through an untracked environment
+variable, never committed); it is never copied, moved, printed or logged, and the lead never reads
+it. `broker.json` keeps aliases and caps and carries no key. The broker forwards only
+`POST /v1/chat/completions`, `GET /v1/models` and `GET /health/liveliness`; every LiteLLM admin
+route (`/key/*`, `/user/*`, `/team/*`, `/model/*`, `/config/*`, `/ui`, ...) is refused, so agents
+holding broker tokens cannot use the key's admin authority. Agents get only per-use broker
+tokens; revocation and caps are enforced in the broker, since the upstream key has no budget.
 
 ## Analysis record (B–D)
 

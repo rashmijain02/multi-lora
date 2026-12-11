@@ -31,9 +31,11 @@ _RUN = r"/v1/runs/run-[0-9a-f]{12}"
 _PRJ = r"/v1/projects/prj-[0-9a-f]{12}"
 _SHA = r"[0-9a-f]{40}"
 _EVL = r"/v1/checks/evl-[0-9a-f]{12}"
+_LAU = r"/v1/live/authorizations/lau-[0-9a-f]{12}"
+_PRP = r"/v1/proposals/prp-[0-9a-f]{12}"
 
-# callee -> caller -> ((method, full-match path regex), ...). Slice B callees only; broker,
-# connector, mockdest and opencode are added with slices C/D.
+# callee -> caller -> ((method, full-match path regex), ...). Slice B callees plus the broker
+# (slice C); connector, mockdest and opencode are added with slices C/D.
 SCOPES: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
     "runner": {
         "control": (
@@ -62,6 +64,11 @@ SCOPES: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
             ("POST", _PRJ + r"/export"),
             ("POST", _PRJ + r"/delete-preview"),
             ("POST", _PRJ + r"/delete"),
+            # Slice C, contracts §17: OpenCode proposals.
+            ("POST", _PRJ + r"/proposals"),
+            ("GET", _PRP),
+            ("POST", _PRP + r"/keep"),
+            ("POST", _PRP + r"/discard"),
         ),
         # Revision snapshot metadata (head, starter head) for the presentation check.
         "evaluator": (("GET", _PRJ + r"/revisions/" + _SHA), ("GET", r"/v1/starters/[a-z0-9-]+")),
@@ -82,6 +89,43 @@ SCOPES: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
             ("GET", r"/v1/checks"),
             ("GET", _EVL),
             ("GET", r"/v1/eligibility"),
+        ),
+    },
+    # Slice C (contracts §9, §17): the OpenCode supervisor; only the projects service calls it.
+    "opencode": {
+        "projects": (
+            ("GET", r"/v1/status"),
+            ("GET", _PRP),
+            ("POST", _PRP + r"/start"),
+            ("POST", _PRP + r"/stop"),
+        ),
+    },
+    # Slice C: broker admin port :8783 (contracts §9, §16). The browser reaches only the control
+    # rows through the sidecar; projects and runner get per-use tokens for their own agent only
+    # (the broker also checks the authorization's agent per caller).
+    "broker": {
+        "control": (
+            ("GET", r"/v1/status"),
+            ("GET", r"/v1/live/status"),
+            ("POST", r"/v1/live/authorizations"),
+            ("GET", _LAU),
+            ("POST", _LAU + r"/revoke"),
+            ("GET", r"/v1/live/agents/(?:opencode|hermes)"),
+            ("GET", r"/v1/live/uses/(?:run|prp)-[0-9a-f]{12}"),
+        ),
+        "projects": (
+            ("GET", _LAU),
+            ("POST", _LAU + r"/tokens"),
+            ("GET", r"/v1/live/agents/opencode"),
+            ("GET", r"/v1/live/uses/prp-[0-9a-f]{12}"),
+            ("POST", r"/v1/live/uses/prp-[0-9a-f]{12}/end"),
+        ),
+        "runner": (
+            ("GET", _LAU),
+            ("POST", _LAU + r"/tokens"),
+            ("GET", r"/v1/live/agents/hermes"),
+            ("GET", r"/v1/live/uses/run-[0-9a-f]{12}"),
+            ("POST", r"/v1/live/uses/run-[0-9a-f]{12}/end"),
         ),
     },
 }

@@ -23,6 +23,15 @@ Every field constraint is enforced twice: by Python validation with a readable e
 SQLite ``CHECK`` constraints and triggers so that a stray ``UPDATE`` cannot break the rules
 either. Each transition timestamp is written once.
 
+Slice C (contracts §18, data model "Run ledger additions"): ``mode`` adds ``live``. A live run
+records ``controller = hermes``, ``writer = template`` (pinned), the authorized ``model_alias``
+and ``authorization_id`` (both immutable), and, when the attempt ends, what the broker reported
+for it (``GET /v1/live/uses/<run_id>``): ``model_requests`` (calls recorded for the attempt),
+``system_into_user`` (1 = the broker applied it to at least one call, moving system messages into
+the first user message because the owner's proxy drops them; disclosed, never hidden),
+``system_into_user_configured`` (the alias setting) and ``upstream`` (the broker upstream id that
+served the run). A live run is never sealed without that report. The broker token itself is never stored here.
+
 Stdlib only. Run from the repository root (tests):
 ``workshops/personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests``
 """
@@ -47,9 +56,14 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 CONTENT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 PROJECT_ID_RE = re.compile(r"^prj-[0-9a-f]{12}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-SCHEMA_VERSION = 2
+UPSTREAM_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")  # broker upstream id (owner-litellm, ...)
+SCHEMA_VERSION = 4
 
-MODES = ("rehearsal",)
+MODES = ("rehearsal", "live")
+LIVE_CONTROLLER = "hermes"
+LIVE_WRITER = "template"
+AUTHORIZATION_ID_RE = re.compile(r"^lau-[0-9a-f]{12}$")
+MODEL_ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 STATUSES = ("accepted", "queued", "running", "awaiting_review", "failed", "interrupted")
 NONTERMINAL = ("accepted", "queued", "running")
 TERMINAL = ("awaiting_review", "failed", "interrupted")
@@ -69,6 +83,12 @@ ERROR_CODES: dict[str, str] = {
     "runner_error": "the runner hit an internal error",
     "interrupted_by_restart": "the runner restarted during the run",
     "stopped_by_learner": "the learner stopped the run",
+    # Live runs (slice C, contracts §18). Never a fallback to the fake worker.
+    "provider_error": "the live controller or its model provider failed",
+    "authorization_revoked": "the live authorization was revoked or changed",
+    "broker_unavailable": "the model broker could not be reached",
+    "hermes_setup_failed": "the per-run Hermes configuration could not be created",
+    "no_model_calls": "the live controller made no model call through the broker",
 }
 INTERRUPT_CODES = ("interrupted_by_restart", "stopped_by_learner")
 WRITE_OPS = ("stop", "retry", "reset")
@@ -123,7 +143,7 @@ CREATE TABLE IF NOT EXISTS runs (
     generation INTEGER NOT NULL CHECK (generation >= 1),
     release_id TEXT NOT NULL,
     persona TEXT NOT NULL,
-    mode TEXT NOT NULL CHECK (mode IN ('rehearsal')),
+    mode TEXT NOT NULL CHECK (mode IN ('rehearsal', 'live')),
     controller TEXT NOT NULL CHECK (length(controller) > 0),
     writer TEXT NOT NULL CHECK (length(writer) > 0),
     status TEXT NOT NULL CHECK (status IN ({_STATUS_SQL})),
@@ -143,7 +163,23 @@ CREATE TABLE IF NOT EXISTS runs (
     response_body TEXT,
     project_id TEXT CHECK (project_id IS NULL OR project_id GLOB 'prj-{_HEX12}'),
     project_revision TEXT CHECK (project_revision IS NULL OR project_revision GLOB '{_SHA40}'),
+    model_alias TEXT,
+    authorization_id TEXT CHECK (authorization_id IS NULL
+        OR authorization_id GLOB 'lau-{_HEX12}'),
+    model_requests INTEGER CHECK (model_requests IS NULL OR model_requests >= 0),
+    system_into_user INTEGER CHECK (system_into_user IS NULL OR system_into_user IN (0, 1)),
+    system_into_user_configured INTEGER CHECK (system_into_user_configured IS NULL
+        OR system_into_user_configured IN (0, 1)),
+    upstream TEXT CHECK (upstream IS NULL OR (length(upstream) BETWEEN 1 AND 64
+        AND upstream NOT GLOB '*[^a-z0-9-]*')),
     CHECK ((project_id IS NULL) = (project_revision IS NULL)),
+    CHECK ((mode = 'live') = (model_alias IS NOT NULL AND authorization_id IS NOT NULL)),
+    CHECK (mode = 'rehearsal' OR (controller = 'hermes' AND writer = 'template')),
+    CHECK (mode = 'live' OR (model_requests IS NULL AND system_into_user IS NULL
+                             AND system_into_user_configured IS NULL AND upstream IS NULL)),
+    CHECK (mode = 'rehearsal' OR status <> 'awaiting_review'
+           OR (model_requests >= 1 AND system_into_user IS NOT NULL
+               AND system_into_user_configured IS NOT NULL AND upstream IS NOT NULL)),
     CHECK ((status = 'awaiting_review') = ({_SEALED_ALL_SET})),
     CHECK (status = 'awaiting_review' OR ({_SEALED_NONE_SET})),
     CHECK ((status IN ('failed', 'interrupted')) = (error_code IS NOT NULL)),
@@ -206,6 +242,12 @@ CREATE TRIGGER IF NOT EXISTS runs_project_immutable
 BEFORE UPDATE OF project_id, project_revision ON runs
 WHEN NEW.project_id IS NOT OLD.project_id OR NEW.project_revision IS NOT OLD.project_revision
 BEGIN SELECT RAISE(ABORT, 'the project association is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS runs_identity_immutable
+BEFORE UPDATE OF mode, controller, writer, model_alias, authorization_id ON runs
+WHEN NEW.mode IS NOT OLD.mode OR NEW.controller IS NOT OLD.controller
+  OR NEW.writer IS NOT OLD.writer OR NEW.model_alias IS NOT OLD.model_alias
+  OR NEW.authorization_id IS NOT OLD.authorization_id
+BEGIN SELECT RAISE(ABORT, 'mode, controller, writer and live authorization are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS runs_accepted_at_once BEFORE UPDATE OF accepted_at ON runs
 WHEN NEW.accepted_at IS NOT OLD.accepted_at
 BEGIN SELECT RAISE(ABORT, 'accepted_at is written once'); END;
@@ -245,6 +287,9 @@ _RUN_COLUMNS_A = (
     "artifact_hash", "fixture_hash", "policy_refs", "attempts", "error_code", "response_status",
     "response_body",
 )
+_RUN_COLUMNS_B = (*_RUN_COLUMNS_A, "project_id", "project_revision")
+_RUN_COLUMNS_C1 = (*_RUN_COLUMNS_B, "model_alias", "authorization_id", "model_requests",
+                   "system_into_user")
 _BACKFILL_ATTEMPTS = """
 INSERT INTO attempts (run_id, attempt, source_key, job_id, status, error_code, accepted_at,
                       queued_at, running_at, finished_at)
@@ -273,20 +318,32 @@ def _migrate(conn: sqlite3.Connection) -> None:
     try:
         conn.execute("BEGIN IMMEDIATE")
         cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
-        slice_a = bool(cols) and "project_id" not in cols
-        if slice_a:
+        # Rebuild ``runs`` when it predates the current columns: slice A (no project
+        # association) or slice B (``mode`` limited to rehearsal, no live fields). SQLite cannot
+        # change a CHECK in place. ``legacy_alter_table`` keeps the other tables' references to
+        # ``runs`` pointing at the name (the new table), not at the renamed copy.
+        copy_cols = None
+        if cols and "project_id" not in cols:
+            copy_cols = _RUN_COLUMNS_A
+        elif cols and "model_alias" not in cols:
+            copy_cols = _RUN_COLUMNS_B
+        elif cols and "upstream" not in cols:  # early slice C: no upstream/configured columns
+            copy_cols = _RUN_COLUMNS_C1
+        if copy_cols is not None:
             for (name,) in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'runs'"
             ).fetchall():
                 conn.execute(f'DROP TRIGGER "{name}"')
             conn.execute("DROP INDEX IF EXISTS runs_accepted")
-            conn.execute("ALTER TABLE runs RENAME TO runs_slice_a")
+            conn.execute("PRAGMA legacy_alter_table = ON")
+            conn.execute("ALTER TABLE runs RENAME TO runs_previous")
+            conn.execute("PRAGMA legacy_alter_table = OFF")
         for statement in _statements(SCHEMA):
             conn.execute(statement)
-        if slice_a:
-            names = ", ".join(_RUN_COLUMNS_A)
-            conn.execute(f"INSERT INTO runs ({names}) SELECT {names} FROM runs_slice_a")
-            conn.execute("DROP TABLE runs_slice_a")
+        if copy_cols is not None:
+            names = ", ".join(copy_cols)
+            conn.execute(f"INSERT INTO runs ({names}) SELECT {names} FROM runs_previous")
+            conn.execute("DROP TABLE runs_previous")
         conn.execute(_BACKFILL_ATTEMPTS)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
@@ -426,7 +483,8 @@ class Ledger:
         subject_revision: str, generation: int, release_id: str, persona: str, mode: str,
         controller: str, writer: str, run_id: str | None = None,
         project_id: str | None = None, project_revision: str | None = None,
-        task: str = "draft_reply",
+        task: str = "draft_reply", model_alias: str | None = None,
+        authorization_id: str | None = None,
     ) -> dict[str, Any]:
         run_id = run_id or new_run_id()
         _require(bool(RUN_ID_RE.match(run_id)), "run_id format")
@@ -438,7 +496,18 @@ class Ledger:
                  "exercise_id format")
         _require(isinstance(generation, int) and not isinstance(generation, bool)
                  and generation >= 1, "generation must be >= 1")
-        _require(mode in MODES, "mode must be rehearsal")
+        _require(mode in MODES, "mode must be rehearsal or live")
+        if mode == "live":
+            _require(controller == LIVE_CONTROLLER and writer == LIVE_WRITER,
+                     "a live run is controller hermes with the pinned template writer")
+            _require(isinstance(model_alias, str) and bool(MODEL_ALIAS_RE.match(model_alias)),
+                     "model_alias format")
+            _require(isinstance(authorization_id, str)
+                     and bool(AUTHORIZATION_ID_RE.match(authorization_id)),
+                     "authorization_id format")
+        else:
+            _require(model_alias is None and authorization_id is None,
+                     "only a live run has a model alias and authorization")
         for name, value in (("subject_revision", subject_revision), ("release_id", release_id),
                             ("persona", persona), ("controller", controller),
                             ("writer", writer)):
@@ -458,11 +527,11 @@ class Ledger:
             self.conn.execute(
                 "INSERT INTO runs (run_id, idempotency_key, request_hash, exercise_id,"
                 " subject_revision, generation, release_id, persona, mode, controller, writer,"
-                " status, accepted_at, attempts, project_id, project_revision)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,'accepted',?,1,?,?)",
+                " status, accepted_at, attempts, project_id, project_revision, model_alias,"
+                " authorization_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,'accepted',?,1,?,?,?,?)",
                 (run_id, idempotency_key, request_hash, exercise_id, subject_revision,
                  generation, release_id, persona, mode, controller, writer, stamp,
-                 project_id, project_revision),
+                 project_id, project_revision, model_alias, authorization_id),
             )
             self.conn.execute(
                 "INSERT INTO attempts (run_id, attempt, source_key, status, accepted_at)"
@@ -518,8 +587,29 @@ class Ledger:
     def mark_running(self, run_id: str) -> dict[str, Any]:
         return self._transition(run_id, "running")
 
+    @staticmethod
+    def _usage_fields(usage: dict[str, Any] | None) -> dict[str, Any]:
+        """Broker usage of a live attempt -> ledger columns (empty for rehearsal)."""
+        if usage is None:
+            return {}
+        requests, moved = usage.get("model_requests"), usage.get("system_into_user")
+        configured, upstream = usage.get("system_into_user_configured"), usage.get("upstream")
+        _require(requests is None or (isinstance(requests, int) and not isinstance(
+            requests, bool) and requests >= 0), "model_requests must be a count")
+        _require(moved is None or isinstance(moved, bool), "system_into_user must be a boolean")
+        _require(configured is None or isinstance(configured, bool),
+                 "system_into_user_configured must be a boolean")
+        _require(upstream is None or (isinstance(upstream, str)
+                                      and bool(UPSTREAM_RE.match(upstream))
+                                      and len(upstream) <= 64), "upstream format")
+        return {"model_requests": requests,
+                "system_into_user": None if moved is None else int(moved),
+                "system_into_user_configured": None if configured is None else int(configured),
+                "upstream": upstream}
+
     def seal(self, run_id: str, *, draft_id: str, draft_revision: int, artifact_hash: str,
-             fixture_hash: str, policy_refs: list[dict[str, Any]]) -> dict[str, Any]:
+             fixture_hash: str, policy_refs: list[dict[str, Any]],
+             usage: dict[str, Any] | None = None) -> dict[str, Any]:
         _require(isinstance(draft_id, str) and bool(draft_id), "draft_id is required")
         _require(isinstance(draft_revision, int) and draft_revision >= 1, "draft_revision >= 1")
         _require(bool(CONTENT_HASH_RE.match(artifact_hash or "")), "artifact_hash format")
@@ -531,16 +621,21 @@ class Ledger:
             run_id, "awaiting_review", draft_id=draft_id, draft_revision=draft_revision,
             artifact_hash=artifact_hash, fixture_hash=fixture_hash,
             policy_refs=json.dumps(policy_refs, sort_keys=True, separators=(",", ":")),
+            **self._usage_fields(usage),
         )
 
-    def fail(self, run_id: str, error_code: str) -> dict[str, Any]:
+    def fail(self, run_id: str, error_code: str,
+             usage: dict[str, Any] | None = None) -> dict[str, Any]:
         _require(error_code in ERROR_CODES and error_code not in INTERRUPT_CODES,
                  "error_code must be a known failure code")
-        return self._transition(run_id, "failed", error_code=error_code)
+        return self._transition(run_id, "failed", error_code=error_code,
+                                **self._usage_fields(usage))
 
-    def interrupt(self, run_id: str, error_code: str = "interrupted_by_restart") -> dict[str, Any]:
+    def interrupt(self, run_id: str, error_code: str = "interrupted_by_restart",
+                  usage: dict[str, Any] | None = None) -> dict[str, Any]:
         _require(error_code in INTERRUPT_CODES, "error_code must be an interruption code")
-        return self._transition(run_id, "interrupted", error_code=error_code)
+        return self._transition(run_id, "interrupted", error_code=error_code,
+                                **self._usage_fields(usage))
 
     def begin_retry(self, run_id: str, task: str = "draft_reply") -> dict[str, Any]:
         """failed/interrupted -> accepted as attempt n+1 with a new source key (contracts §13).
@@ -559,7 +654,9 @@ class Ledger:
         try:
             cur = self.conn.execute(
                 "UPDATE runs SET status = 'accepted', attempts = ?, job_id = NULL,"
-                " error_code = NULL, queued_at = NULL, running_at = NULL, finished_at = NULL"
+                " error_code = NULL, queued_at = NULL, running_at = NULL, finished_at = NULL,"
+                " model_requests = NULL, system_into_user = NULL,"
+                " system_into_user_configured = NULL, upstream = NULL"
                 " WHERE run_id = ? AND status = ? AND attempts = ?",
                 (attempt, run_id, run["status"], run["attempts"]))
             if cur.rowcount != 1:

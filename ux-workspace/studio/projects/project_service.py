@@ -25,6 +25,10 @@ Routes::
     POST /v1/projects/<id>/export                  application/zip (git bundle + briefs.json)
     POST /v1/projects/<id>/delete-preview          confirm token (single use, 10 min)
     POST /v1/projects/<id>/delete                  {confirm_token}
+    POST /v1/projects/<id>/proposals               {base_revision, prompt} -> 202 (slice C, §17)
+    GET  /v1/proposals/<proposal_id>               status, diff, agent, mode, disclosure
+    POST /v1/proposals/<proposal_id>/keep          {base_revision} -> 201 new revision | 409
+    POST /v1/proposals/<proposal_id>/discard       {} -> 200 (learner work tree untouched)
 
 All writes are POST with ``Content-Type: application/json``, a valid ``Idempotency-Key``
 (key check first: same key + same body -> the stored response; different body -> 409
@@ -48,6 +52,15 @@ Configuration (environment; container defaults)::
     STUDIO_EVALUATOR_TOKEN_FILE   /run/studio/evaluator-secret/inbound-token-projects (optional)
     STUDIO_WORKTREE_OWNER         1000:1000 (UID:GID of the IDE user; empty = do not chown)
     STUDIO_STARTER_DIR            ux-workspace/studio/starters/review-panel (from this file)
+    STUDIO_AGENT_WORKSPACE        /var/lib/studio/agent-workspace (slice C; shared with opencode)
+    STUDIO_BROKER_URL             http://broker:8783 (admin port; optional, slice C)
+    STUDIO_BROKER_TOKEN_FILE      /run/studio/broker-secret/inbound-token-projects
+    STUDIO_BROKER_MODEL_URL       http://broker:4100/v1 (handed to the supervisor per proposal)
+    STUDIO_OPENCODE_URL           http://opencode:8786 (supervisor; optional, slice C)
+    STUDIO_OPENCODE_TOKEN_FILE    /run/studio/opencode-secret/inbound-token-projects
+
+Proposals are configured only when both the broker and the supervisor are; otherwise
+``POST .../proposals`` answers 503 ``live_not_configured`` and slice B is unaffected.
 
 Run (from the repository root): ``python ux-workspace/studio/projects/project_service.py``.
 """
@@ -70,6 +83,7 @@ for _p in (_HERE, _HERE.parent / "control"):
         sys.path.insert(0, str(_p))
 
 import project_ledger as PL
+import proposals as PR
 import service_auth as SA
 from forge_client import ForgeClient, ForgeConfig, ForgeError, ForgeUnavailable
 from gitops import GitError
@@ -87,6 +101,7 @@ MAX_BODY_BYTES = 32 * 1024
 CALLEE = "projects"
 _PRJ = r"(prj-[0-9a-f]{12})"
 _SHA = r"([0-9a-f]{40})"
+_PRP = r"(prp-[0-9a-f]{12})"
 ROUTES: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
     (method, re.compile(pattern), name) for method, pattern, name in (
         ("GET", r"/v1/status", "status"),
@@ -103,6 +118,10 @@ ROUTES: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
         ("POST", rf"/v1/projects/{_PRJ}/export", "export"),
         ("POST", rf"/v1/projects/{_PRJ}/delete-preview", "delete_preview"),
         ("POST", rf"/v1/projects/{_PRJ}/delete", "delete"),
+        ("POST", rf"/v1/projects/{_PRJ}/proposals", "proposal_create"),
+        ("GET", rf"/v1/proposals/{_PRP}", "proposal"),
+        ("POST", rf"/v1/proposals/{_PRP}/keep", "proposal_keep"),
+        ("POST", rf"/v1/proposals/{_PRP}/discard", "proposal_discard"),
     ))
 
 
@@ -115,6 +134,12 @@ class ServiceConfig:
     port: int = 8781
     evaluator_url: str | None = None
     evaluator_token_file: Path | None = None
+    agent_workspace: Path = Path("/var/lib/studio/agent-workspace")
+    broker_url: str | None = None
+    broker_token_file: Path | None = None
+    broker_model_url: str = PR.BROKER_MODEL_URL
+    opencode_url: str | None = None
+    opencode_token_file: Path | None = None
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> ServiceConfig:
@@ -160,6 +185,14 @@ class ServiceConfig:
             port=int(env.get("STUDIO_PROJECTS_PORT", "8781")),
             evaluator_url=env.get("STUDIO_EVALUATOR_URL") or None,
             evaluator_token_file=Path(token_file) if token_file else None,
+            agent_workspace=path("STUDIO_AGENT_WORKSPACE", "/var/lib/studio/agent-workspace"),
+            broker_url=env.get("STUDIO_BROKER_URL") or None,
+            broker_token_file=path("STUDIO_BROKER_TOKEN_FILE",
+                                   "/run/studio/broker-secret/inbound-token-projects"),
+            broker_model_url=env.get("STUDIO_BROKER_MODEL_URL") or PR.BROKER_MODEL_URL,
+            opencode_url=env.get("STUDIO_OPENCODE_URL") or None,
+            opencode_token_file=path("STUDIO_OPENCODE_TOKEN_FILE",
+                                     "/run/studio/opencode-secret/inbound-token-projects"),
         )
 
 
@@ -173,6 +206,20 @@ def build_service(config: ServiceConfig) -> tuple[ProjectsService, SA.InboundTok
     return service, tokens
 
 
+def build_proposals(config: ServiceConfig, service: ProjectsService) -> PR.ProposalService:
+    """The slice C proposal driver; unconfigured (503 on create) without broker + supervisor."""
+    broker = agent = None
+    if config.broker_url and config.broker_token_file:
+        broker = PR.BrokerClient(config.broker_url, config.broker_token_file,
+                                 model_url=config.broker_model_url)
+    if config.opencode_url and config.opencode_token_file:
+        agent = PR.AgentClient(config.opencode_url, config.opencode_token_file)
+    proposals = PR.ProposalService(service, broker, agent,
+                                   PR.ProposalConfig(workspace_root=config.agent_workspace))
+    proposals.startup()
+    return proposals
+
+
 def _log(message: str) -> None:
     if os.environ.get("STUDIO_PROJECTS_QUIET") != "1":
         print(f"[studio-projects] {message}", file=sys.stderr, flush=True)
@@ -182,6 +229,7 @@ class ProjectsHandler(BaseHTTPRequestHandler):
     server_version = "StudioProjects/1"
     service: ProjectsService
     tokens: SA.InboundTokens
+    proposals: PR.ProposalService | None = None
 
     def log_message(self, fmt: str, *args: Any) -> None:
         if os.environ.get("STUDIO_PROJECTS_VERBOSE"):
@@ -252,7 +300,10 @@ class ProjectsHandler(BaseHTTPRequestHandler):
         svc = self.service
         params = _query(query, {"against"} if name == "diff" else set())
         if name == "status":
-            self._send(200, svc.status())
+            status = svc.status()
+            if self.proposals is not None:
+                status["proposals"] = self.proposals.status()
+            self._send(200, status)
         elif name == "starters":
             self._send(200, svc.list_starters())
         elif name == "starter":
@@ -262,13 +313,25 @@ class ProjectsHandler(BaseHTTPRequestHandler):
         elif name == "projects":
             self._send(200, svc.list_projects())
         elif name == "project":
-            self._send(200, svc.get_project(args[0]))
+            detail = svc.get_project(args[0])
+            # contracts §17: a keep that could not update a dirty work tree marks it stale (the
+            # field is always present; without proposals nothing can be kept, so never stale)
+            stale = self.proposals.stale_worktree(args[0]) if self.proposals else None
+            detail["working"]["stale_base"] = stale is not None
+            self._send(200, detail)
         elif name == "revision":
             self._send(200, svc.revision_meta(*args))
         elif name == "diff":
             self._send(200, svc.diff(args[0], args[1], params.get("against", "parent")))
         elif name == "preview":
             self._send(200, svc.preview(*args))
+        elif name == "proposal":
+            self._send(200, self._proposals().get(args[0]))
+
+    def _proposals(self) -> PR.ProposalService:
+        if self.proposals is None:
+            raise Reject(503, "live_not_configured")
+        return self.proposals
 
     def _post(self, name: str, path: str, args: tuple[str, ...]) -> None:
         ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
@@ -305,11 +368,25 @@ class ProjectsHandler(BaseHTTPRequestHandler):
         if name == "create":
             status, payload = svc.create_project(body)
         elif name == "save":
+            if self.proposals is not None:
+                with svc._lock:
+                    svc._copy(args[0])
+                    self.proposals.check_save(args[0])
             status, payload = svc.save_revision(args[0], body)
         elif name == "delete_preview":
             status, payload = svc.delete_preview(args[0], body)
+            if self.proposals is not None:
+                payload["affected"]["proposals"] = self.proposals.open_count(args[0])
+        elif name == "proposal_create":
+            status, payload = self._proposals().create(args[0], body)
+        elif name == "proposal_keep":
+            status, payload = self._proposals().keep(args[0], body)
+        elif name == "proposal_discard":
+            status, payload = self._proposals().discard(args[0], body)
         else:
             status, payload = svc.delete(args[0], body)
+            if self.proposals is not None and status == 200:
+                payload["proposals_closed"] = self.proposals.on_project_deleted(args[0])
         if 200 <= status < 300:
             db.store(key, req_hash, status, payload)
         self._send(status, payload)
@@ -355,9 +432,9 @@ def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
 
 
 def make_server(service: ProjectsService, tokens: SA.InboundTokens, host: str,
-                port: int) -> ThreadingHTTPServer:
+                port: int, proposals: PR.ProposalService | None = None) -> ThreadingHTTPServer:
     handler = type("BoundProjectsHandler", (ProjectsHandler,),
-                   {"service": service, "tokens": tokens})
+                   {"service": service, "tokens": tokens, "proposals": proposals})
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     return server
@@ -366,13 +443,15 @@ def make_server(service: ProjectsService, tokens: SA.InboundTokens, host: str,
 def main() -> int:
     config = ServiceConfig.from_env()
     service, tokens = build_service(config)
-    server = make_server(service, tokens, config.host, config.port)
+    proposals = build_proposals(config, service)
+    server = make_server(service, tokens, config.host, config.port, proposals)
     _log(f"listening on {config.host}:{server.server_address[1]}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        proposals.shutdown()
         server.server_close()
     return 0
 

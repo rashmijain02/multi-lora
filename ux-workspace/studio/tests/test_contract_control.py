@@ -152,7 +152,8 @@ def test_contract_status_codes_through_sidecar(stack) -> None:
     cases = [
         (run_body(rev, extra=1), 400, "unknown_field"),
         (run_body(rev, exercise_id="nope"), 400, "unknown_exercise"),
-        (run_body(rev, mode="live"), 400, "unsupported_mode"),
+        (run_body(rev, mode="live"), 400, "missing_field"),  # slice C: needs authorization_id
+        (run_body(rev, mode="remote"), 400, "unsupported_mode"),
         (run_body("sha256:" + "f" * 64), 409, "stale_revision"),
     ]
     for i, (body, code, error) in enumerate(cases):

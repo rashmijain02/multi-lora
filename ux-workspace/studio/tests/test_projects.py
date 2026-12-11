@@ -305,7 +305,8 @@ def test_save_revision_records_only_after_push(env: Env) -> None:
     env.edit_heading(pid)
     status, detail, _ = env.call("GET", f"/v1/projects/{pid}")
     assert detail["working"] == {"dirty": True, "base_revision": r0,
-                                 "changed_files": ["index.html"], "problems": []}
+                                 "changed_files": ["index.html"], "problems": [],
+                                 "stale_base": False}
     status, saved = env.save(pid, r0, message="New heading")
     assert status == 201, saved
     r1 = saved["revision"]

@@ -17,6 +17,10 @@ per regular file under the exercise's ``starter_inputs`` (files or folders relat
 Workshop 2 root; ``__pycache__`` and ``*.pyc`` skipped), formatted ``"<sha256-hex>  <path>\\n"``
 with forward-slash relative paths, sorted by path. Bytes are hashed as stored, so the value is
 computed by ``prepare.py`` on the packaged copy that ships in the release.
+
+Run modes (slice C, contracts §18): each exercise lists the ``modes`` it may run in
+(``rehearsal`` = deterministic fake controller, ``live`` = real Hermes through the broker).
+A registry entry without ``modes`` is rehearsal-only, as in slices A and B.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 RELEASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 REVISION_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 KINDS = ("live-demo", "starter")
+MODES = ("rehearsal", "live")
 MAX_INVENTORY_BYTES = 256 * 1024
 
 
@@ -56,6 +61,7 @@ class Exercise:
     starter_revision: str | None
     capabilities: tuple[str, ...]
     starter_inputs: tuple[str, ...]
+    modes: tuple[str, ...] = ("rehearsal",)
 
 
 @dataclass
@@ -87,6 +93,10 @@ def _parse_exercise(item: dict[str, Any]) -> Exercise:
         raise TypeError("registry: 'runnable' must be a boolean")
     if item.get("starter_revision") is not None:
         raise ValueError("registry: starter_revision comes from the release inventory")
+    modes = item.get("modes", ["rehearsal"])
+    if not isinstance(modes, list) or not modes or len(set(modes)) != len(modes) \
+            or not all(m in MODES for m in modes):
+        raise ValueError("registry: 'modes' must list rehearsal and/or live")
     inputs = item.get("starter_inputs", [])
     if not isinstance(inputs, list) or not all(_safe_relative(p) for p in inputs):
         raise ValueError("registry: 'starter_inputs' must be safe relative paths")
@@ -96,6 +106,7 @@ def _parse_exercise(item: dict[str, Any]) -> Exercise:
         persona_id=item["persona_id"], fixture_id=item["fixture_id"], profile=item["profile"],
         task=str(item["task"]), runnable=item["runnable"], starter_revision=None,
         capabilities=tuple(item.get("capabilities", [])), starter_inputs=tuple(inputs),
+        modes=tuple(modes),
     )
 
 

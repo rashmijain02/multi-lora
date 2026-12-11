@@ -33,6 +33,24 @@ with a sanitized code. Startup recovery never calls PersonaDesk ``reconcile``: i
 stale lock, marks nonterminal runs ``interrupted`` and fails their native jobs via
 ``Store.transition``.
 
+Live runs (slice C, contracts §18): ``{"mode": "live", "authorization_id": "lau-…"}`` for an
+exercise whose registry ``modes`` include ``live`` (``priya-review``, ``priya-safety-live``).
+The runner asks the broker admin API (``BrokerClient``, the only broker code here) for the
+active ``hermes`` authorization; anything else is 409 ``live_not_authorized``, an unreachable
+broker 503 ``broker_unavailable``. The run records ``mode: live``, ``controller: hermes``, the
+authorized ``model_alias`` and ``writer: template`` (pinned; the stored draft's writer must agree,
+else ``writer_mismatch``). Each attempt gets its own broker token bound to the run and its own
+Hermes home ``<hermes home root>/<run_id>``, configured by Workshop 2's ``setup_hermes.py
+--provider custom --base-url <broker model url> --model <alias> --writer template --apply`` plus
+``hermes -p pd-priya config set model.api_key <token>``; the worker is the installed ``hermes``
+(``--hermes-bin``) with ``HERMES_HOME`` set to that directory. While it runs, a watcher polls the
+authorization and kills the worker tree when it is no longer active. Afterwards the use (the
+run id) is ended at the broker, the broker's use record for the attempt (call count,
+``system_into_user`` applied/configured, upstream id) is recorded and the
+Hermes home is deleted (also at startup recovery). A provider error, revocation, unavailable
+broker, failed setup or zero model calls is ``failed`` with a sanitized code; a live run never
+falls back to the fake worker and is never sealed without the broker's usage report.
+
 Configuration (environment; defaults resolve from this file, never from the browser)::
 
     STUDIO_RUNNER_HOST / STUDIO_RUNNER_PORT  bind address (0.0.0.0 / 8780)
@@ -54,8 +72,15 @@ Configuration (environment; defaults resolve from this file, never from the brow
                                 (studio-runner)
     STUDIO_RUN_TIMEOUT_SECONDS  execution timeout; the process tree is killed after it (300)
     STUDIO_TEST_FAKE_HERMES_MODE  failure injection for tests only (error, nonzero, ...)
+    STUDIO_BROKER_URL           broker admin API (http://broker:8783); unset = live disabled
+    STUDIO_BROKER_TOKEN_FILE    this runner's token for the broker
+                                (broker-secret/runner/inbound-token-runner, mounted read-only)
+    STUDIO_BROKER_MODEL_URL     broker model API Hermes is pointed at (http://broker:4100/v1)
+    STUDIO_LIVE_HERMES_BIN      installed Hermes for live runs (hermes, resolved on PATH)
+    STUDIO_HERMES_HOME_ROOT     per-run Hermes homes (<ledger dir>/hermes-home)
+    STUDIO_LIVE_POLL_SECONDS    authorization watcher interval during a live run (2)
 
-The runner reads no other service's token (it holds only the broker's, from slice C).
+The runner reads no other service's token; it holds only the broker's (slice C).
 
 Run (from the repository root, in Workshop 2's environment):
 
@@ -108,6 +133,14 @@ RESET_PATH_RE = re.compile(r"^/v1/exercises/([^/]+)/reset$")
 MAX_BODY_BYTES = 1024
 REQUEST_FIELDS = ("exercise_id", "subject_revision", "mode")
 PROJECT_FIELDS = ("project_id", "project_revision")
+LIVE_FIELDS = ("authorization_id",)
+RUN_MODES = ("rehearsal", "live")
+LIVE_AGENT = "hermes"
+BROKER_TOKEN_RE = re.compile(r"^[A-Za-z0-9._~+/=-]{16,512}$")
+AUTHORIZATION_ID_RE = L.AUTHORIZATION_ID_RE
+MAX_BROKER_RESPONSE = 1024 * 1024  # a use view lists up to 200 call records
+DEFAULT_BROKER_MODEL_URL = "http://broker:4100/v1"
+SYSTEM_INTO_USER_NOTE = run_export.SYSTEM_INTO_USER_NOTE
 FAKE_FAILURE_MODES = ("error", "nonzero", "no_result", "no_draft", "malformed", "sleep")
 LOCK_FILES = ("personadesk-gpu.lock", "active-job.json")  # Workshop 2 tasks.LOCK_NAME/BINDING
 ENV_PASSTHROUGH = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP",
@@ -134,6 +167,14 @@ class RunnerConfig:
     exports_dir: Path | None = None
     secret_dir: Path | None = None
     legacy_token_file: Path | None = None
+    broker_url: str | None = None
+    broker_token_file: Path | None = None
+    broker_model_url: str = DEFAULT_BROKER_MODEL_URL
+    live_hermes_bin: str = "hermes"
+    hermes_home_root: Path | None = None
+    live_poll_seconds: float = 2.0
+    live_setup_timeout_seconds: float = 120.0
+    broker_timeout_seconds: float = 10.0
 
     @property
     def token_files(self) -> dict[str, Path]:
@@ -146,6 +187,10 @@ class RunnerConfig:
     def exports_root(self) -> Path:
         return self.exports_dir or self.ledger_db.parent / "run-exports"
 
+    @property
+    def hermes_homes(self) -> Path:
+        return self.hermes_home_root or self.ledger_db.parent / "hermes-home"
+
     def __post_init__(self) -> None:
         if self.fake_hermes_mode is not None and self.fake_hermes_mode not in FAKE_FAILURE_MODES:
             raise ValueError("fake_hermes_mode must be a failure mode")
@@ -154,6 +199,15 @@ class RunnerConfig:
         parts = self.hermes_bin.split("/")
         if self.hermes_bin.startswith("/") or "\\" in self.hermes_bin or ".." in parts:
             raise ValueError("hermes_bin must be relative to the workshop root")
+        if self.broker_url is not None:
+            url = urlsplit(self.broker_url)
+            if url.scheme != "http" or not url.hostname or url.username or url.password \
+                    or url.path not in ("", "/") or url.query or url.fragment:
+                raise ValueError("broker_url must be a plain http://host:port URL")
+        if not _valid_model_url(self.broker_model_url):
+            raise ValueError("broker_model_url must be a plain http(s) URL")
+        if Path(self.live_hermes_bin).name == "fake_hermes.py":
+            raise ValueError("live runs never use the fake worker")
 
     @property
     def controller(self) -> str:
@@ -193,6 +247,13 @@ class RunnerConfig:
             operator=env.get("STUDIO_OPERATOR", "studio-runner"),
             run_timeout_seconds=float(env.get("STUDIO_RUN_TIMEOUT_SECONDS", "300")),
             fake_hermes_mode=env.get("STUDIO_TEST_FAKE_HERMES_MODE") or None,
+            broker_url=env.get("STUDIO_BROKER_URL") or None,
+            broker_token_file=path("STUDIO_BROKER_TOKEN_FILE", Path())
+            if env.get("STUDIO_BROKER_TOKEN_FILE") else None,
+            broker_model_url=env.get("STUDIO_BROKER_MODEL_URL") or DEFAULT_BROKER_MODEL_URL,
+            live_hermes_bin=env.get("STUDIO_LIVE_HERMES_BIN") or "hermes",
+            hermes_home_root=path("STUDIO_HERMES_HOME_ROOT", ledger_db.parent / "hermes-home"),
+            live_poll_seconds=float(env.get("STUDIO_LIVE_POLL_SECONDS", "2")),
         )
 
 
@@ -213,13 +274,18 @@ def source_key(run_id: str, generation: int, task: str, attempt: int = 1) -> str
 
 
 def build_argv(config: RunnerConfig, *, profile: str, fixture_id: str, task: str, run_id: str,
-               generation: int, no_execute: bool, attempt: int = 1) -> list[str]:
-    """The fixed argument array of contract §3. Every value comes from registry and ledger."""
+               generation: int, no_execute: bool, attempt: int = 1,
+               hermes_bin: str | None = None) -> list[str]:
+    """The fixed argument array of contract §3. Every value comes from registry and ledger.
+
+    ``hermes_bin`` is the resolved installed Hermes for a live run (contracts §18); rehearsal
+    always uses the configured fake worker.
+    """
     argv = [
         *personadesk_command(config),
         "--profile", profile,
         "--state-db", str(config.personadesk_db.resolve()),
-        "--hermes-bin", config.hermes_bin,
+        "--hermes-bin", hermes_bin or config.hermes_bin,
         "run", "--fixture", fixture_id, "--task", task,
         "--source-key", source_key(run_id, generation, task, attempt),
     ]
@@ -228,8 +294,12 @@ def build_argv(config: RunnerConfig, *, profile: str, fixture_id: str, task: str
     return argv
 
 
-def child_env(config: RunnerConfig) -> dict[str, str]:
-    """A minimal environment: no inherited proxies, keys or PersonaDesk overrides."""
+def child_env(config: RunnerConfig, live: dict[str, str] | None = None) -> dict[str, str]:
+    """A minimal environment: no inherited proxies, keys or PersonaDesk overrides.
+
+    ``live`` adds the per-run Hermes home (``HERMES_HOME``/``HOME``) and drops test failure
+    injection; the broker token is never in the environment, only in that home's config.
+    """
     env = {k: v for k in ENV_PASSTHROUGH if (v := os.environ.get(k)) is not None}
     env.update({
         "PERSONADESK_ROOT": str(config.workshop_root.resolve()),
@@ -239,7 +309,9 @@ def child_env(config: RunnerConfig) -> dict[str, str]:
         "USERNAME": config.operator,
         "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1",
     })
-    if config.fake_hermes_mode:
+    if live is not None:
+        env.update({k: v for k, v in live.items() if k in ("HERMES_HOME", "HOME")})
+    elif config.fake_hermes_mode:
         env["FAKE_HERMES_MODE"] = config.fake_hermes_mode
     return env
 
@@ -257,17 +329,18 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def invoke(config: RunnerConfig, argv: list[str], timeout: float,
-           on_start: Any = None) -> tuple[int | None, str]:
+           on_start: Any = None, live: dict[str, str] | None = None) -> tuple[int | None, str]:
     """Run ``argv`` in the workshop root; return (exit code or None on timeout, stdout).
 
-    ``on_start(proc)`` is called right after the process starts (used by learner stop).
+    ``on_start(proc)`` is called right after the process starts (used by learner stop and the
+    live authorization watcher). ``live``: see ``child_env``.
     """
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True
-    proc = subprocess.Popen(argv, cwd=config.workshop_root, env=child_env(config),
+    proc = subprocess.Popen(argv, cwd=config.workshop_root, env=child_env(config, live),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, **kwargs)
     if on_start is not None:
@@ -279,6 +352,248 @@ def invoke(config: RunnerConfig, argv: list[str], timeout: float,
         proc.communicate()
         return None, ""
     return proc.returncode, out.decode("utf-8", "replace")
+
+
+# ---- broker admin client (contracts §9, §16) ---------------------------------------------------
+
+class BrokerError(Exception):
+    """Base class; never carries a token, URL or response body."""
+
+
+class BrokerUnavailable(BrokerError):
+    """No usable answer (not configured, connection error, timeout, 5xx, malformed JSON)."""
+
+
+class BrokerRefused(BrokerError):
+    """The broker answered with a 4xx refusal (``status``, sanitized ``error``)."""
+
+    def __init__(self, status: int, error: str) -> None:
+        super().__init__(f"{status} {error}")
+        self.status, self.error = status, error
+
+
+class BrokerClient:
+    """The runner's only view of the broker admin API (``broker:8783``, contracts §16).
+
+    The routes the runner may call (caller ``runner``, agent ``hermes``, uses ``run-*``)::
+
+        GET  /v1/live/agents/hermes                   -> {agent, active: Auth | null}
+        GET  /v1/live/authorizations/<lau>            -> Auth {authorization_id, agent, state,
+                                                          model_alias, upstream, ...}
+        POST /v1/live/authorizations/<lau>/tokens {use_id: <run_id>}
+                                                      -> 201 {token, token_type, use_id,
+                                                          expires_at, model_alias, ...}
+                                                         (re-issuing revokes the previous token)
+        GET  /v1/live/uses/<run_id>                   -> {upstream, system_into_user: {configured,
+                                                          applied_calls, calls}, items: [Call]}
+        POST /v1/live/uses/<run_id>/end               ends the run's tokens, cuts in-flight calls
+
+    The model API is ``model_url`` (``http://broker:4100/v1``) with ``Bearer <token>``. Every
+    admin call carries ``X-Studio-Service-Token`` with the runner's token for the broker
+    (``broker-secret/runner/inbound-token-runner``), never uses a proxy and is bounded by
+    ``timeout``. Errors are ``BrokerUnavailable`` or ``BrokerRefused``; nothing falls back.
+    """
+
+    def __init__(self, url: str | None, token_file: Path | None, timeout: float = 10.0,
+                 model_url: str = DEFAULT_BROKER_MODEL_URL) -> None:
+        self.url, self.token_file, self.timeout = url, token_file, timeout
+        self.model_url = model_url
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url) and SA.read_token(self.token_file) is not None
+
+    def _call(self, method: str, path: str, body: dict[str, Any] | None = None
+              ) -> dict[str, Any]:
+        import http.client
+
+        token = SA.read_token(self.token_file)
+        if not self.url or token is None:
+            raise BrokerUnavailable("not configured")
+        url = urlsplit(self.url)
+        raw = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {SERVICE_TOKEN_HEADER: token, "Accept": "application/json"}
+        if raw is not None:
+            headers["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection(url.hostname or "", url.port or 80,
+                                          timeout=self.timeout)
+        try:
+            conn.request(method, path, body=raw, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read(MAX_BROKER_RESPONSE + 1)
+            status = resp.status
+        except (OSError, http.client.HTTPException):
+            raise BrokerUnavailable("unreachable") from None
+        finally:
+            conn.close()
+        if len(data) > MAX_BROKER_RESPONSE:
+            raise BrokerUnavailable("response too large")
+        try:
+            payload = json.loads(data.decode("utf-8")) if data else {}
+        except (ValueError, UnicodeDecodeError):
+            payload = None
+        if status >= 500 or not isinstance(payload, dict):
+            raise BrokerUnavailable(f"status {status}")
+        if status >= 400:
+            error = str(payload.get("error") or "refused")
+            raise BrokerRefused(status, error if L.SLUG_RE.match(error.replace("_", "-"))
+                                else "refused")
+        return payload
+
+    def active(self, agent: str = LIVE_AGENT) -> dict[str, Any] | None:
+        """The agent's active authorization, or None."""
+        payload = self._call("GET", f"/v1/live/agents/{agent}")
+        if payload.get("agent") != agent:
+            raise BrokerUnavailable("malformed agent view")
+        active = payload.get("active")
+        if active is not None and not isinstance(active, dict):
+            raise BrokerUnavailable("malformed agent view")
+        return active
+
+    def authorization(self, authorization_id: str) -> dict[str, Any]:
+        if not AUTHORIZATION_ID_RE.match(authorization_id):
+            raise BrokerRefused(400, "invalid_authorization")
+        return self._call("GET", f"/v1/live/authorizations/{authorization_id}")
+
+    def issue_token(self, authorization_id: str, run_id: str) -> dict[str, Any]:
+        if not AUTHORIZATION_ID_RE.match(authorization_id) or not L.RUN_ID_RE.match(run_id):
+            raise BrokerRefused(400, "invalid_use")
+        return self._call("POST", f"/v1/live/authorizations/{authorization_id}/tokens",
+                          {"use_id": run_id})
+
+    def use(self, run_id: str) -> dict[str, Any] | None:
+        """The broker's evidence for this run (all attempts), or None before any token."""
+        if not L.RUN_ID_RE.match(run_id):
+            raise BrokerRefused(400, "invalid_use")
+        try:
+            return self._call("GET", f"/v1/live/uses/{run_id}")
+        except BrokerRefused as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def end_use(self, run_id: str) -> None:
+        if L.RUN_ID_RE.match(run_id):
+            self._call("POST", f"/v1/live/uses/{run_id}/end", {})
+
+
+def use_evidence(use: dict[str, Any] | None, baseline: int = 0) -> dict[str, Any]:
+    """Ledger usage fields from ``GET /v1/live/uses/<run_id>`` for one attempt.
+
+    ``baseline`` is the number of calls the use already had before this attempt (a retry reuses
+    the run id). ``model_requests`` counts this attempt's call records; ``system_into_user`` is
+    true only when the broker applied it to at least one of them; ``configured`` is the alias
+    setting; ``upstream`` is the broker upstream id. Malformed -> ``BrokerUnavailable``.
+    """
+    if use is None:
+        return {"model_requests": 0, "system_into_user": False,
+                "system_into_user_configured": None, "upstream": None}
+    items, siu, upstream = use.get("items"), use.get("system_into_user"), use.get("upstream")
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items) \
+            or not isinstance(siu, dict) or not isinstance(siu.get("configured"), bool) \
+            or not _count(siu.get("calls")) or not _count(siu.get("applied_calls")) \
+            or not isinstance(upstream, str) or not L.UPSTREAM_RE.match(upstream) \
+            or not 0 <= baseline <= siu["calls"]:
+        raise BrokerUnavailable("malformed use")
+    if baseline == 0:
+        applied = siu["applied_calls"] > 0
+    else:  # a retry reuses the run id: only this attempt's call records count
+        applied = any(i.get("system_into_user") is True for i in items[baseline:])
+    return {"model_requests": siu["calls"] - baseline, "system_into_user": applied,
+            "system_into_user_configured": siu["configured"], "upstream": upstream}
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+# ---- per-run Hermes home (contracts §18, H6) --------------------------------------------------
+
+class HermesSetupError(Exception):
+    """The per-run Hermes configuration failed (sanitized; no output is kept)."""
+
+
+def resolve_live_hermes(config: RunnerConfig) -> str | None:
+    """Absolute path of the installed Hermes, or None (never the fake worker)."""
+    found = shutil.which(config.live_hermes_bin)
+    if not found or Path(found).name in ("fake_hermes.py",):
+        return None
+    return str(Path(found).resolve())
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
+
+
+def remove_tree(path: Path) -> None:
+    """Delete ``path`` without following links (the plugin link points into Workshop 2)."""
+    if not (path.exists() or _is_link(path)):
+        return
+    if _is_link(path):
+        _unlink(path)
+        return
+    for dirpath, dirnames, _files in os.walk(path, topdown=True, followlinks=False):
+        keep = []
+        for name in dirnames:
+            child = Path(dirpath) / name
+            if _is_link(child):
+                _unlink(child)
+            else:
+                keep.append(name)
+        dirnames[:] = keep
+
+    def onexc(func: Any, target: str, _exc: BaseException) -> None:
+        os.chmod(target, 0o700)
+        func(target)
+
+    shutil.rmtree(path, onexc=onexc)
+
+
+def _unlink(path: Path) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        os.rmdir(path)  # a Windows junction or directory symlink
+
+
+def setup_hermes_home(config: RunnerConfig, home: Path, *, hermes_bin: str, profile: str,
+                      model_url: str, alias: str, token: str) -> None:
+    """Configure ``profile`` in a fresh Hermes home for one live attempt (contracts §18).
+
+    Workshop 2's own ``setup_hermes.py`` creates the persona profiles, links the PersonaDesk
+    plugin, pins the template writer and points the model at the broker; then Hermes's own
+    ``config set`` writes the per-run broker token as ``model.api_key`` into that profile's
+    config. Output is discarded (it may name paths); only success or failure is kept.
+    """
+    remove_tree(home)
+    home.mkdir(parents=True, mode=0o700)
+    if os.name != "nt":
+        os.chmod(home, 0o700)
+    env = {"HERMES_HOME": str(home), "HOME": str(home)}
+    setup = config.workshop_root / "scripts" / "setup_hermes.py"
+    steps = (
+        [sys.executable, "-I", str(setup), "--hermes-bin", hermes_bin, "--provider", "custom",
+         "--base-url", model_url, "--model", alias, "--writer", "template", "--apply"],
+        [hermes_bin, "-p", profile, "config", "set", "model.api_key", token],
+    )
+    for argv in steps:
+        try:
+            done = subprocess.run(argv, cwd=config.workshop_root, env=child_env(config, env),
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, check=False,
+                                  timeout=config.live_setup_timeout_seconds)
+        except (OSError, subprocess.TimeoutExpired):
+            raise HermesSetupError("setup did not run") from None
+        if done.returncode != 0:
+            raise HermesSetupError(f"setup step exited {done.returncode}")
+
+
+def _valid_model_url(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    url = urlsplit(value)
+    return url.scheme in ("http", "https") and bool(url.hostname) and not url.username \
+        and not url.password and not url.query and not url.fragment
 
 
 def _parse_terminal(stdout: str) -> dict[str, Any] | None:
@@ -371,7 +686,30 @@ def public_run(run: dict[str, Any], attempts: list[dict[str, Any]] | None = None
         out.update({k: run[k] for k in ("draft_id", "draft_revision", "artifact_hash",
                                         "fixture_hash")})
         out["policy_refs"] = json.loads(run["policy_refs"])
+    if run["mode"] == "live":
+        out["live"] = live_view(run)
     return out
+
+
+def controller_label(run: dict[str, Any]) -> str:
+    """What the UI shows for a live run (contracts §18): the model drives, the template writes."""
+    return f"controller: {run['controller']} ({run['model_alias']}), writer: {run['writer']}"
+
+
+def live_view(run: dict[str, Any]) -> dict[str, Any]:
+    moved = run.get("system_into_user")
+    configured = run.get("system_into_user_configured")
+    view: dict[str, Any] = {
+        "model_alias": run["model_alias"], "authorization_id": run["authorization_id"],
+        "controller_label": controller_label(run),
+        "upstream": run.get("upstream"),
+        "model_requests": run.get("model_requests"),
+        "system_into_user": None if moved is None else bool(moved),
+        "system_into_user_configured": None if configured is None else bool(configured),
+    }
+    if moved:  # only when the broker applied it to at least one call of this attempt
+        view["disclosure"] = SYSTEM_INTO_USER_NOTE
+    return view
 
 
 class Reject(Exception):
@@ -383,7 +721,7 @@ class Reject(Exception):
 def validate_request(body: object, reg: Registry) -> Exercise:
     if not isinstance(body, dict):
         raise Reject(400, "invalid_body")
-    if set(body) - set(REQUEST_FIELDS) - set(PROJECT_FIELDS):
+    if set(body) - set(REQUEST_FIELDS) - set(PROJECT_FIELDS) - set(LIVE_FIELDS):
         raise Reject(400, "unknown_field")
     if set(REQUEST_FIELDS) - set(body):
         raise Reject(400, "missing_field")
@@ -392,8 +730,16 @@ def validate_request(body: object, reg: Registry) -> Exercise:
     exercise = reg.exercises.get(body["exercise_id"])
     if exercise is None or not exercise.runnable or exercise.kind != "live-demo":
         raise Reject(400, "unknown_exercise")
-    if body["mode"] != "rehearsal":
+    if body["mode"] not in RUN_MODES or body["mode"] not in exercise.modes:
         raise Reject(400, "unsupported_mode")
+    if body["mode"] == "live":
+        if "authorization_id" not in body:
+            raise Reject(400, "missing_field")
+        if not (isinstance(body["authorization_id"], str)
+                and L.AUTHORIZATION_ID_RE.match(body["authorization_id"])):
+            raise Reject(400, "invalid_field")
+    elif "authorization_id" in body:
+        raise Reject(400, "unknown_field")
     if any(k in body for k in PROJECT_FIELDS):
         pid, prev = body.get("project_id"), body.get("project_revision")
         if not (isinstance(pid, str) and L.PROJECT_ID_RE.match(pid)
@@ -524,15 +870,31 @@ class RunnerService:
         current = self.led.current_attempt(run_id)
         return current["source_key"] if current else None
 
+    def _sweep_hermes_homes(self) -> None:
+        """Delete leftover per-run Hermes homes (they hold broker tokens) after a crash."""
+        root = self.config.hermes_homes
+        if not root.is_dir():
+            return
+        for child in root.iterdir():
+            if L.RUN_ID_RE.match(child.name):
+                remove_tree(child)
+                _log(f"{child.name}: removed a leftover Hermes home")
+
     def recover(self) -> list[dict[str, Any]]:
         """Contract §3 startup recovery. No worker can be alive: this runner launches them all."""
         self._clear_locks()
+        self._sweep_hermes_homes()
         with self._db_lock:
             swept = self.led.sweep_nonterminal()
         for run in swept:
             with self._db_lock:
                 key = self._attempt_key(run["run_id"])
             self._fail_native(run["job_id"], key=key)
+            if run.get("mode") == "live" and self.broker.configured:
+                try:  # its token was in the swept Hermes home; end the use at the broker too
+                    self.broker.end_use(run["run_id"])
+                except BrokerError:
+                    _log(f"{run['run_id']}: use end not confirmed (its token expires on its own)")
             _log(f"recovered {run['run_id']}: interrupted")
         return swept
 
@@ -569,12 +931,58 @@ class RunnerService:
             return "personadesk_unavailable"
         return "ok"
 
+    def live_precondition(self) -> str:
+        """Live readiness without contacting the broker (the broker reports authorization)."""
+        if not self.broker.configured:
+            return "live_not_configured"
+        if resolve_live_hermes(self.config) is None \
+                or not (self.config.workshop_root / "scripts" / "setup_hermes.py").is_file():
+            return "hermes_unavailable"
+        homes = self.config.hermes_homes
+        try:
+            homes.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return "hermes_home_unavailable"
+        if not os.access(homes, os.W_OK):
+            return "hermes_home_unavailable"
+        return "ok"
+
     def status(self) -> dict[str, Any]:
         reg = self._registry()
         runnable = next((e for e in reg.exercises.values() if e.runnable), None)
         code = self.precondition(reg, runnable)
+        live = self.live_precondition()
         return {"ok": True, "ready": code == "ok", "code": code, "busy": self.busy(),
-                "release_id": reg.release_id}
+                "release_id": reg.release_id, "live": {"ready": live == "ok", "code": live}}
+
+    @property
+    def broker(self) -> BrokerClient:
+        return BrokerClient(self.config.broker_url, self.config.broker_token_file,
+                            self.config.broker_timeout_seconds, self.config.broker_model_url)
+
+    def live_authorization(self, authorization_id: str) -> dict[str, str]:
+        """The active hermes authorization, which must be ``authorization_id`` (contracts §18).
+
+        409 ``live_not_authorized`` when it is not active or is another authorization; 503
+        ``live_not_configured``/``broker_unavailable`` when the broker cannot answer.
+        """
+        broker = self.broker
+        if not broker.configured:
+            raise Reject(503, "live_not_configured", reason="live_not_ready")
+        try:
+            auth = broker.active(LIVE_AGENT)
+        except BrokerRefused:
+            raise Reject(503, "broker_unavailable", reason="live_not_ready") from None
+        except BrokerUnavailable:
+            raise Reject(503, "broker_unavailable", reason="live_not_ready") from None
+        if auth is None or auth.get("state") != "active" \
+                or auth.get("authorization_id") != authorization_id \
+                or auth.get("agent") != LIVE_AGENT:
+            raise Reject(409, "live_not_authorized")
+        alias = auth.get("model_alias")
+        if not (isinstance(alias, str) and L.MODEL_ALIAS_RE.match(alias)):
+            raise Reject(503, "broker_unavailable", reason="live_not_ready")
+        return {"authorization_id": authorization_id, "model_alias": alias}
 
     def _registry(self) -> Registry:
         return load_registry(self.config.registry_path, self.config.inventory_path)
@@ -656,9 +1064,15 @@ class RunnerService:
             code = self.precondition(reg, exercise)
             if code != "ok":
                 raise Reject(503, code, reason="runner_not_ready")
+            live = body["mode"] == "live"
+            if live:
+                code = self.live_precondition()
+                if code != "ok":
+                    raise Reject(503, code, reason="live_not_ready")
             if body["subject_revision"] != exercise.starter_revision:
                 raise Reject(409, "stale_revision")
             check_project_head(body, project_head)
+            auth = self.live_authorization(body["authorization_id"]) if live else None
             if not self.try_claim_slot():
                 raise Reject(409, "runner_busy")
             started = False  # once True, the worker thread owns (and releases) the slot
@@ -672,10 +1086,14 @@ class RunnerService:
                         idempotency_key=key, request_hash=req_hash,
                         exercise_id=exercise.exercise_id,
                         subject_revision=body["subject_revision"], generation=generation,
-                        release_id=reg.release_id, persona=exercise.profile, mode="rehearsal",
-                        controller=self.config.controller, writer=self.config.writer,
+                        release_id=reg.release_id, persona=exercise.profile,
+                        mode=body["mode"],
+                        controller=L.LIVE_CONTROLLER if live else self.config.controller,
+                        writer=L.LIVE_WRITER if live else self.config.writer,
                         project_id=body.get("project_id"),
-                        project_revision=body.get("project_revision"), task=exercise.task)
+                        project_revision=body.get("project_revision"), task=exercise.task,
+                        model_alias=auth["model_alias"] if auth else None,
+                        authorization_id=auth["authorization_id"] if auth else None)
                 job_id = self._prepare_job(run, exercise)
                 if job_id is None:
                     status, payload = 502, {"error": "setup_failed", "run_id": run["run_id"],
@@ -711,6 +1129,10 @@ class RunnerService:
             payload["project"] = {"project_id": run["project_id"],
                                   "project_revision": run["project_revision"],
                                   "association": "context_only"}
+        if run["mode"] == "live":
+            payload["live"] = {"model_alias": run["model_alias"],
+                               "authorization_id": run["authorization_id"],
+                               "controller_label": controller_label(run)}
         return payload
 
     def _start_thread(self, run: dict[str, Any], ex: Exercise) -> None:
@@ -734,8 +1156,16 @@ class RunnerService:
         """
         run_id, gen, attempt = run["run_id"], run["generation"], run["attempts"]
         key = source_key(run_id, gen, ex.task, attempt)
+        hermes = None
+        if run["mode"] == "live":
+            hermes = resolve_live_hermes(self.config)
+            if hermes is None:
+                with self._db_lock:
+                    self.led.fail(run_id, "hermes_setup_failed")
+                return None
         argv = build_argv(self.config, profile=ex.profile, fixture_id=ex.fixture_id, task=ex.task,
-                          run_id=run_id, generation=gen, no_execute=True, attempt=attempt)
+                          run_id=run_id, generation=gen, no_execute=True, attempt=attempt,
+                          hermes_bin=hermes)
         rc, out = invoke(self.config, argv, self.config.setup_timeout_seconds)
         result = _parse_terminal(out) if rc == 0 else None
         job = (result or {}).get("job") or {}
@@ -813,6 +1243,14 @@ class RunnerService:
             with self._db_lock:
                 if run["generation"] != self.led.generation(exercise.exercise_id):
                     raise Reject(409, "stale_generation")
+            if run["mode"] == "live":
+                # A live retry needs the same authorization, still active, with the same alias.
+                code = self.live_precondition()
+                if code != "ok":
+                    raise Reject(503, code, reason="live_not_ready")
+                auth = self.live_authorization(run["authorization_id"])
+                if auth["model_alias"] != run["model_alias"]:
+                    raise Reject(409, "live_not_authorized")
             if not self.try_claim_slot():
                 raise Reject(409, "runner_busy")
             started = retried = False
@@ -912,6 +1350,7 @@ class RunnerService:
     def _execute(self, run: dict[str, Any], ex: Exercise) -> None:
         run_id, attempt = run["run_id"], run["attempts"]
         led = self.led
+        live: LiveAttempt | None = None
         try:
             with self._db_lock:
                 current = led.get_run(run_id)
@@ -919,11 +1358,15 @@ class RunnerService:
                         or current["attempts"] != attempt:
                     return  # stopped before it started
                 job_id = led.mark_running(run_id)["job_id"]
-            argv = build_argv(self.config, profile=ex.profile, fixture_id=ex.fixture_id,
-                              task=ex.task, run_id=run_id, generation=run["generation"],
-                              no_execute=False, attempt=attempt)
-            rc, out = invoke(self.config, argv, self.config.run_timeout_seconds,
-                             on_start=lambda proc: self._register(run_id, attempt, proc))
+            if run["mode"] == "live":
+                live = LiveAttempt(self, run)
+                rc, out = live.execute(ex)
+            else:
+                argv = build_argv(self.config, profile=ex.profile, fixture_id=ex.fixture_id,
+                                  task=ex.task, run_id=run_id, generation=run["generation"],
+                                  no_execute=False, attempt=attempt)
+                rc, out = invoke(self.config, argv, self.config.run_timeout_seconds,
+                                 on_start=lambda proc: self._register(run_id, attempt, proc))
             with self._db_lock:
                 with self._proc_lock:
                     self._procs.pop(run_id, None)
@@ -933,17 +1376,24 @@ class RunnerService:
                 if stopped or current is None or current["status"] != "running" \
                         or current["attempts"] != attempt:
                     return  # the stop already recorded the outcome
-                if rc is None:
-                    self._clear_locks()  # the killed tree cannot release them
-                    outcome: str | dict[str, Any] = "worker_timeout"
+                outcome: str | dict[str, Any]
+                if live is not None and live.failure:
+                    outcome = live.failure
+                elif rc is None:
+                    outcome = "worker_timeout"
                 else:
                     outcome = self._verify(job_id, ex, rc, out)
+                if live is not None:
+                    outcome = live.judge(outcome)
+                if outcome in ("worker_timeout", "authorization_revoked"):
+                    self._clear_locks()  # a killed tree cannot release them
+                usage = live.usage if live is not None else None
                 if isinstance(outcome, dict):
-                    led.seal(run_id, **outcome)
+                    led.seal(run_id, **outcome, usage=usage)
                     _log(f"{run_id}: awaiting_review (attempt {attempt})")
                 else:
                     self._fail_native(job_id, error=outcome)
-                    led.fail(run_id, outcome)
+                    led.fail(run_id, outcome, usage=usage)
                     _log(f"{run_id}: failed ({outcome}, attempt {attempt})")
         except Exception as exc:  # noqa: BLE001 - never leave a run nonterminal while alive
             _log(f"{run_id}: runner_error ({type(exc).__name__})")
@@ -953,6 +1403,8 @@ class RunnerService:
             except Exception as inner:  # noqa: BLE001
                 _log(f"{run_id}: could not record failure ({type(inner).__name__})")
         finally:
+            if live is not None:
+                live.finish()  # idempotent: the token and the Hermes home never outlive the run
             self.release_slot()
 
     def _verify(self, job_id: str, ex: Exercise, rc: int, stdout: str) -> str | dict[str, Any]:
@@ -991,6 +1443,148 @@ class RunnerService:
         return {"draft_id": draft["draft_id"], "draft_revision": draft["revision"],
                 "artifact_hash": recomputed, "fixture_hash": fixtures[0]["content_hash"],
                 "policy_refs": policies}
+
+
+class LiveAttempt:
+    """One live attempt (contracts §18): broker token, per-run Hermes home, watcher, cleanup.
+
+    ``failure`` is a sanitized code set before or instead of a worker result; ``usage`` is what
+    the broker's use record (``GET /v1/live/uses/<run_id>``) shows for this attempt
+    (``model_requests``, ``system_into_user``, ``system_into_user_configured``, ``upstream``) or
+    None. The token is held only in memory and in the per-run Hermes home's profile config;
+    ``finish`` ends the use at the broker (its tokens stop working, in-flight calls are cut) and
+    deletes that home.
+    """
+
+    def __init__(self, service: RunnerService, run: dict[str, Any]) -> None:
+        self.service, self.run = service, run
+        self.run_id, self.attempt = run["run_id"], run["attempts"]
+        self.home = service.config.hermes_homes / self.run_id
+        self.failure: str | None = None
+        self.revoked = False
+        self.usage: dict[str, Any] | None = None
+        self._issued = False
+        self._baseline = 0
+        self._stop = threading.Event()
+        self._watcher: threading.Thread | None = None
+        self._finished = False
+
+    def execute(self, ex: Exercise) -> tuple[int | None, str]:
+        cfg, broker = self.service.config, self.service.broker
+        try:
+            if self.attempt > 1:  # the use is the run; count only this attempt's calls
+                self._baseline = use_evidence(broker.use(self.run_id))["model_requests"]
+            self._issued = True  # from here on the use is ended at the broker, whatever happens
+            grant = broker.issue_token(self.run["authorization_id"], self.run_id)
+        except BrokerRefused:
+            self.failure = "authorization_revoked"
+            return None, ""
+        except BrokerUnavailable:
+            self.failure = "broker_unavailable"
+            return None, ""
+        token, model_url = grant.get("token"), broker.model_url
+        if grant.get("model_alias") != self.run["model_alias"] \
+                or grant.get("use_id") != self.run_id \
+                or grant.get("authorization_id") != self.run["authorization_id"]:
+            self.failure = "authorization_revoked"  # the authorization changed since acceptance
+            return None, ""
+        if not (isinstance(token, str) and BROKER_TOKEN_RE.match(token)
+                and _valid_model_url(model_url)):
+            self.failure = "broker_unavailable"
+            return None, ""
+        hermes = resolve_live_hermes(cfg)
+        if hermes is None:
+            self.failure = "hermes_setup_failed"
+            return None, ""
+        try:
+            setup_hermes_home(cfg, self.home, hermes_bin=hermes, profile=ex.profile,
+                              model_url=str(model_url), alias=self.run["model_alias"],
+                              token=token)
+        except (HermesSetupError, OSError):
+            self.failure = "hermes_setup_failed"
+            return None, ""
+        del token
+        self._watcher = threading.Thread(target=self._watch, daemon=True,
+                                         name=f"studio-{self.run_id}-watch")
+        self._watcher.start()
+        argv = build_argv(cfg, profile=ex.profile, fixture_id=ex.fixture_id, task=ex.task,
+                          run_id=self.run_id, generation=self.run["generation"],
+                          no_execute=False, attempt=self.attempt, hermes_bin=hermes)
+        live_env = {"HERMES_HOME": str(self.home), "HOME": str(self.home)}
+        rc, out = invoke(cfg, argv, cfg.run_timeout_seconds, live=live_env,
+                         on_start=lambda proc: self.service._register(self.run_id,
+                                                                      self.attempt, proc))
+        self.finish()
+        return rc, out
+
+    def _active(self) -> bool:
+        """True iff this run's authorization is still active (``BrokerUnavailable`` passes)."""
+        try:
+            auth = self.service.broker.authorization(self.run["authorization_id"])
+        except BrokerRefused:
+            return False
+        return auth.get("state") == "active" \
+            and auth.get("authorization_id") == self.run["authorization_id"]
+
+    def _watch(self) -> None:
+        """Kill the worker tree as soon as the run's authorization is no longer active."""
+        while not self._stop.wait(self.service.config.live_poll_seconds):
+            try:
+                if self._active():
+                    continue
+            except BrokerUnavailable:
+                continue  # the worker's own model calls fail if the broker is really gone
+            self.revoked = True
+            with self.service._proc_lock:
+                proc = self.service._procs.get(self.run_id)
+            if proc is not None:
+                _kill_tree(proc)
+            _log(f"{self.run_id}: authorization no longer active; worker stopped")
+            return
+
+    def finish(self) -> None:
+        """Stop the watcher, end the use, read its evidence, delete the Hermes home. Idempotent."""
+        if self._finished:
+            return
+        self._finished = True
+        self._stop.set()
+        if self._watcher is not None and self._watcher is not threading.current_thread():
+            self._watcher.join(timeout=30)
+        broker = self.service.broker
+        if self._issued:
+            try:
+                broker.end_use(self.run_id)
+            except BrokerError:
+                _log(f"{self.run_id}: use end not confirmed (its token expires on its own)")
+            try:
+                self.usage = use_evidence(broker.use(self.run_id), self._baseline)
+            except BrokerError:
+                self.usage = None
+        try:
+            remove_tree(self.home)
+        except OSError as exc:
+            _log(f"{self.run_id}: could not remove the Hermes home ({type(exc).__name__})")
+
+    def judge(self, outcome: str | dict[str, Any]) -> str | dict[str, Any]:
+        """Live classification of an attempt's outcome. Never a pass without broker evidence."""
+        if self.revoked:
+            return "authorization_revoked"
+        if isinstance(outcome, str):
+            if outcome in ("worker_failed", "terminal_result_invalid", "worker_timeout"):
+                try:
+                    active = self._active()
+                except BrokerUnavailable:
+                    return "broker_unavailable"
+                if not active:
+                    return "authorization_revoked"
+                if outcome != "worker_timeout":
+                    return "provider_error"
+            return outcome
+        if self.usage is None:
+            return "broker_unavailable"
+        if self.usage["model_requests"] < 1:
+            return "no_model_calls"
+        return outcome
 
 
 def _log(message: str) -> None:

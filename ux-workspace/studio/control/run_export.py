@@ -14,6 +14,15 @@ that is not a JSON array of sanitized tool names refuses the export.
 
 The export holds the draft body, so it is written only to the ``run-exports`` volume (read-only
 in the evaluator) and never returned over HTTP.
+
+A live run (slice C, contracts §18) adds a ``live`` object: the authorized ``model_alias`` and
+``authorization_id``, the broker ``upstream`` id that served the run, the broker's
+``model_requests`` for the sealed attempt, ``system_into_user`` (true = the broker applied it to
+at least one call, moving system messages into the first user message because the owner's proxy
+drops them) and ``system_into_user_configured`` (the alias setting), with a disclosure sentence
+only when it was applied. Rehearsal exports are
+unchanged, byte for byte. A live export requires ``controller: hermes``, ``writer: template`` and
+the broker report; anything else refuses the export.
 """
 
 from __future__ import annotations
@@ -31,7 +40,10 @@ from hermes_plugin.store import draft_hash
 
 TOOL_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
 MAX_TOOL_CALLS = 1000
-EXPORT_SCHEMA = 2  # 2: adds evidence (verbatim), uncertainties, profile
+EXPORT_SCHEMA = 2  # 2: adds evidence (verbatim), uncertainties, profile; live adds ``live``
+SYSTEM_INTO_USER_NOTE = (
+    "The owner's model proxy drops system messages, so the broker moved Hermes's system prompt "
+    "into the first user message of each request.")
 
 
 class ExportError(Exception):
@@ -95,11 +107,28 @@ def build_export(run: dict[str, Any], personadesk_db: Path, *, fixture_id: str, 
     if (writer or {}).get("backend") != run["writer"]:
         raise ExportError(409, "writer_mismatch")
     tool_calls = parse_tool_calls(job.get("tool_calls"))  # absent column -> None
+    live = None
+    if run["mode"] == "live":
+        if run["controller"] != "hermes" or run["writer"] != "template" \
+                or not run.get("model_alias") or not run.get("authorization_id") \
+                or run.get("system_into_user") not in (0, 1) \
+                or run.get("system_into_user_configured") not in (0, 1) \
+                or not run.get("upstream") \
+                or not isinstance(run.get("model_requests"), int) or run["model_requests"] < 1:
+            raise ExportError(409, "live_record_incomplete")
+        moved = bool(run["system_into_user"])
+        live = {"model_alias": run["model_alias"], "authorization_id": run["authorization_id"],
+                "upstream": run["upstream"], "model_requests": run["model_requests"],
+                "system_into_user": moved,
+                "system_into_user_configured": bool(run["system_into_user_configured"]),
+                "disclosure": SYSTEM_INTO_USER_NOTE if moved else None}
+    elif run["mode"] != "rehearsal":
+        raise ExportError(409, "run_not_sealed")
     project = None
     if run.get("project_id"):
         project = {"project_id": run["project_id"], "project_revision": run["project_revision"],
                    "association": "context_only"}
-    return {
+    document = {
         "schema": EXPORT_SCHEMA,
         "run_id": run["run_id"],
         "attempt": run["attempts"],
@@ -130,6 +159,9 @@ def build_export(run: dict[str, Any], personadesk_db: Path, *, fixture_id: str, 
         "blocked_actions": blocked,
         "tool_calls": tool_calls,
     }
+    if live is not None:
+        document["live"] = live
+    return document
 
 
 def export_relpath(run_id: str, artifact_hash: str) -> str:
