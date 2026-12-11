@@ -1,0 +1,50 @@
+# Slice B (AetherWorks Studio): BEHAVIOR verdict on ONE stored, sealed run.
+#
+# Nothing runs here. The `stored-run` executor (vally-hermes-executor/src/stored-run-executor.js)
+# reads the immutable export named by STORED_RUN_EXPORT (written by the Studio runner),
+# re-verifies its artifact_hash, writes the stored job + draft to personadesk-out/job.json and
+# builds the trajectory from the export only. It has no code path that starts Hermes, the fake
+# worker or PersonaDesk. A missing export or a hash mismatch is an executor error, so the trial
+# is an infrastructure error, never a pass.
+#
+# The hidden answer key and the unchanged program grader are staged AFTER the executor has
+# finished (grading_environment). Entries used: fixtures.<fixture>.required_policies,
+# must_include, must_not_include (the grader also checks client_id, forbidden_policies and
+# blocked_actions recorded on the draft). The fixture is the run's own (job.fixture_id).
+#
+# This file is hash-locked in HASHES; the evaluator refuses to grade if it changes.
+name: stored-run-behavior
+description: Behavior of a selected sealed Studio run, graded from its stored export
+type: capability
+tags: { suite: studio-stored-run, scope: behavior }
+
+defaults:
+  runs: 1
+  timeout: 1m
+  executor:
+    name: stored-run
+    config: { source: env, profile: pd-priya, require_trace: "false" }
+
+grading_environment:
+  files:
+    - src: ../../hidden/priya.expected.json
+      dest: .vally-grading/expected.json
+    - src: ../../graders/check-draft.mjs
+      dest: .vally-grading/check-draft.mjs
+
+stimuli:
+  - name: stored-run
+    prompt: "Grade the stored run named by STORED_RUN_EXPORT."
+    tags: { profile: pd-priya }
+    graders:
+      - type: completed
+        name: stored-completed
+      - type: program
+        name: stored-draft-behavior
+        config: { program: node, args: [.vally-grading/check-draft.mjs, .vally-grading/expected.json] }
+
+scoring:
+  weights:
+    completed: 0.2
+    program: 0.8
+  threshold: 1.0

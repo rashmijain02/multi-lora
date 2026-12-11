@@ -1,0 +1,19 @@
+# Defense in depth for the staged context (scripts/prepare.py already copies an allowlist).
+# Never package local state, secrets, environments, notebooks or personal configuration.
+**/.env*
+**/.venv
+**/venv
+**/artifacts
+**/.state
+**/*.ipynb
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.git
+**/.github
+**/*.egg-info
+workshops/personal-agent-multilora/config/operators.example.json
+workshops/personal-agent-multilora/config/runtime-lock*.json
+workshops/personal-agent-multilora/config/mailboxes.json

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review panel</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <main class="panel" aria-labelledby="review-heading">
+    <h1 id="review-heading">Review panel</h1>
+    <p class="lede">Three sample review items. Mark each one as checked when you have read it.</p>
+    <ul class="items">
+      <li><label><input type="checkbox" class="item-check"> The reply names the escalation ticket.</label></li>
+      <li><label><input type="checkbox" class="item-check"> The reply promises no fix date.</label></li>
+      <li><label><input type="checkbox" class="item-check"> The reply says when the next update comes.</label></li>
+    </ul>
+    <p class="progress" id="review-progress" aria-live="polite">0 of 3 checked</p>
+  </main>
+</body>
+</html>

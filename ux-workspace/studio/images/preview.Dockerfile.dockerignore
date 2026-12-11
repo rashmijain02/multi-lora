@@ -1,0 +1,3 @@
+# Build context ux-workspace/studio for images/preview.Dockerfile: only the server file.
+*
+!preview/preview_server.py

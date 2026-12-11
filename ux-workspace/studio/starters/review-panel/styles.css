@@ -1,0 +1,41 @@
+/* Review panel starter: plain CSS, no build step, no external resources. */
+:root {
+  --bg: #ffffff;
+  --fg: #1b1f24;
+  --muted: #4a5360;
+  --accent: #1f5fbf;
+  --border: #c9d1db;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181d;
+    --fg: #e8ecf1;
+    --muted: #b4bdc8;
+    --accent: #8db8ff;
+    --border: #3a424d;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.panel {
+  max-width: 40rem;
+  margin: 2rem auto;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+h1 { margin-top: 0; font-size: 1.6rem; color: var(--accent); }
+.lede, .progress { color: var(--muted); }
+.items { list-style: none; padding: 0; }
+.items li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.items label { display: flex; gap: 0.6rem; align-items: baseline; }

@@ -1,0 +1,32 @@
+{
+  "update": "disable",
+  "share": "disabled",
+  "snapshots": false,
+  "lsp": false,
+  "formatter": false,
+  "websearch": false,
+  "plugins": [],
+  "permissions": [
+    {"action": "*", "resource": "*", "effect": "deny"},
+    {"action": "read", "resource": "*", "effect": "allow"},
+    {"action": "glob", "resource": "*", "effect": "allow"},
+    {"action": "grep", "resource": "*", "effect": "allow"},
+    {"action": "edit", "resource": "*", "effect": "allow"},
+    {"action": "edit", "resource": ".aetherworks", "effect": "deny"},
+    {"action": "edit", "resource": ".aetherworks/*", "effect": "deny"},
+    {"action": "edit", "resource": ".aetherworks/**", "effect": "deny"},
+    {"action": "edit", "resource": ".git", "effect": "deny"},
+    {"action": "edit", "resource": ".git/*", "effect": "deny"},
+    {"action": "edit", "resource": ".git/**", "effect": "deny"},
+    {"action": "edit", "resource": "**/.git/**", "effect": "deny"}
+  ],
+  "providers": {
+    "studio-broker": {
+      "name": "Studio broker",
+      "package": "@ai-sdk/openai-compatible",
+      "env": ["STUDIO_BROKER_TOKEN"],
+      "settings": {"baseURL": "http://broker:4100/v1"},
+      "models": {}
+    }
+  }
+}

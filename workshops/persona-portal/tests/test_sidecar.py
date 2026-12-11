@@ -136,6 +136,66 @@ def test_drafts_only_awaiting_review_for_persona(sidecar):
     assert body["drafts"][0]["blocked_actions"] == ["send_email"]
 
 
+def test_drafts_filtered_by_job_id(sidecar):
+    server, ids, _, db = sidecar
+    store = open_store(db)
+    try:
+        other = _job(store, PRIYA, "priya-004", "pd-priya")
+    finally:
+        store.conn.close()
+    assert len(call(server, "/v1/drafts")[1]["drafts"]) == 2
+    status, body = call(server, f"/v1/drafts?job_id={ids['priya_review']}")
+    assert status == 200 and body["persona"] == PRIYA
+    assert [d["job_id"] for d in body["drafts"]] == [ids["priya_review"]]
+    assert body["drafts"][0]["fixture_id"] == "priya-001"
+    assert [d["job_id"] for d in call(server, f"/v1/drafts?job_id={other}")[1]["drafts"]] == [other]
+
+
+@pytest.mark.parametrize("job_key", ["unknown", "daniel_review", "priya_queued"])
+def test_drafts_job_id_not_visible_is_404(sidecar, job_key):
+    server, ids, *_ = sidecar
+    job_id = "job-000000000000" if job_key == "unknown" else ids[job_key]
+    status, body = call(server, f"/v1/drafts?job_id={job_id}")
+    assert status == 404 and body == {"error": "Unknown job."}
+
+
+@pytest.mark.parametrize("final", ["approved", "failed"])
+def test_drafts_job_id_not_awaiting_review_is_404(sidecar, final):
+    server, _, _, db = sidecar
+    store = open_store(db)
+    try:
+        job, _ = store.create_job(
+            source_key=f"{PRIYA}:priya-003", principal="test", client_id=PRIYA, profile="pd-priya",
+            fixture_id="priya-003", task="draft_reply", release_id=None,
+        )
+        store.transition(job["job_id"], "running")
+        store.save_draft(
+            job_id=job["job_id"], client_id=PRIYA, body="Draft", evidence=[], uncertainties=[],
+            blocked_actions=["send_email"], writer={"name": "test"},
+        )
+        if final == "approved":
+            store.transition(job["job_id"], "awaiting_review")
+        store.transition(job["job_id"], final)
+    finally:
+        store.conn.close()
+    assert call(server, f"/v1/drafts?job_id={job['job_id']}")[0] == 404
+
+
+@pytest.mark.parametrize("bad", ["../../etc", "job-XYZ", "job-0000000000001", "%27%20OR%201%3D1"])
+def test_drafts_malformed_job_id_is_404_like_evidence(sidecar, bad):
+    server, *_ = sidecar
+    status, body = call(server, f"/v1/drafts?job_id={bad}")
+    assert (status, body) == call(server, f"/v1/evidence?job_id={bad}")
+    assert status == 404 and body == {"error": "Unknown job."}
+
+
+def test_drafts_without_job_id_unchanged(sidecar):
+    server, ids, *_ = sidecar
+    _, unfiltered = call(server, "/v1/drafts")
+    _, filtered = call(server, f"/v1/drafts?job_id={ids['priya_review']}")
+    assert unfiltered == filtered
+
+
 def test_evidence_of_another_persona_is_not_found(sidecar):
     server, ids, *_ = sidecar
     status, body = call(server, f"/v1/evidence?job_id={ids['priya_review']}")

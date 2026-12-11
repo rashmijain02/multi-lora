@@ -1,0 +1,6 @@
+{
+  "_comment": "Fixed operator file shipped in the runner image as config/operators.json. The runner service runs PersonaDesk as the principal 'studio-runner'; it may operate only Priya. The learner's own config/operators.json is never packaged.",
+  "operators": {
+    "studio-runner": ["priya-raman-support"]
+  }
+}

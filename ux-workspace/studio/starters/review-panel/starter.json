@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "starter_id": "review-panel",
+  "title": "Review panel",
+  "description": "A static review checklist page (HTML, CSS, JS; no build step).",
+  "heading_id": "review-heading",
+  "entry": "index.html",
+  "files": ["LICENSE", "index.html", "panel.js", "starter.json", "styles.css"],
+  "limits": {"max_file_bytes": 262144, "max_total_bytes": 2097152}
+}
