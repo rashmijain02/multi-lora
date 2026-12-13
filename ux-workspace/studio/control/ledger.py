@@ -33,7 +33,7 @@ the first user message because the owner's proxy drops them; disclosed, never hi
 served the run). A live run is never sealed without that report. The broker token itself is never stored here.
 
 Stdlib only. Run from the repository root (tests):
-``workshops/personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests``
+``workshops/040-personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests``
 """
 
 from __future__ import annotations

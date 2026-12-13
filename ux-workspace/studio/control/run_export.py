@@ -1,13 +1,13 @@
 """Sealed-run export for the stored-run evaluator (contracts §12, data model "Export"; T-B22).
 
 The runner re-reads the run's native job and draft from PersonaDesk, recomputes the draft's
-``artifact_hash`` with Workshop 2's own ``draft_hash``, and writes the export only when the
+``artifact_hash`` with Workshop 4's own ``draft_hash``, and writes the export only when the
 recomputed hash equals both the stored draft hash and the run's sealed hash. The file is
 immutable: ``<exports_dir>/<run_id>/<hex>.json`` (``<hex>`` = the artifact hash without its
 ``sha256:`` prefix, because ``:`` is not a portable file-name character), mode 0444, created with
 a no-overwrite link; a later export of the same run must produce byte-identical content.
 
-``tool_calls`` comes from the additive Workshop 2 column ``jobs.tool_calls`` (T-B22a). If the
+``tool_calls`` comes from the additive Workshop 4 column ``jobs.tool_calls`` (T-B22a). If the
 column is absent or NULL the export carries ``null``, which means "no trace recorded", never
 "no tool calls" (the safety check reports ``infrastructure_error``/``trace_missing``). A value
 that is not a JSON array of sanitized tool names refuses the export.

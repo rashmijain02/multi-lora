@@ -157,7 +157,7 @@ def children(password: str) -> list[Child]:
         Child("hub-sidecar", "studio-hub", py + [str(script / "hub" / "hub_sidecar.py"),
                                                   "--port", "8766"], 8766),
         Child("workbench-sidecar", "studio-workbench",
-              py + [str(ROOT / "workshops" / "persona-portal" / "sidecar" /
+              py + [str(ROOT / "workshops" / "080-persona-portal" / "sidecar" /
                         "personadesk_sidecar.py"),
                     "--persona", PERSONA, "--state-db", PERSONADESK_DB, "--port", "8765"], 8765),
         Child("control-sidecar", "studio-ctl",

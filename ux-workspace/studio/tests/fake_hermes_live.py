@@ -1,7 +1,7 @@
 """Test-only stand-in for the *installed* ``hermes`` CLI in live-mode runner tests (T-C05).
 
 No network beyond the loopback fake broker the test starts, no model. It implements just the
-Hermes commands the Studio runner and Workshop 2's ``scripts/setup_hermes.py`` use, against a
+Hermes commands the Studio runner and Workshop 4's ``scripts/setup_hermes.py`` use, against a
 JSON ``config.yaml`` (JSON is valid YAML) under ``$HERMES_HOME``::
 
     hermes config path                         -> $HERMES_HOME/config.yaml

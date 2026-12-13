@@ -14,6 +14,6 @@
 **/.git
 **/.github
 **/*.egg-info
-workshops/personal-agent-multilora/config/operators.example.json
-workshops/personal-agent-multilora/config/runtime-lock*.json
-workshops/personal-agent-multilora/config/mailboxes.json
+workshops/040-personal-agent-multilora/config/operators.example.json
+workshops/040-personal-agent-multilora/config/runtime-lock*.json
+workshops/040-personal-agent-multilora/config/mailboxes.json

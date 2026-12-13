@@ -10,15 +10,15 @@ Optional:
     --grant-consent          grant sidecar proxy consent for workshop-hub through WebUI's API,
                              instead of clicking it in Settings -> Extensions
     --persona <id> --personadesk-db <path>
-                             also start the Workshop 5 Workbench sidecar for one persona
+                             also start the Workshop 8 Workbench sidecar for one persona
     --replyops-profile <profile> [--replyops-home <dir>] [--replyops-state-db <path>]
                              also start the read-only ReplyOps sidecar for one account
-                             (prompt-evolution-lab Phase 5; needs that workshop's uv sync)
+                             (090-prompt-evolution-lab Phase 5; needs that workshop's uv sync)
 
 What it sets up, so you do not have to:
 
 * WebUI loads ``external/hermes-webui/extensions/multilora-manifest.json`` (Workshop Hub, the
-  Workshop 5 Workbench and the ReplyOps panel).
+  Workshop 8 Workbench and the ReplyOps panel).
 * WebUI state lives in ``ux-workspace/.state/webui`` (git-ignored), separate from any other
   WebUI you run. Your Hermes home and agent settings are passed through unchanged.
 * A WebUI password is required for the sidecar proxy. It comes from ``HERMES_WEBUI_PASSWORD``
@@ -48,10 +48,10 @@ WEBUI_DIR = REPO / "external" / "hermes-webui"
 EXTENSION_DIR = WEBUI_DIR / "extensions"
 MANIFEST = "multilora-manifest.json"
 HUB_SIDECAR = WORKSPACE / "hub" / "hub_sidecar.py"
-PD_SIDECAR = REPO / "workshops" / "persona-portal" / "sidecar" / "personadesk_sidecar.py"
+PD_SIDECAR = REPO / "workshops" / "080-persona-portal" / "sidecar" / "personadesk_sidecar.py"
 HUB_PORT = 8766  # must match the workshop-hub origin in multilora-manifest.json
 PD_PORT = 8765   # must match the personadesk origin in multilora-manifest.json
-RO_LAB = REPO / "workshops" / "prompt-evolution-lab"
+RO_LAB = REPO / "workshops" / "090-prompt-evolution-lab"
 RO_PORT = 8767   # must match the replyops origin in multilora-manifest.json
 STATE_ROOT = WORKSPACE / ".state"
 VENV = WORKSPACE / ".venv"
@@ -132,7 +132,7 @@ def build_sidecar_env(base: dict[str, str], *, state_dir: Path) -> dict[str, str
 
 
 def replyops_sidecar_env(sidecar_env: dict[str, str]) -> dict[str, str]:
-    """Workshop 2's PERSONADESK_STATE_DB must not silently become the ReplyOps ledger; the
+    """Workshop 4's PERSONADESK_STATE_DB must not silently become the ReplyOps ledger; the
     ledger comes only from --replyops-state-db or the sidecar's <home>/state default."""
     env = dict(sidecar_env)
     env.pop("PERSONADESK_STATE_DB", None)
@@ -241,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=int(os.environ.get("HERMES_WEBUI_PORT", "8787")))
     parser.add_argument("--state-dir", default=None, help="WebUI state directory (default: ux-workspace/.state/webui)")
     parser.add_argument("--grant-consent", action="store_true", help="grant sidecar proxy consent through WebUI's API")
-    parser.add_argument("--persona", default=None, help="also start the Workshop 5 Workbench sidecar for this persona")
+    parser.add_argument("--persona", default=None, help="also start the Workshop 8 Workbench sidecar for this persona")
     parser.add_argument("--personadesk-db", default=os.environ.get("PERSONADESK_STATE_DB"),
                         help="PersonaDesk state database for --persona")
     parser.add_argument("--replyops-profile", default=None,
@@ -278,8 +278,8 @@ def main(argv: list[str] | None = None) -> int:
               "  git submodule update --init external/hermes-webui")
         return 2
     if args.replyops_profile and not venv_python(RO_LAB / ".venv").exists():
-        print("--replyops-profile needs the prompt-evolution-lab environment. Run:\n"
-              "  Set-Location workshops/prompt-evolution-lab ; uv sync")
+        print("--replyops-profile needs the 090-prompt-evolution-lab environment. Run:\n"
+              "  Set-Location workshops/090-prompt-evolution-lab ; uv sync")
         return 2
     optional = ((PD_PORT,) if args.persona else ()) + ((RO_PORT,) if args.replyops_profile else ())
     busy = [p for p in (HUB_PORT, args.port) + optional if port_in_use(p)]

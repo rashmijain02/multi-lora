@@ -14,7 +14,7 @@ Release inventory (JSON, path from ``STUDIO_RELEASE_INVENTORY`` or
 
 Starter revision (contract §1): ``"sha256:" + sha256(manifest)`` where the manifest has one line
 per regular file under the exercise's ``starter_inputs`` (files or folders relative to the
-Workshop 2 root; ``__pycache__`` and ``*.pyc`` skipped), formatted ``"<sha256-hex>  <path>\\n"``
+Workshop 4 root; ``__pycache__`` and ``*.pyc`` skipped), formatted ``"<sha256-hex>  <path>\\n"``
 with forward-slash relative paths, sorted by path. Bytes are hashed as stored, so the value is
 computed by ``prepare.py`` on the packaged copy that ships in the release.
 

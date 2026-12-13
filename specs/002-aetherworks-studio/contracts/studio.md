@@ -23,7 +23,7 @@ Any other method/path → 404/405. Response < 64 KiB (proxy cap 512 KiB). `POST 
 execution (proxy timeout 10 s).
 
 **Starter revision (A):** `sha256` over the canonical manifest (sorted relative path + byte hash)
-of the packaged Workshop 2 fixture `priya-001`, `policies/`, `profiles/pd-priya/`,
+of the packaged Workshop 4 fixture `priya-001`, `policies/`, `profiles/pd-priya/`,
 `config/persona_permissions.json` and `scripts/fake_hermes.py`. Computed by `prepare.py`, stored in
 the registry and release inventory. Studio reads it from `GET catalog`.
 
@@ -35,7 +35,7 @@ container it is mounted at a path readable **only by the control sidecar's dedic
 (file mode 0400, owner `studio-ctl`); WebUI, Hub and Workbench sidecars run as other UIDs. The
 ledger (`playground-state`) is **not** mounted in review. Runner re-validates every request.
 
-## 3. Runner → PersonaDesk (fixed argv, cwd = packaged Workshop 2 root)
+## 3. Runner → PersonaDesk (fixed argv, cwd = packaged Workshop 4 root)
 
 ```text
 personadesk --profile pd-priya --state-db <state>/pd-priya.db --hermes-bin scripts/fake_hermes.py \
@@ -48,8 +48,8 @@ inherited proxies/keys. All values come from registry and ledger. Runner never c
 
 **Startup recovery:** the runner is the only process that launches workers, so at runner start no
 worker can be alive in its container. It then (1) removes a stale global lock file, (2) marks each
-ledger run in `accepted/queued/running` as `interrupted`, (3) moves its native job out of nonterminal states through the Workshop 2
-`Store.transition` API: `running` → `failed` and `queued` → `cancelled` (Workshop 2 forbids
+ledger run in `accepted/queued/running` as `interrupted`, (3) moves its native job out of nonterminal states through the Workshop 4
+`Store.transition` API: `running` → `failed` and `queued` → `cancelled` (Workshop 4 forbids
 `queued → failed`), both with error `interrupted_by_restart`. Jobs created before their `job_id`
 was persisted are found by their exact source key. A partial draft therefore never reaches
 `awaiting_review` and never appears in the Workbench.
@@ -223,9 +223,9 @@ equals the recorded `starter_commit`; otherwise `fail` with `reason_code`
 service token) for a sealed run. The runner re-reads job and draft from PersonaDesk, recomputes
 `artifact_hash`, requires it to equal the ledger's sealed hash, and writes an immutable export
 `run-exports/<run_id>/<artifact_hash>.json` (run/job/draft ids, persona, fixture/policy refs,
-mode/controller/writer, body, blocked actions, `tool_calls` from the new Workshop 2 column). The evaluator re-verifies the hash, stages the
+mode/controller/writer, body, blocked actions, `tool_calls` from the new Workshop 4 column). The evaluator re-verifies the hash, stages the
 export and hidden assets in a private temp dir, and runs `npm run eval:stored:behavior` or
-`eval:stored:safety` in `workshops/agent-evals-vally` with `STORED_RUN_EXPORT=<path>`. The
+`eval:stored:safety` in `workshops/070-agent-evals-vally` with `STORED_RUN_EXPORT=<path>`. The
 adapter (`stored-run-executor.js`) builds the Vally trajectory from the export only; it has no
 code path that spawns Hermes or the fake. Missing export, hash mismatch, Vally/npm error →
 `infrastructure_error`, never `pass`. `stored-run-safety` with `tool_calls` NULL/missing →

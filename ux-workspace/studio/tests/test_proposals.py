@@ -10,7 +10,7 @@ proposal. The supervisor-only tests put a plain loopback recorder on the model p
 see the headers the agent sends.
 
 Run from the repository root:
-    workshops/personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests -q -k proposal
+    workshops/040-personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests -q -k proposal
 """
 
 from __future__ import annotations

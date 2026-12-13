@@ -53,33 +53,33 @@ investigate different responsibilities in that product.
 
 | Stream and inspected starting point | Question it teaches | Reuse here; boundary preserved |
 |---|---|---|
-| [Email Multi-LoRA](../email-multilora/README.md) | Which classifier or persona writer is useful? | Reuse persona identity and optional writers; an adapter changes style, never authority |
-| [PersonaDesk](../personal-agent-multilora/README.md) | Can an agent gather evidence and prepare a reviewable reply safely? | Reuse Hermes profiles, scoped tools, checks, jobs, reviews, and fictional Priya/Daniel/Noah scenarios |
-| [Small task models](../slm-task-models/PLAN.md) | Can a small specialist replace one expensive model role? | Later train an email-to-plan compiler behind a locked parity gate; never let a learned router omit mandatory checks |
-| [AutoResearch](../autoresearch-spark/PLAN.md) | Can bounded experimentation improve a component without changing its grader? | Reuse the separation of candidate generation, locked measurement, and promotion; no need to run its training harness in the core |
-| [Persona Portal](../persona-portal/README.md) | Can people inspect drafts and evidence in a persona-scoped workbench? | Future read-only verification receipts beside existing drafts, not a new frontend or approval system |
-| [Vally agent evaluations](../agent-evals-vally/PLAN.md) | Did the actual workflow meet independent release criteria? | Extend program graders and negative controls; solver feedback is not its own independent test oracle |
-| [Email reply SFT/GRPO](../email-reply/PLAN.md) | Can a trained writer improve relevance, grounding, and uncertainty handling? | Compare writer variants on approved fictional cases; its frozen model judge remains a quality proxy, not a formal safety authority |
-| [ReplyOps / Prompt Evolution](../prompt-evolution-lab/README.md) | Can drafting, revisions, historical replay, and governed improvement work together? | Later consume approved synthetic snapshots and reuse revisions/releases; do not make real-mail drafts or corrections learning data |
-| [Leadership Evidence Lab](../leadership-evidence-lab/README.md) | What communication qualities can be measured responsibly? | Tone/empathy remain separate human or calibrated empirical assessments, never formally proved personal traits |
+| [Email Multi-LoRA](../010-email-multilora/README.md) | Which classifier or persona writer is useful? | Reuse persona identity and optional writers; an adapter changes style, never authority |
+| [PersonaDesk](../040-personal-agent-multilora/README.md) | Can an agent gather evidence and prepare a reviewable reply safely? | Reuse Hermes profiles, scoped tools, checks, jobs, reviews, and fictional Priya/Daniel/Noah scenarios |
+| [Small task models](../050-slm-task-models/PLAN.md) | Can a small specialist replace one expensive model role? | Later train an email-to-plan compiler behind a locked parity gate; never let a learned router omit mandatory checks |
+| [AutoResearch](../060-autoresearch-spark/PLAN.md) | Can bounded experimentation improve a component without changing its grader? | Reuse the separation of candidate generation, locked measurement, and promotion; no need to run its training harness in the core |
+| [Persona Portal](../080-persona-portal/README.md) | Can people inspect drafts and evidence in a persona-scoped workbench? | Future read-only verification receipts beside existing drafts, not a new frontend or approval system |
+| [Vally agent evaluations](../070-agent-evals-vally/PLAN.md) | Did the actual workflow meet independent release criteria? | Extend program graders and negative controls; solver feedback is not its own independent test oracle |
+| [Email reply SFT/GRPO](../020-email-reply/PLAN.md) | Can a trained writer improve relevance, grounding, and uncertainty handling? | Compare writer variants on approved fictional cases; its frozen model judge remains a quality proxy, not a formal safety authority |
+| [ReplyOps / Prompt Evolution](../090-prompt-evolution-lab/README.md) | Can drafting, revisions, historical replay, and governed improvement work together? | Later consume approved synthetic snapshots and reuse revisions/releases; do not make real-mail drafts or corrections learning data |
+| [Leadership Evidence Lab](../030-leadership-evidence-lab/README.md) | What communication qualities can be measured responsibly? | Tone/empathy remain separate human or calibrated empirical assessments, never formally proved personal traits |
 | [Change Assurance Lab](../change-assurance-lab/PROPOSAL.md) | Can executable counterexamples expose incorrect changes? | Share counterexample and mutation-testing discipline; that proposal is not an implemented dependency |
 
 ### Existing guarantees versus the new learning gap
 
 Repository inspection found concrete foundations:
 
-- [`checks.py`](../../workshops/personal-agent-multilora/hermes_plugin/checks.py)
+- [`checks.py`](../../workshops/040-personal-agent-multilora/hermes_plugin/checks.py)
   calculates business checks from fixture facts and policy parameters, not model-supplied
   amounts. This is already a deterministic baseline.
-- [`tools.py`](../../workshops/personal-agent-multilora/hermes_plugin/tools.py)
+- [`tools.py`](../../workshops/040-personal-agent-multilora/hermes_plugin/tools.py)
   runs every granted check in the fixture drafting path before calling the writer.
   The new design must preserve this completeness rather than trust the model's check list.
-- [`permissions.py`](../../workshops/personal-agent-multilora/hermes_plugin/permissions.py)
+- [`permissions.py`](../../workshops/040-personal-agent-multilora/hermes_plugin/permissions.py)
   binds identity from the host profile, not email prose.
-- [`store.py`](../../workshops/personal-agent-multilora/hermes_plugin/store.py)
+- [`store.py`](../../workshops/040-personal-agent-multilora/hermes_plugin/store.py)
   binds reviews to draft hashes. Its existing hash includes job, revision, client, body,
   and evidence; it does not by itself implement the proposed verification envelope.
-- [`mail_tools.py`](../../workshops/personal-agent-multilora/hermes_plugin/mail_tools.py)
+- [`mail_tools.py`](../../workshops/040-personal-agent-multilora/hermes_plugin/mail_tools.py)
   already restricts mailbox operations and projects stored reviewed drafts into the local
   simulator. It has no send tool. This is a later integration target, not a new capability
   to grant by default.
@@ -247,7 +247,7 @@ proofs. Ambiguous source clauses must be resolved by the policy owner, not which
 interpretation allows the current draft.
 
 For example, the existing
-[refund policy](../../workshops/personal-agent-multilora/policies/priya-raman-support/support-refunds.md)
+[refund policy](../../workshops/040-personal-agent-multilora/policies/priya-raman-support/support-refunds.md)
 mentions duplicate or erroneous charges as well as a 30-day window and a 500-unit
 recommendation limit. Translating only the numeric thresholds loses a source condition.
 The new fixture contract must explicitly represent charge type and currency; its

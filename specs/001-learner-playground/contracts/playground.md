@@ -43,7 +43,7 @@ key/body returns `409`. New request while busy returns `409 runner_busy` before 
 Two deliberate runs need two keys and yield two jobs.
 
 Runner invokes fixed PersonaDesk creation/execution handlers with argument arrays and
-Workshop 2 working directory, fixed operator, root and DB. Native source key derives from
+Workshop 4 working directory, fixed operator, root and DB. Native source key derives from
 run/generation/task; browser cannot supply it. Do not concatenate shell commands.
 
 `GET /api/playground/runs/<run-id>` returns:

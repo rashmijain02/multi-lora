@@ -15,7 +15,7 @@ Checks, each printed as ``ok`` / ``FAIL`` with a repair line:
     Forgejo, dind) present by ``tag@digest`` with the recorded id; build-only bases are listed
     but not required;
   * the offline wheelhouse present, every wheel's sha256 equal to the inventory;
-  * slice B: the sources the images were built from are unchanged (Workshop 6 lockfile, the
+  * slice B: the sources the images were built from are unchanged (Workshop 7 lockfile, the
     hash-locked ``evals/30-stored-run`` list, the ``review-panel`` starter tree).
 
 It never pulls, builds, starts the stack or contacts a network. The only container it may start
@@ -45,7 +45,7 @@ MIN_ENGINE = (26, 0)          # healthcheck start_interval (25), volume subpath 
 MIN_COMPOSE = (2, 26)
 # Upstream images a start uses directly (the rest are build-only bases).
 RUNTIME_BASES = ("python:3.12.16-slim@", "codeberg.org/forgejo/forgejo:", "docker:29.10.1-dind@")
-WORKSHOP6 = REPO / "workshops" / "agent-evals-vally"
+WORKSHOP6 = REPO / "workshops" / "070-agent-evals-vally"
 STARTER = STUDIO / "starters" / "review-panel"
 MIN_HOST_FREE = 2 * 1024**3
 MIN_ENGINE_FREE = 4 * 1024**3
@@ -265,12 +265,12 @@ def check_slice_b(inventory: dict | None) -> None:
     lock = WORKSHOP6 / "package-lock.json"
     want = inventory.get("locks", {}).get("workshop6_package_lock")
     check(lock.is_file() and sha256_file(lock) == want,
-          "Workshop 6 package-lock.json unchanged since the evaluator image was built",
+          "Workshop 7 package-lock.json unchanged since the evaluator image was built",
           f"Re-run {PREPARE} while online (npm deps are installed from the lockfile at prepare).")
     ev = inventory.get("evaluator") or {}
     check(bool(ev.get("hash_locked")) and _w6_locked() == ev.get("hash_locked")
           and not ev.get("hash_mismatch"),
-          f"evaluator image holds the hash-locked Workshop 6 files "
+          f"evaluator image holds the hash-locked Workshop 7 files "
           f"({len(ev.get('hash_locked') or {})} files, Vally {ev.get('vally', '?')})",
           f"evals/30-stored-run/HASHES changed since prepare: re-run {PREPARE} "
           "(never edit HASHES to make a check pass).")

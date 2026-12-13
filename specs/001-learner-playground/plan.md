@@ -32,7 +32,7 @@ Interfaces: [contracts/playground.md](contracts/playground.md).
 | Area | Decision |
 |---|---|
 | Language/runtime | Python 3.12 container baseline for PersonaDesk/control services; plain browser JavaScript for the lesson/editor; Node 22.14+ for Vally. Pin exact runtime images during preparation. |
-| Dependencies | Workshop 2 `uv.lock` and Python package; stdlib Hub/Workbench; pinned Hermes WebUI fork; Vally 0.20.0 and its npm lock. Build-time lock/asset verification is required for WebUI and optional agents too. |
+| Dependencies | Workshop 4 `uv.lock` and Python package; stdlib Hub/Workbench; pinned Hermes WebUI fork; Vally 0.20.0 and its npm lock. Build-time lock/asset verification is required for WebUI and optional agents too. |
 | Storage | Named volumes for WebUI state, PersonaDesk SQLite/WAL and locks, playground SQLite run ledger, learner files/revisions, and evaluation records. No PostgreSQL or host checkout/home mount. |
 | Target | Windows Docker Desktop with Linux containers and Linux Docker Engine; Docker Compose v2 and browser. This checkout has uninitialized submodules and no platform Compose file. |
 | Testing | Existing pytest contracts/job tests, WebUI/sidecar smoke tests, Vally Node tests; add runner tests and a packaged browser E2E harness. No root build/test command exists. |
@@ -73,9 +73,9 @@ Existing reusable source:
 ```text
 ux-workspace/hub/hub_sidecar.py
 ux-workspace/scripts/start_workspace.py
-workshops/personal-agent-multilora/{hermes_plugin,scripts,fixtures,policies,config}
-workshops/persona-portal/{sidecar,ux,tests}
-workshops/agent-evals-vally/{evals,graders,hidden,scripts,vally-hermes-executor}
+workshops/040-personal-agent-multilora/{hermes_plugin,scripts,fixtures,policies,config}
+workshops/080-persona-portal/{sidecar,ux,tests}
+workshops/070-agent-evals-vally/{evals,graders,hidden,scripts,vally-hermes-executor}
 external/hermes-webui                 pinned, not initialized in this checkout
 external/hermes-agent                 pinned, not initialized in this checkout
 ```
@@ -143,7 +143,7 @@ editor/OpenCode -> selected learner copy only; no PersonaDesk/grade/credential v
   login/consent/token files. No runner secret in browser state.
 - **Control/runner:** internal authenticated endpoint with a service token distinct from
   sidecar tokens, no direct browser access. Map `priya-review` to fixed `pd-priya`,
-  `priya-001`, `draft_reply`. Own ledger; run argument arrays at an explicit Workshop 2 cwd.
+  `priya-001`, `draft_reply`. Own ledger; run argument arrays at an explicit Workshop 4 cwd.
   Browser cannot choose command, executable, root, task or persona.
 - **Default network:** application services internal-only; no model-egress service. Ingress
   is not a forward proxy. Browser assets are local; CSP forbids external loads. Observe
@@ -160,7 +160,7 @@ editor/OpenCode -> selected learner copy only; no PersonaDesk/grade/credential v
   bounded endpoint/model access after data-scope opt-in. Neither agent gets grading keys,
   Docker socket, platform checkout write access or the other's state. Verify enforcement.
 
-The packaged Workshop 2 root contains immutable fixtures, policies, permissions and a
+The packaged Workshop 4 root contains immutable fixtures, policies, permissions and a
 demo `operators.json` for a fixed non-root container operator. Set `PERSONADESK_ROOT`
 explicitly and mount only `artifacts` writable. Runner owns `PERSONADESK_STATE_DB`; locks
 and active-job binding share that artifacts location. No host operators file or Hermes home.

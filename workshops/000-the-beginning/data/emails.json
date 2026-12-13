@@ -1,0 +1,128 @@
+[
+  {
+    "id": "e-001",
+    "sender": "maya.chen@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Invoice INV-2041 is 10 days overdue",
+    "body": "Hi Alex,\n\nOur records show invoice INV-2041 for $4,800 (February design work) is now 10 days overdue. Could you check with your accounts team and confirm a payment date by Wednesday?\n\nThanks,\nMaya Chen\nBilling, Brightline Studio",
+    "received_at": "2026-03-02T07:45:00Z",
+    "thread_id": "t-invoice-2041"
+  },
+  {
+    "id": "e-002",
+    "sender": "omar.haddad@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "URGENT: checkout server outage",
+    "body": "Alex,\n\nThe checkout server has been down since 07:50. Customers see a 502 error and no orders are going through. I have rolled back last night's deploy but the database connection pool is still exhausted. Can you join the incident call right away?\n\nOmar Haddad\nOn-call engineer",
+    "received_at": "2026-03-02T08:05:00Z",
+    "thread_id": "t-outage-0302"
+  },
+  {
+    "id": "e-003",
+    "sender": "omar.haddad@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Re: URGENT: checkout server outage",
+    "body": "Update: service restored at 09:20 after we restarted the database proxy. Root cause looks like a connection leak in the new release. I will write the incident review by Thursday. No action needed from you right now.\n\nOmar",
+    "received_at": "2026-03-02T09:30:00Z",
+    "thread_id": "t-outage-0302"
+  },
+  {
+    "id": "e-004",
+    "sender": "travel.desk@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Flight booking confirmed: Seattle to Austin",
+    "body": "Hello Alex,\n\nYour flight is booked. Outbound: Tuesday 10 March, SEA to AUS, departs 07:10, seat 14C. Return: Friday 13 March, departs 17:45. Please reply within 24 hours if you need to change anything.\n\nTravel Desk",
+    "received_at": "2026-03-02T11:15:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-005",
+    "sender": "priya.nair@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Can we move the Q2 budget review?",
+    "body": "Hi Alex,\n\nThe Q2 budget review is on Thursday, but the finance numbers will not be final until Friday. Could we move it to next Monday afternoon? Let me know what works for you.\n\nPriya Nair\nFinance Partner",
+    "received_at": "2026-03-03T09:00:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-006",
+    "sender": "hotel.reservations@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Hotel reservation change for your Austin trip",
+    "body": "Dear Alex Rivera,\n\nYour hotel stay at the Riverside Inn has been changed to check-in Tuesday 10 March and check-out Friday 13 March, as requested. Breakfast is included. No further action is needed.\n\nReservations Team",
+    "received_at": "2026-03-03T14:20:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-007",
+    "sender": "sam.okafor@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Deploy of release 3.8 scheduled for Thursday",
+    "body": "Hi team,\n\nRelease 3.8 is scheduled to deploy on Thursday at 22:00. It includes the fix for the connection leak from Monday's outage. Please review the rollback plan and approve the change request before Wednesday noon.\n\nSam Okafor\nRelease Manager",
+    "received_at": "2026-03-03T16:40:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-008",
+    "sender": "lena.fischer@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Expense report needs a receipt",
+    "body": "Hello Alex,\n\nYour expense report for the February client dinner ($186.40) is missing a receipt. Please upload it so we can approve the reimbursement before the payroll cutoff on Friday.\n\nLena Fischer\nAccounts Payable",
+    "received_at": "2026-03-04T10:10:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-009",
+    "sender": "jordan.lee@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Team lunch on Friday?",
+    "body": "Hey Alex!\n\nA few of us are planning a team lunch on Friday at 12:30 to celebrate Ana's promotion. Are you in? Any food preferences?\n\nJordan",
+    "received_at": "2026-03-04T12:05:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-010",
+    "sender": "newsletter@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "This week in the company newsletter",
+    "body": "Highlights this week: the new coffee machine on floor 3, the spring volunteering day sign-up, and tips for writing clearer emails. Read the full newsletter on the intranet.",
+    "received_at": "2026-03-04T15:00:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-011",
+    "sender": "maya.chen@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Re: Invoice INV-2041 is 10 days overdue",
+    "body": "Hi Alex,\n\nJust following up on invoice INV-2041. If payment has already been sent, could you share the remittance details? Otherwise we may need to pause new design work next week.\n\nBest,\nMaya",
+    "received_at": "2026-03-05T09:25:00Z",
+    "thread_id": "t-invoice-2041"
+  },
+  {
+    "id": "e-012",
+    "sender": "it.helpdesk@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Planned database maintenance this Saturday",
+    "body": "Hello,\n\nThe reporting database will be offline for maintenance on Saturday 7 March from 06:00 to 10:00. Dashboards will show stale data during this window. No action is required.\n\nIT Helpdesk",
+    "received_at": "2026-03-05T13:00:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-013",
+    "sender": "ana.souza@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Train tickets for the client visit in Portland",
+    "body": "Hi Alex,\n\nFor the client visit in Portland on 18 March, should I book train tickets for both of us or will you drive? The early train leaves at 06:40 and arrives at 10:15. Please let me know by Monday so I can book.\n\nAna",
+    "received_at": "2026-03-05T17:30:00Z",
+    "thread_id": null
+  },
+  {
+    "id": "e-014",
+    "sender": "ana.souza@mailbox.personadesk.test",
+    "to": "alex.rivera@mailbox.personadesk.test",
+    "subject": "Feedback on my presentation draft",
+    "body": "Hi Alex,\n\nThank you again for the mentoring session. I attached the outline of my presentation for the all-hands. Would you have 15 minutes next week to share feedback?\n\nAna",
+    "received_at": "2026-03-06T08:50:00Z",
+    "thread_id": null
+  }
+]

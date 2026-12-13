@@ -6,7 +6,7 @@
 |---|---|
 | Workshop 2 `pytest` | 133 passed, 9 skipped (CLM client, numpy: same as baseline) |
 | Workshop 2 `ruff` | clean |
-| `workshops/persona-portal/tests` | 57 passed |
+| `workshops/080-persona-portal/tests` | 57 passed |
 | `ux-workspace/tests` | 33 passed |
 | `ux-workspace/studio/tests` | 87 passed |
 | `ux-workspace/studio` `ruff` | clean |
@@ -16,4 +16,4 @@
 Known pre-existing failures not caused by this change: 34 tests in WebUI
 `test_issue8113_agent_readiness.py` and `test_8529_direct_launch_managed_relaunch.py` fail on this
 Windows host with the changes reverted as well. Six pre-existing ruff findings in
-`workshops/persona-portal` (on unchanged lines) were left alone.
+`workshops/080-persona-portal` (on unchanged lines) were left alone.

@@ -5,7 +5,7 @@ repositories reached over ``file://``, so commits, pushes and heads are real. Th
 Forgejo is exercised in ``test_forgejo_integration.py``.
 
 Run from the repository root:
-    workshops/personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests -q -k projects
+    workshops/040-personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests -q -k projects
 """
 
 from __future__ import annotations

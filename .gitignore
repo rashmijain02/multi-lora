@@ -10,37 +10,37 @@ __pycache__/
 .env.*
 !.env.example
 .copilot-azure/
-workshops/email-multilora/artifacts/*
-!workshops/email-multilora/artifacts/README.md
-workshops/email-multilora/.cache/
+workshops/010-email-multilora/artifacts/*
+!workshops/010-email-multilora/artifacts/README.md
+workshops/010-email-multilora/.cache/
 # Email workshop data is local by default.
-workshops/email-multilora/data/*
+workshops/010-email-multilora/data/*
 
 # Durable persona specifications.
-!workshops/email-multilora/data/personalities/
-!workshops/email-multilora/data/personalities/*.md
+!workshops/010-email-multilora/data/personalities/
+!workshops/010-email-multilora/data/personalities/*.md
 
 # Final reviewed response datasets and documentation.
-!workshops/email-multilora/data/manual_full_response/
-workshops/email-multilora/data/manual_full_response/*
-!workshops/email-multilora/data/manual_full_response/README.md
-!workshops/email-multilora/data/manual_full_response/MANIFEST.json
-!workshops/email-multilora/data/manual_full_response/[0-9][0-9]-*-email-responses.csv
-workshops/personal-agent-multilora/artifacts/
-workshops/personal-agent-multilora/config/operators.json
-workshops/personal-agent-multilora/config/runtime-lock.json
+!workshops/010-email-multilora/data/manual_full_response/
+workshops/010-email-multilora/data/manual_full_response/*
+!workshops/010-email-multilora/data/manual_full_response/README.md
+!workshops/010-email-multilora/data/manual_full_response/MANIFEST.json
+!workshops/010-email-multilora/data/manual_full_response/[0-9][0-9]-*-email-responses.csv
+workshops/040-personal-agent-multilora/artifacts/
+workshops/040-personal-agent-multilora/config/operators.json
+workshops/040-personal-agent-multilora/config/runtime-lock.json
 
 # AutoResearch workshop: third-party clone, dataset cache and per-run state stay local
-workshops/autoresearch-spark/upstream/
-workshops/autoresearch-spark/runs/
+workshops/060-autoresearch-spark/upstream/
+workshops/060-autoresearch-spark/runs/
 # SLM task-models workshop: generated data, adapters and predictions stay local
-workshops/slm-task-models/runs/
+workshops/050-slm-task-models/runs/
 
-# Workshop 7 prepared email inputs and generated outputs stay local.
-/workshops/email-reply/input/
-/workshops/email-reply/output/
+# Workshop 2 prepared email inputs and generated outputs stay local.
+/workshops/020-email-reply/input/
+/workshops/020-email-reply/output/
 unsloth_compiled_cache/
-# ReplyOps (prompt-evolution-lab): private import store, snapshots, ledgers, and the isolated
+# ReplyOps (090-prompt-evolution-lab): private import store, snapshots, ledgers, and the isolated
 # Hermes home used for registration evidence stay local; so does the operator allowlist.
-workshops/prompt-evolution-lab/artifacts/
-workshops/prompt-evolution-lab/config/operators.json
+workshops/090-prompt-evolution-lab/artifacts/
+workshops/090-prompt-evolution-lab/config/operators.json

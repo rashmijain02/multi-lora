@@ -2,7 +2,7 @@
 
 Run from the repository root:
 
-    workshops\\personal-agent-multilora\\.venv\\Scripts\\python.exe -m pytest ux-workspace/tests -q
+    workshops\\040-personal-agent-multilora\\.venv\\Scripts\\python.exe -m pytest ux-workspace/tests -q
 """
 
 from __future__ import annotations

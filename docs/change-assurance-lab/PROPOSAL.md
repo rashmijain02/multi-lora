@@ -314,11 +314,11 @@ it into a new merge authorization. Existing required checks remain authoritative
 
 ### Hermes integration: reuse mechanisms, implement the QE-specific behavior
 
-The local [AutoResearch workflow](../autoresearch-spark/PLAN.md) already documents Hermes
+The local [AutoResearch workflow](../060-autoresearch-spark/PLAN.md) already documents Hermes
 profiles, `/goal`, bounded turns, resume, and a keep/discard harness. Its
-[harness implementation](../../workshops/autoresearch-spark/harness/autoresearch_harness.py) provides
+[harness implementation](../../workshops/060-autoresearch-spark/harness/autoresearch_harness.py) provides
 prior art for locked evaluation inputs, run records, scope checks, and held-out evaluation.
-The [PersonaDesk plugin entry point](../../workshops/personal-agent-multilora/hermes_plugin/__init__.py)
+The [PersonaDesk plugin entry point](../../workshops/040-personal-agent-multilora/hermes_plugin/__init__.py)
 demonstrates `register_tool`, `pre_tool_call`, and operator CLI registration.
 
 These are existing patterns, **not an existing QE integration**. The proposed
@@ -470,13 +470,13 @@ images. Participants should know Python, pytest, Git/CI, and basic model evaluat
 
 The workshop reuses:
 
-- [Small task models](../slm-task-models/PLAN.md): replace one model role only after a
+- [Small task models](../050-slm-task-models/PLAN.md): replace one model role only after a
   sealed parity gate, not an entire engineering workflow.
-- [AutoResearch](../autoresearch-spark/PLAN.md): bounded experiments and independent,
+- [AutoResearch](../060-autoresearch-spark/PLAN.md): bounded experiments and independent,
   immutable grading; no agent self-certification.
-- [Agent evaluations](../agent-evals-vally/README.md): negative controls and reproducible
+- [Agent evaluations](../070-agent-evals-vally/README.md): negative controls and reproducible
   executor/reporting patterns.
-- [Email Multi-LoRA](../email-multilora/README.md): training/evaluation mechanics only;
+- [Email Multi-LoRA](../010-email-multilora/README.md): training/evaluation mechanics only;
   its persona datasets are unrelated to software-quality labels.
 
 Hermes is required for the orchestration and autonomy labs; the deterministic harness

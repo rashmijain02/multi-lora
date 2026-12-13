@@ -2,7 +2,7 @@
 
 The runner writes an immutable export per sealed run (``run-exports/<run_id>/<hex>.json``,
 schema 1, see ``control/run_export.py``). The evaluator never trusts it: it re-verifies the
-export against the run's sealed ``artifact_hash`` by recomputing Workshop 2's ``draft_hash``
+export against the run's sealed ``artifact_hash`` by recomputing Workshop 4's ``draft_hash``
 (byte-identical canonical JSON), then converts it into the stored-run executor's input
 document (``studio.run-export/1``) in a private temp dir. The executor re-verifies the same
 hash again before Vally grades anything.
@@ -52,7 +52,7 @@ class CheckError(Exception):
 
 
 def draft_hash(draft: dict[str, Any]) -> str:
-    """``hermes_plugin.store.draft_hash`` without importing Workshop 2."""
+    """``hermes_plugin.store.draft_hash`` without importing Workshop 4."""
     canonical = json.dumps(
         {"job_id": draft["job_id"], "revision": draft["revision"],
          "client_id": draft["client_id"], "body": draft["body"], "evidence": draft["evidence"]},

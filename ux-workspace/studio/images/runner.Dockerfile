@@ -1,17 +1,17 @@
-# AetherWorks Studio runner image: Workshop 2 (PersonaDesk) + runner service + real Hermes.
+# AetherWorks Studio runner image: Workshop 4 (PersonaDesk) + runner service + real Hermes.
 #
 # Slice C (T-C12, research R20): Python 3.14 with external/hermes-agent installed offline, so a
 # live run (contracts §18) can drive the real `hermes` through the model broker. Rehearsal runs
-# are unchanged: the same runner service and Workshop 2 package, with scripts/fake_hermes.py as
+# are unchanged: the same runner service and Workshop 4 package, with scripts/fake_hermes.py as
 # the deterministic controller.
 #
 # Build context: ux-workspace/studio/.state/build/runner (staged by scripts/prepare.py from an
 # explicit allowlist; repository-shaped tree under /opt/studio; slice C adds
-# workshops/personal-agent-multilora/scripts/setup_hermes.py). Named build contexts:
+# workshops/040-personal-agent-multilora/scripts/setup_hermes.py). Named build contexts:
 #   wheelhouse   ux-workspace/studio/.state/wheelhouse/runner-py314, written by
 #                scripts/build_runner_wheelhouse.py: hermes-requirements.txt (uv.lock export of
 #                Hermes core dependencies, hashes kept), build-requirements.txt (setuptools +
-#                wheel, hash-pinned) and the wheels. Workshop 2's own runtime dependencies
+#                wheel, hash-pinned) and the wheels. Workshop 4's own runtime dependencies
 #                (requests, ruamel.yaml) are satisfied by Hermes's pins; the helper checks it.
 #                The Hermes export is uv's complete locked closure including uv.lock's
 #                override-dependencies, so it installs with --no-deps (pip's resolver, and
@@ -43,7 +43,7 @@ RUN groupadd -g 10103 studio-runner \
 
 COPY --chown=root:root . /opt/studio/
 
-ARG WORKSHOP=/opt/studio/workshops/personal-agent-multilora
+ARG WORKSHOP=/opt/studio/workshops/040-personal-agent-multilora
 RUN --mount=type=bind,from=wheelhouse,target=/wheels \
     --mount=type=bind,from=hermes-src,target=/src/hermes \
     set -eu; \
@@ -81,7 +81,7 @@ RUN set -eu; \
     ln -s /var/lib/studio/personadesk-state/artifacts "$WORKSHOP/artifacts"
 
 ENV PATH=/opt/venv/bin:$PATH \
-    STUDIO_WORKSHOP_ROOT=/opt/studio/workshops/personal-agent-multilora \
+    STUDIO_WORKSHOP_ROOT=/opt/studio/workshops/040-personal-agent-multilora \
     STUDIO_PERSONADESK_DB=/var/lib/studio/personadesk-state/pd-priya.db \
     STUDIO_LEDGER_DB=/var/lib/studio/playground-state/ledger.sqlite3 \
     STUDIO_RUNNER_SECRET_DIR=/run/studio/runner-secret \
@@ -95,6 +95,6 @@ ENV PATH=/opt/venv/bin:$PATH \
     STUDIO_RUNNER_PORT=8780
 
 USER 10103:10103
-WORKDIR /opt/studio/workshops/personal-agent-multilora
+WORKDIR /opt/studio/workshops/040-personal-agent-multilora
 EXPOSE 8780
 ENTRYPOINT ["/opt/venv/bin/python", "-E", "-s", "-u", "/opt/studio/ux-workspace/studio/images/runner_entrypoint.py"]

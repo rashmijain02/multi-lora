@@ -22,7 +22,7 @@ Checks (the browser never names a grader, path or expected verdict):
     stored-run-negative-control  {}                      npm run eval:stored:control  (expected fail)
 
 Stored-run checks ask the runner for the sealed export, re-verify ``artifact_hash`` here, stage a
-converted copy in a private temp dir and run Workshop 6's npm script with
+converted copy in a private temp dir and run Workshop 7's npm script with
 ``STORED_RUN_EXPORT=<copy>``; Vally's stored-run executor re-verifies the hash again and never
 runs a persona. Missing export, hash mismatch, missing trace (safety), changed hash-locked
 grader files, npm/Vally errors or timeouts are ``infrastructure_error``, never ``pass``. The
@@ -37,7 +37,7 @@ Configuration (environment)::
     STUDIO_RUN_EXPORTS_DIR               run-exports (read-only)
     STUDIO_STARTERS_DIR                  optional image copy of starters/ (fallback when the
                                          snapshot volume has no starters/<id>/<commit>/)
-    STUDIO_WORKSHOP6                     workshops/agent-evals-vally (with node_modules)
+    STUDIO_WORKSHOP6                     workshops/070-agent-evals-vally (with node_modules)
     STUDIO_NPM_BIN                       npm executable (npm)
     STUDIO_EVALUATOR_WORK_DIR            private temp root (evaluation-state/work)
     STUDIO_NPM_TIMEOUT_SECONDS           per check (180)
@@ -174,7 +174,7 @@ class EvaluatorConfig:
                                        "/var/lib/studio/revision-snapshots")),
             exports_dir=Path(env.get("STUDIO_RUN_EXPORTS_DIR", "/var/lib/studio/run-exports")),
             workshop6=Path(env.get("STUDIO_WORKSHOP6",
-                                   str(REPO_ROOT / "workshops" / "agent-evals-vally"))),
+                                   str(REPO_ROOT / "workshops" / "070-agent-evals-vally"))),
             npm_bin=env.get("STUDIO_NPM_BIN", "npm"),
             work_dir=opt("STUDIO_EVALUATOR_WORK_DIR"),
             npm_timeout=float(env.get("STUDIO_NPM_TIMEOUT_SECONDS", "180")),

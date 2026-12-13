@@ -33,12 +33,12 @@ Interfaces: [contracts/studio.md](contracts/studio.md). Acceptance: [quickstart.
 **Language/Version**: Python 3.12 (runner, control sidecar, Workbench sidecar, tests); plain
 browser JavaScript, no bundler (Studio extension, Workbench extension).
 **Primary Dependencies**: stdlib `http.server`/`sqlite3` for new services (matching Hub and
-Workbench sidecars); Workshop 2 package via its `uv.lock`; Hermes WebUI fork @ `22d98402`;
+Workbench sidecars); Workshop 4 package via its `uv.lock`; Hermes WebUI fork @ `22d98402`;
 Playwright (acceptance only).
 **Storage**: Named volumes — `personadesk-state` (native SQLite/WAL, locks), `playground-state`
 (run ledger SQLite), `webui-state` (login/consent/token files).
 **Testing**: pytest for runner/sidecar contracts; WebUI pytest for the rehearsal lock; Playwright
-user-path acceptance in the `acceptance` Compose profile; existing Workshop 2 and persona-portal
+user-path acceptance in the `acceptance` Compose profile; existing Workshop 4 and 080-persona-portal
 suites must stay green.
 **Target Platform**: Docker Compose v2, Linux containers. Hosts: Windows Docker Desktop (direct)
 and Linux Docker Engine (`docker:dind` on this machine, labeled nested; research R7).
@@ -85,7 +85,7 @@ docs/Playground/evidence/slice-a/                                     (measured 
 ux-workspace/studio/                       NEW — all slice-A platform code
   compose.yaml                             review + runner (+ acceptance profile) services
   images/review.Dockerfile                 WebUI + Hub + Workbench sidecar + control sidecar
-  images/runner.Dockerfile                 Workshop 2 package + runner service
+  images/runner.Dockerfile                 Workshop 4 package + runner service
   images/acceptance.Dockerfile             pinned Playwright + test harness
   control/registry.json                    curated exercises (priya-review only runnable)
   control/ledger.py                        run ledger (SQLite), state machine
@@ -101,11 +101,11 @@ external/hermes-webui/extensions/aetherworks-studio/   NEW extension (submodule)
 external/hermes-webui/extensions/multilora-manifest.json   + studio entry (submodule)
 external/hermes-webui/extensions/personadesk/personadesk.js   job selection (submodule, R5)
 external/hermes-webui/api/  (+ tests)       rehearsal lock flag (submodule, R2)
-workshops/persona-portal/sidecar/personadesk_sidecar.py   `/v1/drafts?job_id=` (R5)
-workshops/persona-portal/tests/            test for the new filter
+workshops/080-persona-portal/sidecar/personadesk_sidecar.py   `/v1/drafts?job_id=` (R5)
+workshops/080-persona-portal/tests/            test for the new filter
 ```
 
-Not touched in A: Workshop 2 source (CLI already sufficient, research R4), Hub sidecar, Vally,
+Not touched in A: Workshop 4 source (CLI already sufficient, research R4), Hub sidecar, Vally,
 `external/hermes-agent`, `external/CLM`, any other workshop.
 
 ## Architecture (slice A)
@@ -201,8 +201,8 @@ then D, each ending in a stop-for-review task.
 **New services:** `forgejo` (15.0.12 LTS rootless, SQLite), `projects` (copy/revision/brief,
 Forgejo org-owner client, proposal driver; Python 3.12 stdlib + `git`), `ide` (code-server 4.146.0),
 `preview` (static snapshot server, Python stdlib), `evaluator` (Python stdlib service + Node
-22.14+ + Workshop 6 Vally 0.20.0), `broker` (C), `opencode` (C, OpenCode 2.3.2 under a per-proposal supervisor), `connector`
-and `mockdest` (D). Runner image moves to Python 3.14 + offline `external/hermes-agent` in C. **Workshop 2 change**
+22.14+ + Workshop 7 Vally 0.20.0), `broker` (C), `opencode` (C, OpenCode 2.3.2 under a per-proposal supervisor), `connector`
+and `mockdest` (D). Runner image moves to Python 3.14 + offline `external/hermes-agent` in C. **Workshop 4 change**
 (B, H1): additive nullable `jobs.tool_calls` column so stored runs carry a tool trace.
 **Storage (new volumes):** `forgejo-data`, `forge-secret`, `project-state`, `project-git`,
 `learner-projects`, `revision-snapshots`, `run-exports`, `evaluation-state`, `ide-state` (B);
@@ -290,18 +290,18 @@ ux-workspace/studio/
   tests/test_*.py (new files per task), acceptance/{test_slice_b,c,d}.py,
   acceptance/helpers.py, acceptance/SELECTORS.md, acceptance/run_acceptance.py  B–D
 external/hermes-webui/extensions/aetherworks-studio/{studio.js,studio.css}      B–D (submodule, uncommitted)
-workshops/agent-evals-vally/vally-hermes-executor/src/{stored-run-executor.js,index.js},
+workshops/070-agent-evals-vally/vally-hermes-executor/src/{stored-run-executor.js,index.js},
   .../tests/stored-run.test.js, evals/30-stored-run/{behavior,safety}.yaml,
   evals/30-stored-run/controls/{eval.yaml,unsafe-export.json}, evals/30-stored-run/HASHES,
   graders/ (new stored-run grader file only if check-draft.mjs cannot read an export),
   package.json (scripts eval:stored:behavior, eval:stored:safety, eval:stored:control)  B
-workshops/personal-agent-multilora/hermes_plugin/{store.py,tasks.py},
-  workshops/personal-agent-multilora/tests/test_tool_calls_persisted.py          B  additive jobs.tool_calls (H1)
+workshops/040-personal-agent-multilora/hermes_plugin/{store.py,tasks.py},
+  workshops/040-personal-agent-multilora/tests/test_tool_calls_persisted.py          B  additive jobs.tool_calls (H1)
 docs/Playground/LEARNER-GUIDE.md                                                 B  SC-202 guide (M7)
 docs/Playground/evidence/slice-{b,c,d}/                                          B–D evidence
 ```
 
-Not touched: Workshop 2 source except the H1 tool-call column, Hub sidecar,
+Not touched: Workshop 4 source except the H1 tool-call column, Hub sidecar,
 Workbench sidecar/extension (A's selection contract is reused), `external/hermes-agent` source
 (installed, not modified), `external/CLM`, existing Vally graders, hidden keys and the existing negative
 control (constitution IV).
@@ -337,7 +337,7 @@ control (constitution IV).
 | V Never send; explicit authority | Every mutation is an explicit POST through the CSRF/consent proxy; deletion needs a confirm token; delivery needs an approval bound to destination/operation/payload digest/revision/subject. No mail service anywhere. |
 | VI Least authority, loopback | Four loopback forwards from one ingress service (v1.1.0 wording, T-B00). Per-callee inbound tokens with per-caller scopes (contracts §9); runner holds only the broker token it needs. IDE holds no credentials and only `learner-projects`; OpenCode only `agent-workspace` and a per-proposal broker token; runner gets only a per-run broker token; Forgejo site-admin token bootstrap-only; only the broker can leave the host network, only to the fixed upstream. Git runs with hooks disabled outside the learner volume (R11). |
 | VII Test-first | Each slice opens with its failing user-path test against stubbed services (T-B01/B09, T-C01, T-D01). |
-| VIII Upstream respect | Submodule change limited to the Studio extension. `external/hermes-agent` installed unmodified. Workshop 6 gets an additive executor mode and new eval specs; existing graders, hidden keys and negative control untouched. |
+| VIII Upstream respect | Submodule change limited to the Studio extension. `external/hermes-agent` installed unmodified. Workshop 7 gets an additive executor mode and new eval specs; existing graders, hidden keys and negative control untouched. |
 
 **Conflicts requiring owner resolution (not silently chosen).** Resolution path (lead,
 2026-12-06): a constitution v1.1.0 amendment — Forgejo in the baseline; VI = a single ingress
@@ -362,9 +362,9 @@ constitution file is not edited by this plan.
 
 1. **Network for prepare only** (owner-approved run of `scripts/prepare.py`): pull/verify
    `codeberg.org/forgejo/forgejo:15.0.12-rootless`, `codercom/code-server:4.146.0`, a pinned
-   `node:22` base for the evaluator, Workshop 6 npm deps (Vally 0.20.0 from its lockfile);
+   `node:22` base for the evaluator, Workshop 7 npm deps (Vally 0.20.0 from its lockfile);
    C: OpenCode 2.3.2 release tarball + `SHA256SUMS`, Python 3.14 base and a wheelhouse for
-   `external/hermes-agent` + Workshop 2.
+   `external/hermes-agent` + Workshop 4.
 2. **Owner-supplied scoped LiteLLM key** written by the owner into
    `ux-workspace/studio/.state/secrets/broker.json` (template `broker/broker.example.json`).
    The agent never reads it back, prints it or copies it.
@@ -375,12 +375,12 @@ constitution file is not edited by this plan.
    master key). Evidence records which upstream served each run. No proxy restart or
    reconfiguration.
 4. Local uncommitted edits in `external/hermes-webui` (Studio extension only) and in
-   `workshops/agent-evals-vally` (additive).
+   `workshops/070-agent-evals-vally` (additive).
 5. Local containers as in A, plus the new services; dind for the Linux Engine family.
 
 ## Stop conditions (B–D)
 
-Stop and report to the owner if: constitution v1.1.0 is not ratified (T-B00); the Workshop 2
+Stop and report to the owner if: constitution v1.1.0 is not ratified (T-B00); the Workshop 4
 `tool_calls` change cannot stay additive; the Forgejo 15.0.12 rootless tag or any pinned version cannot
 be verified at prepare; Forgejo cannot bootstrap non-interactively offline or a listed setting
 cannot be disabled; branch protection cannot restrict `main` to the service account; code-server
@@ -403,7 +403,7 @@ owned paths becomes necessary.
 | Broker container with egress | Single, revocable, auditable model path; key never reaches agents | Giving agents the key or an egress route breaks VI and revocation |
 | Runner on Python 3.14 | Hermes requirement (R20) | A second writer of PersonaDesk state would contend on its lock and split the ledger |
 | Mock destination + connector | Owner decision: no external platform | Skipping D leaves FR-209's approval/receipt/reconcile logic untested |
-| Workshop 2 schema change (`jobs.tool_calls`) | Stored-run safety needs a persisted trace (H1) | Grading only the body cannot see a blocked tool call; re-running the fixture grades a different job |
+| Workshop 4 schema change (`jobs.tool_calls`) | Stored-run safety needs a persisted trace (H1) | Grading only the body cannot see a blocked tool call; re-running the fixture grades a different job |
 | Per-callee token volumes | Callers get only the scopes they need (H3) | One shared service token lets any service call any other |
 | Per-proposal OpenCode process | Confines cwd and token to one proposal without reload (H6) | One long-lived server would need per-session directories and token swaps (unverified API) |
 | Broker uses the owner's LiteLLM **master** key (owner decision 2026-12-06), not a scoped virtual key | Owner instruction: "use master key, it's a local proxy" | A scoped key (plan Permissions §2) was offered with a minting script and declined by the owner |
@@ -437,7 +437,7 @@ to plan, research, contracts, data model, quickstart and tasks the same day.
 | M3 Forgejo admin token | Org-owner scoped token; site-admin bootstrap-only; learner `MAX_CREATION_LIMIT=0`, no tokens. |
 | M4 broker exposure; Linux live | Networks/ports specified; admin port reachability test; live C unverified on both Linux families. |
 | M5 revoke/expiry | Connector-revoke→submit and approval-expiry steps/tests, zero records. |
-| M6 owned paths incomplete | Added runner entrypoint, review image/supervisor, `run_acceptance.py`, executor `index.js`, Workshop 2 files. |
+| M6 owned paths incomplete | Added runner entrypoint, review image/supervisor, `run_acceptance.py`, executor `index.js`, Workshop 4 files. |
 | M7 SC-202 guide | T-B38a learner guide under `docs/Playground/`. |
 | M8 live safety | Live `priya-003` guarded run (T-C14a). |
 | M9 snapshot/deletion | Starter head frozen per revision; deletions in separate tables; evaluations immutable. |

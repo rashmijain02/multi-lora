@@ -8,7 +8,7 @@ rewrite workshop schemas merely to add playground metadata.
 | Entity | Fields and relationships | Validation/ownership |
 |---|---|---|
 | Workshop | Existing manifest schema/id/order/status/docs/builds_on | Hub validates folder identity, declared docs and known dependencies. No execution authority from `commands`. |
-| Exercise | `exercise_id`, `workshop_id`, starter revision, fixture id/hash, fixed persona/profile/task, action ids, required capabilities, expected result scope | Protected curated registry. A starts with `priya-review`, Workshop 2, `priya-001`, `pd-priya`. Browser never sets profile/path/executable. |
+| Exercise | `exercise_id`, `workshop_id`, starter revision, fixture id/hash, fixed persona/profile/task, action ids, required capabilities, expected result scope | Protected curated registry. A starts with `priya-review`, Workshop 4, `priya-001`, `pd-priya`. Browser never sets profile/path/executable. |
 | Release inventory | source pins, image digests, lock/fixture/policy hashes, notices, supported host matrix | Immutable release asset. Readiness checks against it; no guessed compatibility. |
 | Learner project (B) | generated `project_id`, display name, exercise/starter revision, current revision, created/updated times | Name is display text, not filesystem path. Only packaged starter files are copied; generated IDs map to private volume directories. |
 | Project revision (B) | project id, content hash, relative file manifest, parent revision, timestamp | Immutable snapshot at save. Hash uses canonical path/byte manifest; reject traversal/symlinks, duplicate/ambiguous names and oversized content. UI-only A run uses immutable starter revision. |

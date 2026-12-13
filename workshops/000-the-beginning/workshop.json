@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "000-the-beginning",
+  "order": 1,
+  "label": "Workshop 0",
+  "title": "The Beginning",
+  "summary": "Your first LLM programs: build one chat-based email assistant in eleven short notebooks, first with LangChain (prompts, history, structured output, tools, retrieval), then as LangGraph workflows with branching, an agent loop, memory, and human approval. Runs offline with a built-in fake model; switch to LiteLLM, Ollama, or OpenAI via .env.",
+  "status": "built",
+  "optional": false,
+  "hardware": "CPU-only laptop; no GPU needed. The default fake model runs offline",
+  "builds_on": [],
+  "docs": [
+    {"path": "README.md", "title": "Start here"},
+    {"path": "LOCAL_SETUP.md", "title": "Local setup"},
+    {"path": "CODE_COMPANION.md", "title": "Code companion and glossary"},
+    {"path": "FACILITATOR.md", "title": "Facilitator guide"}
+  ],
+  "readiness": [
+    {"label": "Workshop project", "path": "workshops/000-the-beginning/pyproject.toml"},
+    {"label": "Locked dependencies", "path": "workshops/000-the-beginning/uv.lock"},
+    {"label": "First notebook", "path": "workshops/000-the-beginning/notebooks/01_first_chat_model.ipynb"},
+    {"label": "Python environment", "path": "workshops/000-the-beginning/.venv"},
+    {"label": "Local settings (.env)", "path": "workshops/000-the-beginning/.env"}
+  ],
+  "commands": [
+    {"kind": "setup", "label": "Install the workshop environment", "cwd": "workshops/000-the-beginning", "run": "uv sync --extra dev"},
+    {"kind": "setup", "label": "Create your local settings file", "cwd": "workshops/000-the-beginning", "run": "copy .env.example .env", "note": "On macOS or Linux use: cp .env.example .env. The default is the offline fake model; see Local setup to choose a live backend."},
+    {"kind": "check", "label": "Unit and notebook tests", "cwd": "workshops/000-the-beginning", "run": "uv run pytest -q", "note": "Runs in fake mode and executes every notebook top to bottom."},
+    {"kind": "check", "label": "Lint", "cwd": "workshops/000-the-beginning", "run": "uv run ruff check ."},
+    {"kind": "check", "label": "Environment and model check", "cwd": "workshops/000-the-beginning", "run": "uv run python scripts/check_local.py"},
+    {"kind": "try", "label": "Open the notebooks in JupyterLab", "cwd": "workshops/000-the-beginning", "run": "uv run jupyter lab notebooks", "note": "Start with 01_first_chat_model.ipynb."}
+  ],
+  "prompts": [
+    {"label": "Chains vs graphs", "prompt": "Workshop 0 (workshops/000-the-beginning) builds the same email assistant first as LangChain chains and then as LangGraph graphs. In plain language for a beginner, explain what a graph adds over a chain: state, nodes, edges, conditional edges, and loops."},
+    {"label": "Who runs the tool?", "prompt": "In Workshop 0's tools notebook, the model returns a tool call. Explain step by step, for a Python beginner, what a tool call is, who actually runs the tool, and how the ToolMessage gets back to the model."},
+    {"label": "Why pause for a human?", "prompt": "Workshop 0's email assistant uses a LangGraph interrupt so a human approves each draft and nothing is ever sent. Explain how interrupt, a checkpointer, and thread_id work together, and why this approval step matters."}
+  ],
+  "extensions": []
+}

@@ -70,11 +70,11 @@ only, not shipped). Starter `review-panel` commit `bf1cf75281af9c46a01ad56e5d68b
 | Suite | Result |
 |---|---|
 | Studio pytest (`ux-workspace/studio/tests`) | 487 passed, 3 skipped; ruff clean |
-| Workshop 2 (`workshops/personal-agent-multilora`) | 140 passed, 9 skipped; ruff clean |
-| Workshop 5 (`workshops/persona-portal/tests`) | 57 passed |
+| Workshop 4 (`workshops/040-personal-agent-multilora`) | 140 passed, 9 skipped; ruff clean |
+| Workshop 8 (`workshops/080-persona-portal/tests`) | 57 passed |
 | `ux-workspace/tests` | 33 passed |
 | Hub `hub_sidecar.py --check` | all workshops ok, exit 0 |
-| Workshop 6 `npm test` / `npm run lint:evals` | 36 passed, 0 failed / specs valid |
+| Workshop 7 (`workshops/070-agent-evals-vally`) `npm test` / `npm run lint:evals` | 36 passed, 0 failed / specs valid |
 | WebUI fork: rehearsal lock, extension, sidecar-proxy tests | 896 passed, 7 skipped, 1 failed on the Windows console code page (`UnicodeEncodeError`); passes with `PYTHONUTF8=1` (10 passed) |
 | WebUI fork full suite | stops at an upstream test that needs `os.uname` (not available on Windows); not caused by this change |
 
