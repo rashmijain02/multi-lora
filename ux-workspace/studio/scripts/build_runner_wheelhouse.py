@@ -17,7 +17,7 @@ Default output: ``ux-workspace/studio/.state/wheelhouse/runner-py314`` (git-igno
     that need git+/URL sources skipped").
 ``build-requirements.txt``
     The build backend for the two local packages, hash-pinned: ``setuptools`` at the version
-    Hermes's ``pyproject.toml`` pins (it also satisfies Workshop 2's ``setuptools>=77``) and
+    Hermes's ``pyproject.toml`` pins (it also satisfies Workshop 4's ``setuptools>=77``) and
     ``wheel``. Hermes refuses wheel builds outside Nix, so the image installs it editable from
     its source (``build_editable``), with no build isolation and no index.
 ``*.whl``
@@ -25,8 +25,8 @@ Default output: ``ux-workspace/studio/.state/wheelhouse/runner-py314`` (git-igno
     pinned ``python:3.14.10-slim`` image so the markers resolve for Linux / CPython 3.14.
 ``wheelhouse.json``
     Provenance: base image, Hermes submodule commit and dirty flag, requirement digests, wheel
-    file names with sha256, skipped requirements, and the check that Workshop 2's runtime
-    dependencies (``requests``, ``ruamel.yaml``) are satisfied by Hermes's pins, so Workshop 2
+    file names with sha256, skipped requirements, and the check that Workshop 4's runtime
+    dependencies (``requests``, ``ruamel.yaml``) are satisfied by Hermes's pins, so Workshop 4
     installs with ``--no-deps`` on top of the same environment.
 
 Nothing here reads a secret or writes outside ``--out``.
@@ -47,7 +47,7 @@ from pathlib import Path
 STUDIO = Path(__file__).resolve().parents[1]
 REPO = STUDIO.parents[1]
 HERMES = REPO / "external" / "hermes-agent"
-WORKSHOP2 = REPO / "workshops" / "personal-agent-multilora"
+WORKSHOP2 = REPO / "workshops" / "040-personal-agent-multilora"
 DEFAULT_OUT = STUDIO / ".state" / "wheelhouse" / "runner-py314"
 PY314_BASE = ("python:3.14.10-slim"
               "@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604")
@@ -122,7 +122,7 @@ def satisfies(version: str, spec: str) -> bool:
 
 
 def check_workshop2(wheels: dict[str, str]) -> list[dict[str, object]]:
-    """Workshop 2's runtime dependencies must be met by the downloaded Hermes pins."""
+    """Workshop 4's runtime dependencies must be met by the downloaded Hermes pins."""
     deps = tomllib.loads((WORKSHOP2 / "pyproject.toml").read_text("utf-8"))["project"][
         "dependencies"]
     results = []
@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                                          encoding="utf-8", newline="\n")
     log(f"{len(listing)} wheels in {out}")
     if not all(d["satisfied"] for d in w2):
-        log("Workshop 2 runtime dependencies are NOT satisfied by the Hermes pins: "
+        log("Workshop 4 runtime dependencies are NOT satisfied by the Hermes pins: "
             + json.dumps(w2))
         return 1
     if dirty:

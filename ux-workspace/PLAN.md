@@ -16,7 +16,7 @@ The UX workspace answers those questions in one place: **Hermes WebUI**, through
 
 - it is already the place where you chat with Hermes, so "read about a workshop" and "ask Hermes
   about it" sit side by side;
-- Workshop 5 already proved its extension system, sidecar proxy, and token checks on our fork;
+- Workshop 8 already proved its extension system, sidecar proxy, and token checks on our fork;
 - the fork is a git submodule, so we can change WebUI's own UX system when an extension is not
   enough, and keep those changes reviewable.
 
@@ -32,7 +32,7 @@ A **Workshops** button opens the **Workshop Hub**, a full-height panel over WebU
 | **Run** tab | The setup, check, and try-it commands from the workshop's README, each with its working directory and a Copy button. Phase 1 never runs them for you (see [§6](#6-security-posture)). |
 | **Ask Hermes** tab | Ready-made prompts. One click puts the prompt in WebUI's chat box and closes the hub; you decide whether to send it. |
 
-Workshop-specific UIs, such as the Workshop 5 Workbench, stay their own extensions and load in
+Workshop-specific UIs, such as the Workshop 8 Workbench, stay their own extensions and load in
 the same WebUI.
 
 ## 3. Architecture
@@ -41,7 +41,7 @@ the same WebUI.
 Browser ── Hermes WebUI (fork, branch multilora-ux) ─────────────────────────────┐
    │        • injects extensions listed in extensions/multilora-manifest.json      │
    │        • workshop-hub/hub.js  → Workshop Hub panel                            │
-   │        • personadesk/*        → Workshop 5 Workbench (optional)               │
+   │        • personadesk/*        → Workshop 8 Workbench (optional)               │
    │        • replyops/*           → ReplyOps panels (optional, port 8767)         │
    │                                                                              │
    │  fetch api/extensions/workshop-hub/sidecar/v1/...   (same origin, cookie)    │
@@ -60,7 +60,7 @@ Three pieces, each with one job:
 1. **Workshop manifests** (`workshops/<dir>/workshop.json`). Each workshop describes itself. The
    hub has no hard-coded list, so a new workshop appears when its manifest is valid.
 2. **Hub sidecar** (`ux-workspace/hub/hub_sidecar.py`). WebUI extensions cannot add backend
-   routes (Workshop 5 [GAP-2](../docs/persona-portal/GAPS.md)), so a small loopback
+   routes (Workshop 8 [GAP-2](../docs/080-persona-portal/GAPS.md)), so a small loopback
    service reads the manifests and the declared docs and serves them as JSON.
 3. **Workshop Hub extension** (`external/hermes-webui/extensions/workshop-hub/`). Plain
    JavaScript and CSS, injected by WebUI. It builds the panel with DOM APIs and only uses
@@ -76,17 +76,17 @@ Every workshop folder that wants to appear in the hub adds one file:
 ```json
 {
   "schema": 1,
-  "id": "persona-portal",
+  "id": "080-persona-portal",
   "order": 7,
-  "label": "Workshop 5",
+  "label": "Workshop 8",
   "title": "PersonaDesk Portal",
   "summary": "One or two sentences.",
   "status": "partial",
   "optional": true,
   "hardware": "CPU is enough for what is built so far",
-  "builds_on": ["personal-agent-multilora"],
+  "builds_on": ["040-personal-agent-multilora"],
   "docs": [{"path": "README.md", "title": "Start here"}],
-  "readiness": [{"label": "Layouts", "path": "workshops/persona-portal/ux/catalog.json"}],
+  "readiness": [{"label": "Layouts", "path": "workshops/080-persona-portal/ux/catalog.json"}],
   "commands": [
     {"kind": "check", "label": "Unit tests", "cwd": ".", "run": "uv run pytest -q"}
   ],
@@ -119,14 +119,14 @@ them.
 
 - The submodule [`external/hermes-webui`](../external/hermes-webui) tracks branch
   **`multilora-ux`** on [rashmijain02/hermes-webui](https://github.com/rashmijain02/hermes-webui).
-  It starts from `personadesk-portal` (Workshop 5), so both extensions live on one branch.
+  It starts from `personadesk-portal` (Workshop 8), so both extensions live on one branch.
 - **Extensions first.** New UX goes in `extensions/<id>/`. A change to WebUI core (`api/`,
   `static/`) is allowed only when an extension cannot do the job. It must be its own commit,
   prefixed `core:`, written so it could go upstream as a pull request, and recorded in
   [`docs/GAPS.md`](docs/GAPS.md).
 - `extensions/multilora-manifest.json` is the one manual manifest WebUI reads. It must use the
   `extensions` array form, because a top-level object silently drops sidecars and settings
-  (Workshop 5 GAP-3).
+  (Workshop 8 GAP-3).
 - Sync upstream regularly: merge upstream `master` into `multilora-ux`, rerun the smoke test, and
   bump the submodule pointer in this repository in the same pull request.
 
@@ -168,9 +168,9 @@ external/hermes-webui/extensions/  (fork, branch multilora-ux)
 
 | Phase | Goal | Done when |
 |---|---|---|
-| 0. Facts | Know what WebUI extensions can do. | Done in Workshop 5 ([VERIFY.md](../docs/persona-portal/VERIFY.md)). |
+| 0. Facts | Know what WebUI extensions can do. | Done in Workshop 8 ([VERIFY.md](../docs/080-persona-portal/VERIFY.md)). |
 | 1. Read-only hub | Manifests for all six workshops, hub sidecar, hub extension, launcher. | Unit tests pass; every real manifest validates; the smoke test passes against real WebUI (login, consent, list, detail, doc, doc allowlist, token checks, script served). |
-| 2. Run checks from the UI | A "Run" button for `check` commands only, with live logs. | A design note covers: a fixed allowlist read from manifests at sidecar start (never from the request), WebUI's CSRF token for POST (Workshop 5 GAP-5), one run at a time, a timeout, and no shell. Then tests and the smoke test cover it. |
+| 2. Run checks from the UI | A "Run" button for `check` commands only, with live logs. | A design note covers: a fixed allowlist read from manifests at sidecar start (never from the request), WebUI's CSRF token for POST (Workshop 8 GAP-5), one run at a time, a timeout, and no shell. Then tests and the smoke test cover it. |
 | 3. Workshop panels | Rich views per workshop: embed the Workbench, show Vally results, chart AutoResearch runs and router parity rounds. | Each panel reads only declared result files and reports only measured numbers. |
 | 4. Personalisation | Per-workshop accent and a learner progress tracker stored in extension storage. | Works on mobile width; progress survives a reload. |
 | 5. Upstream | Offer generic fixes back to hermes-webui. | Each `core:` commit has an upstream PR or a written reason why not. |
@@ -188,10 +188,10 @@ external/hermes-webui/extensions/  (fork, branch multilora-ux)
 
 - **Chat needs a Hermes Agent install.** The hub works without one, but the Ask Hermes tab only
   fills the chat box; sending needs an Agent that WebUI can find (see the fork's README,
-  "Hermes agent dir"). Workshop 2's user guide covers installing Hermes.
+  "Hermes agent dir"). Workshop 4's user guide covers installing Hermes.
 - **One manual manifest.** WebUI reads one `HERMES_WEBUI_EXTENSION_MANIFEST`, so every extension
   this repository uses must be listed in `multilora-manifest.json`.
-- **Gallery installs** still write into the extension directory (Workshop 5 GAP-1). Do not
+- **Gallery installs** still write into the extension directory (Workshop 8 GAP-1). Do not
   install gallery extensions into the workspace.
 - **Doc links.** Links to a workshop's declared docs open in the hub; other relative links are
   shown as plain text, not followed (see [GAPS.md](docs/GAPS.md) UX-2).

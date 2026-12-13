@@ -24,7 +24,7 @@ actions:
       paths and must retain their platform-required syntax.
       Do not persist notebook execution outputs containing machine-specific paths or private data.
 examples:
-  - input: "Set-Location workshops\\email-multilora"
+  - input: "Set-Location workshops\\010-email-multilora"
     output: "Valid when the command starts at the repository root."
   - input: "Path(__file__).resolve().parents[1] / 'infra' / 'main.bicep'"
     output: "Valid runtime discovery; subprocess arguments should be relative to their explicit cwd."

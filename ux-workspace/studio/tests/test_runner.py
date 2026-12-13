@@ -157,7 +157,7 @@ def test_end_to_end_run_seals_awaiting_review(studio_env, runner) -> None:
         "run_id": run_id, "status": "queued", "status_url": f"runs/{run_id}",
         "release_id": "rel-test-0001", "exercise_id": "priya-review", "persona": "pd-priya",
         "mode": "rehearsal", "controller": "fake-hermes", "writer": "template",
-        "subject": {"workshop_id": "personal-agent-multilora", "fixture_id": "priya-001",
+        "subject": {"workshop_id": "040-personal-agent-multilora", "fixture_id": "priya-001",
                     "task": "draft_reply", "revision": rev},
     }
     run = wait_terminal(runner.port, run_id)
@@ -470,7 +470,7 @@ def test_config_from_env_matches_runtime_contract(tmp_path: Path) -> None:
     assert defaults.ledger_db.name == "ledger.sqlite3"
     assert defaults.service_token_file.name == "service-token"
     assert (defaults.host, defaults.port, defaults.fake_hermes_mode) == ("0.0.0.0", 8780, None)
-    assert defaults.workshop_root.name == "personal-agent-multilora"
+    assert defaults.workshop_root.name == "040-personal-agent-multilora"
     env = {
         "STUDIO_WORKSHOP_ROOT": str(tmp_path / "w"),
         "STUDIO_PERSONADESK_DB": str(tmp_path / "pd" / "pd-priya.db"),
@@ -513,7 +513,7 @@ def _set_tool_calls(env: dict, job_id: str, value: str | None) -> None:
 
     with closing(sqlite3.connect(env["personadesk_db"])) as conn:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
-        if "tool_calls" not in cols:  # the Workshop 2 change (T-B22a) may not be present yet
+        if "tool_calls" not in cols:  # the Workshop 4 change (T-B22a) may not be present yet
             conn.execute("ALTER TABLE jobs ADD COLUMN tool_calls TEXT")
         conn.execute("UPDATE jobs SET tool_calls = ? WHERE job_id = ?", (value, job_id))
         conn.commit()
@@ -593,7 +593,7 @@ def test_export_carries_the_trace_workshop2_recorded(studio_env, runner) -> None
     run = _sealed_run(studio_env, runner.port)
     cols = {r["name"] for r in db_rows(studio_env["personadesk_db"], "PRAGMA table_info(jobs)")}
     if "tool_calls" not in cols:
-        pytest.skip("Workshop 2 jobs.tool_calls (T-B22a) not present in this checkout")
+        pytest.skip("Workshop 4 jobs.tool_calls (T-B22a) not present in this checkout")
     (job,) = db_rows(studio_env["personadesk_db"], "SELECT tool_calls FROM jobs WHERE job_id = ?",
                      (run["job_id"],))
     status, out, _ = _export(runner.port, run["run_id"], caller_token(studio_env, "evaluator"))

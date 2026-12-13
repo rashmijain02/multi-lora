@@ -16,7 +16,7 @@ is local afterwards and the stack runs offline):
      Forgejo 15.0.12 rootless, code-server 4.146.0 and Node 22 (evaluator runtime + npm).
   2. Fill the wheelhouse ``ux-workspace/studio/.state/wheelhouse`` (git-ignored) by running
      ``pip download`` inside the pinned Python base image, so markers resolve for Linux:
-       runner/      wheels of ``uv export --frozen`` of Workshop 2's ``uv.lock`` (hashes kept)
+       runner/      wheels of ``uv export --frozen`` of Workshop 4's ``uv.lock`` (hashes kept)
                     + a pinned setuptools for the local package build
        webui/       hermes-webui ``requirements.txt`` resolved once into a hash lock
                     (``requirements.lock.txt``; reused on later runs unless ``--relock-webui``)
@@ -24,13 +24,13 @@ is local afterwards and the stack runs offline):
   3. Stage the review, runner and evaluator build contexts under ``.state/build`` from an
      explicit allowlist (no ``.env*``, ``.venv``, ``artifacts``, notebooks, ``node_modules``,
      real mail or personal configuration; the runner gets the fixed ``images/operators.json``;
-     the evaluator gets only the Workshop 6 files its checks use, see ``W6_FILES``).
+     the evaluator gets only the Workshop 7 files its checks use, see ``W6_FILES``).
   4. ``docker compose build`` runner, review, ingress, acceptance (no package index: every
      Python install is ``--no-index`` from the wheelhouse) and the slice-B images projects
-     (git from the base distribution), ide, preview and evaluator (Workshop 6 ``npm ci`` from
+     (git from the base distribution), ide, preview and evaluator (Workshop 7 ``npm ci`` from
      its lockfile, no install scripts).
   5. Inside the built images: compute ``starter_revision`` with
-     ``registry.compute_starter_revision`` over the packaged Workshop 2 copy (bytes as shipped),
+     ``registry.compute_starter_revision`` over the packaged Workshop 4 copy (bytes as shipped),
      and run the Hub ``--check``.
   2b. Fetch the browser assets WebUI core would load from cdn.jsdelivr.net (xterm, addons,
      prismjs, pdfjs-dist, mermaid) from the npm registry into ``.state/vendor/npm`` and verify
@@ -38,7 +38,7 @@ is local afterwards and the stack runs offline):
      (images/vendor_webui_assets.py) so the offline stack never needs a CDN.
   5b. Slice B, inside the built images: the deterministic ``review-panel`` starter commit and
      tree hash (projects image), the git version (projects), node/npm/Vally versions and the
-     hash-locked Workshop 6 files (evaluator).
+     hash-locked Workshop 7 files (evaluator).
   6. Write the release inventory ``ux-workspace/studio/.state/release/inventory.json``:
      release id, starter revisions, image ids/sizes, base-image digests, source revisions
      (repository HEAD, submodule SHAs, dirty flags), lock and wheel hashes, staged-context
@@ -100,7 +100,7 @@ IMAGES = {
     "evaluator": "aetherworks-studio/evaluator:slice-b",
 }
 SLICES = ("b",)
-SETUPTOOLS = "setuptools==80.9.0"  # build backend for the local Workshop 2 package only
+SETUPTOOLS = "setuptools==80.9.0"  # build backend for the local Workshop 4 package only
 
 VENDOR = STATE / "vendor" / "npm"
 # Browser assets Hermes WebUI core loads from cdn.jsdelivr.net (static/index.html, boot.js, ui.js).
@@ -115,9 +115,9 @@ NPM_ASSETS = (  # (package, version, subpaths extracted to static/vendor/npm/<pk
 )
 NPM_REGISTRY = "https://registry.npmjs.org/"
 
-WORKSHOP2 = REPO / "workshops" / "personal-agent-multilora"
-WORKSHOP6 = REPO / "workshops" / "agent-evals-vally"
-# Workshop 6 files the evaluator image needs (contracts §12): npm manifest + lockfile, the Vally
+WORKSHOP2 = REPO / "workshops" / "040-personal-agent-multilora"
+WORKSHOP6 = REPO / "workshops" / "070-agent-evals-vally"
+# Workshop 7 files the evaluator image needs (contracts §12): npm manifest + lockfile, the Vally
 # wrapper, eval specs (incl. the hash-locked 30-stored-run), the grader, the hidden key used by
 # the stored-run and negative-control checks, and the executor package.
 W6_FILES = ("package.json", "package-lock.json", "scripts/vally.mjs", "graders/check-draft.mjs",
@@ -134,7 +134,7 @@ EXCLUDED_DIRS = {".git", ".github", ".venv", "venv", "node_modules", "__pycache_
 EXCLUDED_FILES = (".env*", "*.pyc", "*.pyo", "*.ipynb", ".git", "*.egg-info", ".DS_Store")
 WEBUI_TOP_EXCLUDES = {"tests", "docs", "nix"}
 
-PERSONAL_FILES = ("config/operators.json",)  # Workshop 2 personal config, replaced by a fixed file
+PERSONAL_FILES = ("config/operators.json",)  # Workshop 4 personal config, replaced by a fixed file
 
 
 def log(msg: str) -> None:
@@ -272,14 +272,14 @@ def clean_wheels(directory: Path) -> None:
 
 
 def fill_wheelhouse(relock_webui: bool) -> None:
-    # runner: Workshop 2 runtime dependencies exactly as locked in uv.lock (hashes included).
+    # runner: Workshop 4 runtime dependencies exactly as locked in uv.lock (hashes included).
     runner = WHEELS / "runner"
     clean_wheels(runner)
     export = run(["uv", "export", "--frozen", "--offline", "--no-dev", "--no-emit-project",
                   "--no-header", "--format", "requirements.txt"], cwd=WORKSHOP2,
                  capture=True).stdout
     (runner / "requirements.txt").write_text(export, encoding="utf-8", newline="\n")
-    log("downloading Workshop 2 wheels (uv.lock export, --require-hashes)")
+    log("downloading Workshop 4 wheels (uv.lock export, --require-hashes)")
     pip_download(runner, runner / "requirements.txt", ["--require-hashes"])
     tools = WHEELS / ".build-tools"
     clean_wheels(tools)
@@ -427,10 +427,10 @@ def stage_review() -> Path:
         copy_file(REPO / "workshops" / wid / "workshop.json", ctx, f"workshops/{wid}/workshop.json")
         for doc in data.get("docs", []):
             copy_file(REPO / "docs" / wid / doc["path"], ctx, f"docs/{wid}/{doc['path']}")
-    portal = REPO / "workshops" / "persona-portal"
+    portal = REPO / "workshops" / "080-persona-portal"
     copy_file(portal / "sidecar" / "personadesk_sidecar.py", ctx,
-              "workshops/persona-portal/sidecar/personadesk_sidecar.py")
-    copy_tree(portal / "ux", ctx, "workshops/persona-portal/ux")
+              "workshops/080-persona-portal/sidecar/personadesk_sidecar.py")
+    copy_tree(portal / "ux", ctx, "workshops/080-persona-portal/ux")
     (ctx / "NOTICE.txt").write_text(NOTICE.format(image="review", webui_note=""),
                                     encoding="utf-8", newline="\n")
     return ctx
@@ -448,16 +448,16 @@ def stage_evaluator() -> Path:
         copy_file(name, ctx, f"ux-workspace/studio/evaluator/{name.name}")
     for name in ("healthcheck.py", "sqlite_holder.py"):
         copy_file(STUDIO / "images" / name, ctx, f"ux-workspace/studio/images/{name}")
-    base = "workshops/agent-evals-vally"
+    base = "workshops/070-agent-evals-vally"
     for name in W6_FILES:
         copy_file(WORKSHOP6 / name, ctx, f"{base}/{name}")
     for tree in W6_TREES:
         copy_tree(WORKSHOP6 / tree, ctx, f"{base}/{tree}")
     (ctx / "NOTICE.txt").write_text(
         "AetherWorks Studio, slice B (evaluator image)\n\n"
-        "- Workshop 6 (workshops/agent-evals-vally) eval specs, grader, hidden key and executor;\n"
+        "- Workshop 7 (workshops/070-agent-evals-vally) eval specs, grader, hidden key and executor;\n"
         "  no license file exists in the repository; local, offline learner use only.\n"
-        "- npm packages from workshops/agent-evals-vally/package-lock.json (Vally 0.20.0 and\n"
+        "- npm packages from workshops/070-agent-evals-vally/package-lock.json (Vally 0.20.0 and\n"
         "  dependencies): each package's license is in node_modules/<name>/ inside the image.\n"
         "- Node.js (node:22 official image): MIT, see /usr/local/lib/node_modules/npm and\n"
         "  https://nodejs.org/ (license text ships with npm).\n",
@@ -467,7 +467,7 @@ def stage_evaluator() -> Path:
 
 def stage_runner() -> Path:
     ctx = BUILD / "runner"
-    base = "workshops/personal-agent-multilora"
+    base = "workshops/040-personal-agent-multilora"
     for name in ("pyproject.toml", "uv.lock", "workshop.json", "config/persona_permissions.json",
                  "scripts/fake_hermes.py"):
         copy_file(WORKSHOP2 / name, ctx, f"{base}/{name}")
@@ -510,7 +510,7 @@ import json, sys
 sys.path.insert(0, '/opt/studio/ux-workspace/studio/control')
 from pathlib import Path
 from registry import load_registry, compute_starter_revision, starter_manifest
-root = Path('/opt/studio/workshops/personal-agent-multilora')
+root = Path('/opt/studio/workshops/040-personal-agent-multilora')
 reg = load_registry(inventory_path=None)
 out = {}
 for ex in reg.exercises.values():
@@ -549,7 +549,7 @@ import json, subprocess, sys
 sys.path.insert(0, '/opt/studio/ux-workspace/studio/evaluator')
 from pathlib import Path
 import stored_run as SR
-w6 = Path('/opt/studio/workshops/agent-evals-vally')
+w6 = Path('/opt/studio/workshops/070-agent-evals-vally')
 def out(*argv):
     return subprocess.run(argv, capture_output=True, text=True, check=True, cwd=w6).stdout.strip()
 locked = {}
@@ -609,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
     if not shutil.which("docker"):
         raise SystemExit("prepare: docker not found on PATH")
     if not shutil.which("uv"):
-        raise SystemExit("prepare: uv not found on PATH (needed to export Workshop 2's uv.lock)")
+        raise SystemExit("prepare: uv not found on PATH (needed to export Workshop 4's uv.lock)")
 
     host = docker_ok()
     log(f"Docker {host['server']} ({host['os']}/{host['arch']}), Compose {host['compose']}")
@@ -631,7 +631,7 @@ def main(argv: list[str] | None = None) -> int:
     log("staged contexts: " + ", ".join(f"{k} {v['files']} files" for k, v in contexts.items()))
 
     log("building images (docker compose build; wheels from the local wheelhouse only; "
-        "Workshop 6 npm deps from its lockfile)")
+        "Workshop 7 npm deps from its lockfile)")
     compose("--profile", "acceptance", "build", "runner", "review", "ingress", "acceptance",
             "projects", "ide", "preview", "evaluator")
 
@@ -640,7 +640,7 @@ def main(argv: list[str] | None = None) -> int:
     evaluator = json.loads(in_image(IMAGES["evaluator"], "python", "-I", "-c",
                                     EVALUATOR_CODE).splitlines()[-1])
     if evaluator["hash_mismatch"]:
-        raise SystemExit("prepare: hash-locked Workshop 6 files differ inside the evaluator "
+        raise SystemExit("prepare: hash-locked Workshop 7 files differ inside the evaluator "
                          f"image: {evaluator['hash_mismatch']}")
     if (evaluator["vally"], evaluator["vally_cli"]) != ("0.20.0", "0.20.0"):
         raise SystemExit(f"prepare: Vally must be 0.20.0, found {evaluator['vally']}")

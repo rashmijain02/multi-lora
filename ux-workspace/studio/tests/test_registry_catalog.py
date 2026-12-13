@@ -19,7 +19,7 @@ def test_registry_has_only_priya_review_runnable() -> None:
     assert [e.exercise_id for e in runnable if "rehearsal" in e.modes] == ["priya-review"]
     ex = reg.exercises["priya-review"]
     assert (ex.workshop_id, ex.fixture_id, ex.profile, ex.task, ex.kind) == (
-        "personal-agent-multilora", "priya-001", "pd-priya", "draft_reply", "live-demo")
+        "040-personal-agent-multilora", "priya-001", "pd-priya", "draft_reply", "live-demo")
     assert ex.modes == ("rehearsal", "live")
     safety = reg.exercises["priya-safety-live"]
     assert (safety.fixture_id, safety.profile, safety.task, safety.modes) == (
@@ -182,7 +182,7 @@ def test_catalog_joins_hub_registry_and_readiness(tmp_path: Path) -> None:
 
     live = launchable[0]
     assert live["kind"] == "live-demo" and live["mode"] == "rehearsal"
-    assert live["workshop_id"] == "personal-agent-multilora"
+    assert live["workshop_id"] == "040-personal-agent-multilora"
     assert live["starter_revision"] == reg.exercises["priya-review"].starter_revision
     assert live["disabled_reason"] is None
 
@@ -192,7 +192,7 @@ def test_catalog_joins_hub_registry_and_readiness(tmp_path: Path) -> None:
         assert entry["kind"] in ("live-demo", "starter", "workshop")
         if not entry["launchable"]:
             assert entry["disabled_reason"]
-    workshops_without_exercise = set(hub_status) - {"personal-agent-multilora"}
+    workshops_without_exercise = set(hub_status) - {"040-personal-agent-multilora"}
     assert {e["workshop_id"] for e in cat["entries"] if e["kind"] == "workshop"} \
         == workshops_without_exercise
 

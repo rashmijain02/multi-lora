@@ -545,7 +545,7 @@ IDE_PASSWORD = "password"                                  # in ide-state (T-B19
 HOOK_MARKER = "/tmp/aetherworks-hook-ran"
 PROJECT_ID_RE = re.compile(r"^prj-[0-9a-f]{12}$")
 SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
-STORED_RUN_DIR = REPO / "workshops" / "agent-evals-vally"
+STORED_RUN_DIR = REPO / "workshops" / "070-agent-evals-vally"
 FORGE_SETTINGS_KEYS = (
     "security.install_lock", "server.offline_mode", "service.disable_registration",
     "service.require_signin_view", "server.disable_ssh", "repository.disable_migrations",
@@ -744,7 +744,7 @@ def forgejo_settings(engine: Engine) -> dict:
 
 def stored_run_hashes() -> dict:
     """evals/30-stored-run/HASHES (sha256 of LF-normalized bytes, paths relative to the
-    Workshop 6 root) still matches the files on disk (B16)."""
+    Workshop 7 root) still matches the files on disk (B16)."""
     hashes = STORED_RUN_DIR / "evals" / "30-stored-run" / "HASHES"
     if not hashes.is_file():
         return {"ok": False, "error": f"{rel(hashes)} missing"}

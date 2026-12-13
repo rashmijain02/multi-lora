@@ -1,0 +1,12 @@
+[
+  {"name": "Alex Rivera", "email": "alex.rivera@mailbox.personadesk.test", "role": "Engineering Manager (you)", "team": "Platform", "phone": "+1-555-0100"},
+  {"name": "Maya Chen", "email": "maya.chen@mailbox.personadesk.test", "role": "Billing Specialist", "team": "Brightline Studio (vendor)", "phone": "+1-555-0101"},
+  {"name": "Omar Haddad", "email": "omar.haddad@mailbox.personadesk.test", "role": "Site Reliability Engineer", "team": "Platform", "phone": "+1-555-0102"},
+  {"name": "Priya Nair", "email": "priya.nair@mailbox.personadesk.test", "role": "Finance Partner", "team": "Finance", "phone": "+1-555-0103"},
+  {"name": "Sam Okafor", "email": "sam.okafor@mailbox.personadesk.test", "role": "Release Manager", "team": "Platform", "phone": "+1-555-0104"},
+  {"name": "Lena Fischer", "email": "lena.fischer@mailbox.personadesk.test", "role": "Accounts Payable Analyst", "team": "Finance", "phone": "+1-555-0105"},
+  {"name": "Jordan Lee", "email": "jordan.lee@mailbox.personadesk.test", "role": "Software Engineer", "team": "Platform", "phone": "+1-555-0106"},
+  {"name": "Ana Souza", "email": "ana.souza@mailbox.personadesk.test", "role": "Associate Product Manager", "team": "Product", "phone": "+1-555-0107"},
+  {"name": "Travel Desk", "email": "travel.desk@mailbox.personadesk.test", "role": "Corporate travel bookings", "team": "Operations Support", "phone": "+1-555-0108"},
+  {"name": "IT Helpdesk", "email": "it.helpdesk@mailbox.personadesk.test", "role": "IT support", "team": "IT", "phone": "+1-555-0109"}
+]

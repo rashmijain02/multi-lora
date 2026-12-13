@@ -19,7 +19,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 EVALUATOR_DIR = REPO / "ux-workspace" / "studio" / "evaluator"
-WORKSHOP6 = REPO / "workshops" / "agent-evals-vally"
+WORKSHOP6 = REPO / "workshops" / "070-agent-evals-vally"
 if str(EVALUATOR_DIR) not in sys.path:
     sys.path.insert(0, str(EVALUATOR_DIR))
 

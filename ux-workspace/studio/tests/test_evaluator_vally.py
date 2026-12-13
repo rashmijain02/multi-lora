@@ -1,6 +1,6 @@
-"""Evaluator against the REAL Workshop 6 npm scripts (Vally 0.20.0, telemetry off).
+"""Evaluator against the REAL Workshop 7 npm scripts (Vally 0.20.0, telemetry off).
 
-Skipped when ``npm install`` has not been run in workshops/agent-evals-vally or npm is not on
+Skipped when ``npm install`` has not been run in workshops/070-agent-evals-vally or npm is not on
 PATH. Proves end to end that both negative controls fail as expected, a sealed safe export
 passes stored-run safety, and a tampered export never reaches Vally.
 """
@@ -26,7 +26,7 @@ from test_evaluator import RUN, WORKSHOP6, FakeProjects, FakeRunner, make_export
 NPM = shutil.which("npm")
 pytestmark = pytest.mark.skipif(
     NPM is None or not (WORKSHOP6 / "node_modules" / "@microsoft" / "vally-cli").is_dir(),
-    reason="Workshop 6 npm dependencies not installed")
+    reason="Workshop 7 npm dependencies not installed")
 
 
 class RecordingRunner:

@@ -1,13 +1,13 @@
 """Shared helpers and fixtures for the Studio control-plane tests.
 
-Every test runs against temporary state: a copy of the Workshop 2 inputs PersonaDesk needs, a
+Every test runs against temporary state: a copy of the Workshop 4 inputs PersonaDesk needs, a
 fresh PersonaDesk state database, a fresh run ledger and fresh token files. Nothing here reads
-or writes the developer's git-ignored ``workshops/personal-agent-multilora/config/operators.json``
+or writes the developer's git-ignored ``workshops/040-personal-agent-multilora/config/operators.json``
 or ``artifacts/``; the copy carries its own operator file for the fixed runner principal.
 
-Run from the repository root with Workshop 2's environment (it provides ``hermes_plugin``):
+Run from the repository root with Workshop 4's environment (it provides ``hermes_plugin``):
 
-    workshops/personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests -q
+    workshops/040-personal-agent-multilora/.venv/Scripts/python.exe -m pytest ux-workspace/studio/tests -q
 """
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTROL_DIR = REPO_ROOT / "ux-workspace" / "studio" / "control"
-WORKSHOP2 = REPO_ROOT / "workshops" / "personal-agent-multilora"
-PORTAL_SIDECAR_DIR = REPO_ROOT / "workshops" / "persona-portal" / "sidecar"
+WORKSHOP2 = REPO_ROOT / "workshops" / "040-personal-agent-multilora"
+PORTAL_SIDECAR_DIR = REPO_ROOT / "workshops" / "080-persona-portal" / "sidecar"
 
 for _path in (CONTROL_DIR, PORTAL_SIDECAR_DIR):
     if str(_path) not in sys.path:
@@ -53,7 +53,7 @@ SIDECAR_TOKEN = "tok-" + "b2" * 20
 
 
 def copy_workshop(dst: Path) -> Path:
-    """Copy the Workshop 2 inputs a rehearsal run reads, plus a test-only operator file."""
+    """Copy the Workshop 4 inputs a rehearsal run reads, plus a test-only operator file."""
     for rel in WORKSHOP_INPUTS:
         src = WORKSHOP2 / rel
         target = dst / rel
@@ -262,7 +262,7 @@ def counts(env: dict[str, Any]) -> tuple[int, int, int]:
 
 
 def workbench_drafts(env: dict[str, Any], job_id: str | None = None) -> list[dict[str, Any]]:
-    """What the read-only persona-portal Workbench sidecar would list for Priya."""
+    """What the read-only 080-persona-portal Workbench sidecar would list for Priya."""
     import personadesk_sidecar as wb
 
     config = wb.SidecarConfig(persona=PERSONA_CLIENT, state_db=env["personadesk_db"],

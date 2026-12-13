@@ -32,7 +32,7 @@ live-integration result: every run used the deterministic fake worker and the te
 | `ux-workspace/studio/acceptance/` | new: 19-step user-path test, host harness, selector contract |
 | `ux-workspace/studio/images/`, `compose.yaml`, `scripts/`, `.dockerignore` | new: images, supervisor, prepare/preflight/show_login |
 | `ux-workspace/.gitignore` | `.ruff_cache/` added |
-| `workshops/persona-portal/sidecar/personadesk_sidecar.py` + tests | `/v1/drafts?job_id=` |
+| `workshops/080-persona-portal/sidecar/personadesk_sidecar.py` + tests | `/v1/drafts?job_id=` |
 | `external/hermes-webui` (submodule, uncommitted) | rehearsal lock (`api/rehearsal_lock.py`, 14-line guard in `api/routes.py`/`server.py`, tests); new `extensions/aetherworks-studio/`; Workbench job selection in `extensions/personadesk/`; manifest entry |
 
 Workshop 2, the Hub sidecar, Vally, `external/hermes-agent` and `external/CLM` are unchanged.

@@ -8,7 +8,7 @@ approval, receipt) are deferred and must not be faked with placeholders.
 
 | Entity | Fields | Rules |
 |---|---|---|
-| Exercise (registry, read-only file) | `exercise_id`, `workshop_id`, `title`, `kind` (`live-demo`/`starter`), `fixture_id`, `profile`, `task`, `starter_revision`, `runnable` | Only `priya-review` → `personal-agent-multilora`, `priya-001`, `pd-priya`, `draft_reply` is runnable. `starter_revision` per contracts §1. |
+| Exercise (registry, read-only file) | `exercise_id`, `workshop_id`, `title`, `kind` (`live-demo`/`starter`), `fixture_id`, `profile`, `task`, `starter_revision`, `runnable` | Only `priya-review` → `040-personal-agent-multilora`, `priya-001`, `pd-priya`, `draft_reply` is runnable. `starter_revision` per contracts §1. |
 | Fixture generation | `exercise_id`, `generation`, `created_at` | `generation` integer ≥ 1, starts at 1. A never changes it (reset is B). |
 | Run | see below | Persist before invoking PersonaDesk; persist `job_id` before execution. |
 
@@ -82,7 +82,7 @@ contracts §9.
 | Association (H7) | `project_id`/`project_revision` on a run is context only; it never makes a run verdict evidence about the revision. |
 | Run status | Adds `error_code` values `stopped_by_learner`, `provider_error`, `authorization_revoked`. |
 
-## Workshop 2 additive change (H1)
+## Workshop 4 additive change (H1)
 
 `jobs.tool_calls` TEXT NULL: JSON array of sanitized tool names (`^[a-z_][a-z0-9_]{0,63}$`, no
 arguments), written once when the worker's stream is parsed (`StreamOutcome.tool_calls`,

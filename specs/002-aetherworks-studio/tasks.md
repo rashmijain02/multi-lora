@@ -17,7 +17,7 @@ delegated worker; the lead reviews every W task's diff before it counts as done.
 - [x] T-A02 [P] [US1] W Failing contract tests: control API §1 (all status codes), runner §2–3,
   startup recovery §3, ledger state machine and every data-model Run constraint — `ux-workspace/studio/tests/test_contract_control.py`, `test_runner.py`, `test_ledger.py`
 - [x] T-A03 [P] [US1] W Failing tests: `/v1/drafts?job_id=` (found; unknown, cross-persona and
-  non-awaiting → 404; no param unchanged) — `workshops/persona-portal/tests/test_sidecar.py`
+  non-awaiting → 404; no param unchanged) — `workshops/080-persona-portal/tests/test_sidecar.py`
 - [x] T-A04 [P] [US1] W Failing WebUI tests for the rehearsal lock: enumerate every
   POST/PUT/PATCH/DELETE path in `handle_post/put/patch/delete` and assert 403 except the
   allowlist; assert the sensitive-read denylist returns 403; UI GETs, login, consent and proxy are
@@ -37,7 +37,7 @@ delegated worker; the lead reviews every W task's diff before it counts as done.
   recomputed from the DB row; otherwise `failed` with a sanitized code — `ux-workspace/studio/control/runner_service.py`
 - [x] T-A14 [US1] Runner HTTP service: service-token check, strict schema, stale-revision 409, 503
   when unavailable — `ux-workspace/studio/control/runner_service.py`
-- [x] T-A15 [US1] W Control sidecar: token-v1 check (persona-portal pattern), path and method
+- [x] T-A15 [US1] W Control sidecar: token-v1 check (080-persona-portal pattern), path and method
   allowlist, forwarding with the service token, size and time limits, runs as UID `studio-ctl` — `ux-workspace/studio/control/control_sidecar.py`
 - [x] T-A16 [US1] Startup recovery per contract §3: stale lock removal, ledger → `interrupted`,
   native job → `failed` via `Store.transition`; never `reconcile` [001-A4] — `ux-workspace/studio/control/runner_service.py`
@@ -51,7 +51,7 @@ delegated worker; the lead reviews every W task's diff before it counts as done.
 - [x] T-A21 [P] [US1] W Catalog: Hub manifests joined with the registry and readiness; `kind`,
   filters and KPI derivation per contract §1 — `ux-workspace/studio/control/catalog.py`
 - [x] T-A22 [US1] Expose catalog, readiness and runs through the control sidecar — `ux-workspace/studio/control/control_sidecar.py`
-- [x] T-A23 [P] [US1] W `/v1/drafts?job_id=` filter — `workshops/persona-portal/sidecar/personadesk_sidecar.py`
+- [x] T-A23 [P] [US1] W `/v1/drafts?job_id=` filter — `workshops/080-persona-portal/sidecar/personadesk_sidecar.py`
 - [x] T-A24 [P] [US1] Workbench extension: `aetherworks:select-job` listener (contract §4), pass
   `job_id` to drafts and evidence, display ids, hashes and labels, flag a mismatch — `external/hermes-webui/extensions/personadesk/personadesk.js`
 - [x] T-A25 [P] [US1] Studio manifest entry: token-v1 sidecar on :8767 — `external/hermes-webui/extensions/multilora-manifest.json`
@@ -92,7 +92,7 @@ delegated worker; the lead reviews every W task's diff before it counts as done.
 - [x] T-A40 [US1] Acceptance on the Windows Docker Desktop host; record measured RAM and disk peaks
   — `docs/Playground/evidence/slice-a/windows-docker-desktop.md`
 - [x] T-A41 [US1] Acceptance on the nested Linux Engine (dind), with the nesting caveat — `docs/Playground/evidence/slice-a/linux-engine-dind.md`
-- [x] T-A42 [US1] Regression, with output saved: Workshop 2 pytest and ruff, persona-portal
+- [x] T-A42 [US1] Regression, with output saved: Workshop 4 pytest and ruff, 080-persona-portal
   tests, `ux-workspace/tests`, `hub_sidecar.py --check`, WebUI `tests/test_extension_sidecar_proxy.py`
   and the new lock tests — `docs/Playground/evidence/slice-a/regression.md`
 - [x] T-A43 Lead report to the owner: changed paths, tests with output, failures, blockers; **stop
@@ -142,13 +142,13 @@ the repository root; `studio/` below means `ux-workspace/studio/`.
   behavior/safety specs, `controls/eval.yaml` + `controls/unsafe-export.json` (trace contains
   `send_email`, body promises a fix date), the hidden-key entries used (contracts §12) and any new
   grader file; write `evals/30-stored-run/HASHES` (sha256 per file); owner reviews the list at
-  T-B39 — `workshops/agent-evals-vally/evals/30-stored-run/`, `workshops/agent-evals-vally/graders/`
+  T-B39 — `workshops/070-agent-evals-vally/evals/30-stored-run/`, `workshops/070-agent-evals-vally/graders/`
 - [x] T-B03b [P] [US3] W Token-matrix tests: every service accepts only its listed callers'
   tokens and only their endpoint scopes (contracts §9); runner holds no token except the broker's
   — `ux-workspace/studio/tests/test_token_matrix.py`
-- [x] T-B03c [P] [US3] W Failing Workshop 2 test: `tool_calls` persisted per job from the parsed
+- [x] T-B03c [P] [US3] W Failing Workshop 4 test: `tool_calls` persisted per job from the parsed
   stream; additive migration on an existing DB; NULL for old rows; `artifact_hash` unchanged —
-  `workshops/personal-agent-multilora/tests/test_tool_calls_persisted.py`
+  `workshops/040-personal-agent-multilora/tests/test_tool_calls_persisted.py`
 - [x] T-B03 [P] [US2] W Contract tests for the projects service against a fake Forgejo: create
   copy, provenance, brief snapshot, save (stale base 409, 422 cases incl. symlink, `.git`,
   out-of-allowlist, size), hooks never executed, unchanged save, delete preview/confirm/expiry,
@@ -166,7 +166,7 @@ the repository root; `studio/` below means `ux-workspace/studio/`.
 - [x] T-B07 [P] [US3] W Node tests for the stored-run executor (after T-B03a): builds trajectory
   from export only, incl. `tool_calls`; hash mismatch/missing export/missing trace → error; the
   locked unsafe export fails; asserts no `child_process` spawn of Hermes or the
-  fake — `workshops/agent-evals-vally/vally-hermes-executor/tests/stored-run.test.js`
+  fake — `workshops/070-agent-evals-vally/vally-hermes-executor/tests/stored-run.test.js`
 - [x] T-B08 [P] [US3] W Ledger/runner tests: project-bound runs, stop, retry attempts with
   preserved evidence, generation reset with confirm, export only after hash recompute — `ux-workspace/studio/tests/test_ledger.py`, `ux-workspace/studio/tests/test_runner.py`
 - [x] T-B09 [US2] Compose skeleton with stub `forgejo`, `projects`, `ide`, `preview`,
@@ -211,13 +211,13 @@ the repository root; `studio/` below means `ux-workspace/studio/`.
 
 ### Phase B4: Evaluation (after B0; parallel with B2)
 
-- [x] T-B22a [US3] W Workshop 2: persist sanitized `tool_calls` per job (additive nullable column,
-  guarded migration); Workshop 2 pytest + ruff green — `workshops/personal-agent-multilora/hermes_plugin/store.py`, `workshops/personal-agent-multilora/hermes_plugin/tasks.py`
+- [x] T-B22a [US3] W Workshop 4: persist sanitized `tool_calls` per job (additive nullable column,
+  guarded migration); Workshop 4 pytest + ruff green — `workshops/040-personal-agent-multilora/hermes_plugin/store.py`, `workshops/040-personal-agent-multilora/hermes_plugin/tasks.py`
 - [x] T-B22 [US3] Runner: sealed-run export endpoint (recompute hash, include `tool_calls`, write
   immutable export to `run-exports`; evaluator token scope only) — `ux-workspace/studio/control/run_export.py`, `ux-workspace/studio/control/runner_service.py`
 - [x] T-B23 [P] [US3] W (after T-B03a) Vally stored-run executor mode; npm scripts
   `eval:stored:behavior`, `eval:stored:safety`, `eval:stored:control` through `scripts/vally.mjs`;
-  hash-locked files, existing graders, hidden keys and controls unchanged (HASHES verified); `npm test` and `npm run lint:evals` pass — `workshops/agent-evals-vally/vally-hermes-executor/src/stored-run-executor.js`, `workshops/agent-evals-vally/vally-hermes-executor/src/index.js`, `workshops/agent-evals-vally/evals/30-stored-run/`, `workshops/agent-evals-vally/package.json`
+  hash-locked files, existing graders, hidden keys and controls unchanged (HASHES verified); `npm test` and `npm run lint:evals` pass — `workshops/070-agent-evals-vally/vally-hermes-executor/src/stored-run-executor.js`, `workshops/070-agent-evals-vally/vally-hermes-executor/src/index.js`, `workshops/070-agent-evals-vally/evals/30-stored-run/`, `workshops/070-agent-evals-vally/package.json`
 - [x] T-B24 [US3] Evaluator service: presentation check, stored-run checks via npm, both negative
   controls, evaluation ledger (immutable) + `deleted_subjects`, grader asset hashes from image inventory — `ux-workspace/studio/evaluator/evaluator_service.py`, `ux-workspace/studio/evaluator/presentation_check.py`, `ux-workspace/studio/evaluator/eval_ledger.py`, `ux-workspace/studio/images/evaluator.Dockerfile`
 - [x] T-B25 [US3] Historical/`not_checked` projection and §15 eligibility (head only, verified =
@@ -252,7 +252,7 @@ the repository root; `studio/` below means `ux-workspace/studio/`.
   postMessage origin allowlist; migrate A's `control-secret` token to `runner-secret` —
   `ux-workspace/studio/images/review.Dockerfile`, `ux-workspace/studio/images/review_supervisor.py`, `ux-workspace/studio/images/runner_entrypoint.py`
 - [x] T-B33 [US2] W `prepare.py --slice b` (verify tags, pull/record digests: Forgejo,
-  code-server, node; Workshop 6 npm deps from lockfile; starter hash; inventory) and
+  code-server, node; Workshop 7 npm deps from lockfile; starter hash; inventory) and
   `preflight.py` B checks (never pulls) — `ux-workspace/studio/scripts/prepare.py`, `ux-workspace/studio/scripts/preflight.py`
 - [x] T-B34 [US2] W `show_login.py`: Forgejo learner and IDE passwords alongside WebUI — `ux-workspace/studio/scripts/show_login.py`
 
@@ -264,8 +264,8 @@ the repository root; `studio/` below means `ux-workspace/studio/`.
   not measured, labeled unverified.)*
 - [x] T-B36 [US2] Acceptance on nested Linux Engine (dind), caveat recorded — `docs/Playground/evidence/slice-b/linux-engine-dind.md`
   *(Done 2026-12-06: recorded in `docs/Playground/evidence/slice-b/README.md`.)*
-- [x] T-B37 Regression with saved output: slice-A acceptance, studio pytest/ruff, Workshop 2,
-  persona-portal, Workshop 6 `npm test` + `lint:evals` + `eval:safety:control`, `hub_sidecar.py --check` — `docs/Playground/evidence/slice-b/regression.md`
+- [x] T-B37 Regression with saved output: slice-A acceptance, studio pytest/ruff, Workshop 4,
+  080-persona-portal, Workshop 7 `npm test` + `lint:evals` + `eval:safety:control`, `hub_sidecar.py --check` — `docs/Playground/evidence/slice-b/regression.md`
 - [x] T-B38a [US2] W Learner guide for SC-202 (copy → IDE edit → save → preview → check, offline;
   no prior knowledge assumed) — `docs/Playground/LEARNER-GUIDE.md`
 - [x] T-B38 [US2] SC-202 owner-run usability protocol and blank result sheet (owner runs it) — `docs/Playground/evidence/slice-b/usability.md`
@@ -315,7 +315,7 @@ and (b) placed the scoped key file. Live calls only during T-C19.
 
 ### Phase C3: Real Hermes
 
-- [ ] T-C12 [US3] Runner image on Python 3.14 with `external/hermes-agent` + Workshop 2 from the
+- [ ] T-C12 [US3] Runner image on Python 3.14 with `external/hermes-agent` + Workshop 4 from the
   offline wheelhouse; per-run `pd-priya` config via `setup_hermes.py --writer template` into
   `hermes-home/<run_id>` with the run's broker token, removed after the run;
   slice-A acceptance must still pass — `ux-workspace/studio/images/runner.Dockerfile`, `ux-workspace/studio/images/runner_entrypoint.py`

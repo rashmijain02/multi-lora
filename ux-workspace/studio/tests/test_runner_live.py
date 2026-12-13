@@ -1,7 +1,7 @@
 """Runner live mode against the real broker with a fake upstream (T-C05; contracts §16, §18).
 
 No network beyond loopback and no model: ``fake_hermes_live.py`` stands in for the installed
-``hermes`` CLI (it really runs Workshop 2's ``setup_hermes.py`` and the PersonaDesk tools), the
+``hermes`` CLI (it really runs Workshop 4's ``setup_hermes.py`` and the PersonaDesk tools), the
 broker is the real ``broker_service.py`` (``live_broker.LiveBroker``: real admin API, real model
 port, real ledger) and only its ``lab-vllm`` upstream is a loopback fake (``FakeModel``).
 
@@ -49,7 +49,7 @@ from studio_testlib import (
 )
 
 HERE = Path(__file__).resolve().parent
-WORKSHOP2 = REPO_ROOT / "workshops" / "personal-agent-multilora"
+WORKSHOP2 = REPO_ROOT / "workshops" / "040-personal-agent-multilora"
 sys.path.insert(0, str(REPO_ROOT / "ux-workspace" / "studio" / "evaluator"))
 import stored_run as SR
 
@@ -100,7 +100,7 @@ def _watch_homes(broker: LiveBroker, homes: Path) -> None:
 @pytest.fixture
 def live_env(tmp_path: Path) -> Iterator[dict[str, Any]]:
     workshop = copy_workshop(tmp_path / "workshop")
-    # The live path also needs Workshop 2's setup script and the plugin folder it links.
+    # The live path also needs Workshop 4's setup script and the plugin folder it links.
     shutil.copy2(WORKSHOP2 / "scripts" / "setup_hermes.py", workshop / "scripts")
     shutil.copytree(WORKSHOP2 / "hermes_plugin", workshop / "hermes_plugin",
                     ignore=shutil.ignore_patterns("__pycache__"))

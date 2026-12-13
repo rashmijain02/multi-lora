@@ -17,7 +17,7 @@ otherwise). Routes (caller scope in brackets)::
     POST /v1/exercises/<id>/reset        confirmed fixture-generation reset         [control]
     POST /v1/runs/<run_id>/export        immutable sealed-run export (run-exports)  [evaluator]
 
-A run drives the real Workshop 2 CLI with a fixed argument array (cwd = Workshop 2 root)::
+A run drives the real Workshop 4 CLI with a fixed argument array (cwd = Workshop 4 root)::
 
     personadesk --profile pd-priya --state-db <db> --hermes-bin scripts/fake_hermes.py \\
       run --fixture priya-001 --task draft_reply --source-key run:<run_id>:g<gen>:draft_reply \\
@@ -28,7 +28,7 @@ creates a new native job; earlier attempts keep their own rows and jobs (ledger 
 First ``--no-execute`` (job_id persisted, run ``queued``) inside the request, then the execution
 in a background thread (``running``). The run is sealed ``awaiting_review`` only when the CLI
 exits 0, its terminal JSON is ok, the native job is ``awaiting_review`` and the stored draft's
-``artifact_hash`` recomputes with Workshop 2's own ``draft_hash``. Anything else is ``failed``
+``artifact_hash`` recomputes with Workshop 4's own ``draft_hash``. Anything else is ``failed``
 with a sanitized code. Startup recovery never calls PersonaDesk ``reconcile``: it removes the
 stale lock, marks nonterminal runs ``interrupted`` and fails their native jobs via
 ``Store.transition``.
@@ -40,7 +40,7 @@ active ``hermes`` authorization; anything else is 409 ``live_not_authorized``, a
 broker 503 ``broker_unavailable``. The run records ``mode: live``, ``controller: hermes``, the
 authorized ``model_alias`` and ``writer: template`` (pinned; the stored draft's writer must agree,
 else ``writer_mismatch``). Each attempt gets its own broker token bound to the run and its own
-Hermes home ``<hermes home root>/<run_id>``, configured by Workshop 2's ``setup_hermes.py
+Hermes home ``<hermes home root>/<run_id>``, configured by Workshop 4's ``setup_hermes.py
 --provider custom --base-url <broker model url> --model <alias> --writer template --apply`` plus
 ``hermes -p pd-priya config set model.api_key <token>``; the worker is the installed ``hermes``
 (``--hermes-bin``) with ``HERMES_HOME`` set to that directory. While it runs, a watcher polls the
@@ -54,7 +54,7 @@ falls back to the fake worker and is never sealed without the broker's usage rep
 Configuration (environment; defaults resolve from this file, never from the browser)::
 
     STUDIO_RUNNER_HOST / STUDIO_RUNNER_PORT  bind address (0.0.0.0 / 8780)
-    STUDIO_WORKSHOP_ROOT        packaged Workshop 2 root (workshops/personal-agent-multilora)
+    STUDIO_WORKSHOP_ROOT        packaged Workshop 4 root (workshops/040-personal-agent-multilora)
     STUDIO_PERSONADESK_DB       PersonaDesk state (<workshop>/artifacts/studio/state/pd-priya.db)
     STUDIO_LEDGER_DB            run ledger (<workshop>/artifacts/studio/ledger.sqlite3)
     STUDIO_RUNNER_SECRET_DIR    this runner's own secret volume (runner-secret); inbound tokens
@@ -82,9 +82,9 @@ Configuration (environment; defaults resolve from this file, never from the brow
 
 The runner reads no other service's token; it holds only the broker's (slice C).
 
-Run (from the repository root, in Workshop 2's environment):
+Run (from the repository root, in Workshop 4's environment):
 
-    workshops/personal-agent-multilora/.venv/Scripts/python.exe ux-workspace/studio/control/runner_service.py
+    workshops/040-personal-agent-multilora/.venv/Scripts/python.exe ux-workspace/studio/control/runner_service.py
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ from registry import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_WORKSHOP_ROOT = REPO_ROOT / "workshops" / "personal-agent-multilora"
+DEFAULT_WORKSHOP_ROOT = REPO_ROOT / "workshops" / "040-personal-agent-multilora"
 SERVICE_TOKEN_HEADER = SA.SERVICE_TOKEN_HEADER
 PROJECT_HEAD_HEADER = "X-Studio-Project-Head"  # set only by the control sidecar (contracts §13)
 TOKEN_RE = SA.TOKEN_RE
@@ -142,7 +142,7 @@ MAX_BROKER_RESPONSE = 1024 * 1024  # a use view lists up to 200 call records
 DEFAULT_BROKER_MODEL_URL = "http://broker:4100/v1"
 SYSTEM_INTO_USER_NOTE = run_export.SYSTEM_INTO_USER_NOTE
 FAKE_FAILURE_MODES = ("error", "nonzero", "no_result", "no_draft", "malformed", "sleep")
-LOCK_FILES = ("personadesk-gpu.lock", "active-job.json")  # Workshop 2 tasks.LOCK_NAME/BINDING
+LOCK_FILES = ("personadesk-gpu.lock", "active-job.json")  # Workshop 4 tasks.LOCK_NAME/BINDING
 ENV_PASSTHROUGH = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP",
                    "TMP", "TMPDIR", "LANG", "LC_ALL", "TZ")
 
@@ -526,7 +526,7 @@ def _is_link(path: Path) -> bool:
 
 
 def remove_tree(path: Path) -> None:
-    """Delete ``path`` without following links (the plugin link points into Workshop 2)."""
+    """Delete ``path`` without following links (the plugin link points into Workshop 4)."""
     if not (path.exists() or _is_link(path)):
         return
     if _is_link(path):
@@ -560,7 +560,7 @@ def setup_hermes_home(config: RunnerConfig, home: Path, *, hermes_bin: str, prof
                       model_url: str, alias: str, token: str) -> None:
     """Configure ``profile`` in a fresh Hermes home for one live attempt (contracts §18).
 
-    Workshop 2's own ``setup_hermes.py`` creates the persona profiles, links the PersonaDesk
+    Workshop 4's own ``setup_hermes.py`` creates the persona profiles, links the PersonaDesk
     plugin, pins the template writer and points the model at the broker; then Hermes's own
     ``config set`` writes the per-run broker token as ``model.api_key`` into that profile's
     config. Output is discarded (it may name paths); only success or failure is kept.

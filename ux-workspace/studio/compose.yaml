@@ -9,7 +9,7 @@
 #   python ux-workspace/studio/acceptance/run_acceptance.py --slice b   # user-path acceptance
 #
 # Images are built only by prepare.py (staged contexts under .state/build, wheels from
-# .state/wheelhouse, Workshop 6 npm deps from its lockfile). Every upstream image is pinned by
+# .state/wheelhouse, Workshop 7 npm deps from its lockfile). Every upstream image is pinned by
 # tag AND digest; prepare.py verifies each tag still resolves to the pinned digest and records
 # it in the release inventory (.state/release/inventory.json, git-ignored, bind-mounted
 # read-only into review and runner). A learner start never builds or pulls, and the stack runs
@@ -20,12 +20,12 @@
 #              bytes to review:8787, forgejo:3000, ide:8080, preview:8790 from the constant
 #              table in images/ingress.py (no HTTP parsing; the browser cannot pick a target).
 #   review     WebUI + Hub/Workbench/control sidecars (studio-internal only).
-#   runner     Workshop 2 package + runner service; sole writer of PersonaDesk state, the run
+#   runner     Workshop 4 package + runner service; sole writer of PersonaDesk state, the run
 #              ledger and the sealed run exports (studio-internal only).
 #   forgejo    internal Git (rootless, SQLite; forge-net only; first-start bootstrap).
 #   projects   copies, revisions, briefs, previews, deletion; Forgejo org-owner token
 #              (studio-internal + forge-net).
-#   evaluator  checks and verdicts; Workshop 6 + Vally inside the image (studio-internal).
+#   evaluator  checks and verdicts; Workshop 7 + Vally inside the image (studio-internal).
 #   ide        code-server = the learner-workspace container (constitution VI): learner-projects
 #              only, no secrets, no platform volumes, no egress (ide-net, shared with ingress only).
 #   preview    revision snapshots, read-only, strict CSP, no cookies (preview-net only).

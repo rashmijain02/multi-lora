@@ -19,8 +19,8 @@ repository root.
 browser ──> Hermes WebUI (our fork, external/hermes-webui, branch multilora-ux)
               │  loads extensions/multilora-manifest.json
               │    ├── workshop-hub  (hub.js, hub.css)
-              │    ├── personadesk   (Workshop 5 Workbench)
-              │    └── replyops      (ReplyOps panels, prompt-evolution-lab Phase 5)
+              │    ├── personadesk   (Workshop 8 Workbench)
+              │    └── replyops      (ReplyOps panels, 090-prompt-evolution-lab Phase 5)
               │
               └─ /api/extensions/workshop-hub/sidecar/...  (login + consent + token-v1)
                     │
@@ -60,10 +60,10 @@ reads the workshop manifests each time, so a new workshop appears on the next re
    once in **Settings → Extensions**. Stop everything with Ctrl+C.
 
 Options: `--port`, `--state-dir`, `--webui-python <path>`, and
-`--persona <id> --personadesk-db <path>` to also start the Workshop 5 Workbench sidecar, and
+`--persona <id> --personadesk-db <path>` to also start the Workshop 8 Workbench sidecar, and
 `--replyops-profile <profile> [--replyops-home <dir>] [--replyops-state-db <path>]` to also
 start the read-only ReplyOps sidecar on 127.0.0.1:8767 (see
-[docs/prompt-evolution-lab/WORKBENCH.md](../docs/prompt-evolution-lab/WORKBENCH.md)).
+[docs/090-prompt-evolution-lab/WORKBENCH.md](../docs/090-prompt-evolution-lab/WORKBENCH.md)).
 If one process exits, the launcher stops the others (whole process trees, because WebUI
 re-executes itself under the Hermes Agent's Python). If the launcher itself is killed instead
 of stopped with Ctrl+C, check that nothing is still listening on ports 8766 and 8787.
@@ -86,7 +86,7 @@ It prints `ok` or the exact field that is wrong for each workshop. Refresh the h
 
 ## Tests
 
-Unit tests (any Python 3.11+ with pytest; the Workshop 2 venv works):
+Unit tests (any Python 3.11+ with pytest; the Workshop 4 venv works):
 
 ```powershell
 python -m pytest ux-workspace/tests -q

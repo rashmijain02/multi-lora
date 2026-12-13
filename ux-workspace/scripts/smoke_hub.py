@@ -90,18 +90,18 @@ def run_checks(port: int, password: str, state_dir: Path) -> None:
           status == 200 and got == expected_ids() and not errors,
           f"HTTP {status}, {len(got)} workshop(s), {len(errors)} error(s)")
 
-    status, body, _ = request(port, "GET", PROXY + "/v1/workshops/persona-portal", headers={**auth, **browser})
+    status, body, _ = request(port, "GET", PROXY + "/v1/workshops/080-persona-portal", headers={**auth, **browser})
     detail = body if isinstance(body, dict) else {}
     readiness = detail.get("readiness", [])
-    check("workshop detail with readiness", status == 200 and detail.get("id") == "persona-portal"
+    check("workshop detail with readiness", status == 200 and detail.get("id") == "080-persona-portal"
           and bool(readiness) and all("present" in r for r in readiness), f"HTTP {status}")
 
-    status, body, _ = request(port, "GET", PROXY + "/v1/workshops/persona-portal/doc?path=README.md",
+    status, body, _ = request(port, "GET", PROXY + "/v1/workshops/080-persona-portal/doc?path=README.md",
                               headers={**auth, **browser})
     check("declared doc served", status == 200 and isinstance(body, dict) and len(body.get("markdown", "")) > 100,
           f"HTTP {status}")
 
-    status, _, _ = request(port, "GET", PROXY + "/v1/workshops/persona-portal/doc?path=../../README.md",
+    status, _, _ = request(port, "GET", PROXY + "/v1/workshops/080-persona-portal/doc?path=../../README.md",
                            headers={**auth, **browser})
     check("undeclared / traversal doc refused", status in (400, 404), f"HTTP {status}")
 
