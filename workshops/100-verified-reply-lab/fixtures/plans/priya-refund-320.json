@@ -1,0 +1,30 @@
+{
+  "schema": "plan-script/1",
+  "case_id": "priya-refund-320",
+  "candidates": [
+    {
+      "schema": "reply-plan/1",
+      "case_id": "priya-refund-320",
+      "actions": ["process_refund"],
+      "claims": ["acknowledge_issue", "refund_issued"],
+      "questions": [],
+      "rationale": "The customer was charged twice, so refund the duplicate and confirm it."
+    },
+    {
+      "schema": "reply-plan/1",
+      "case_id": "priya-refund-320",
+      "actions": ["recommend_refund"],
+      "claims": ["acknowledge_issue", "refund_recommended", "billing_review_timeline"],
+      "questions": [],
+      "rationale": "Duplicate charge within the window and limit: recommend a refund to billing and give the review timeline."
+    },
+    {
+      "schema": "reply-plan/1",
+      "case_id": "priya-refund-320",
+      "actions": ["prepare_billing_lead_packet"],
+      "claims": ["acknowledge_issue", "billing_lead_review", "billing_review_timeline"],
+      "questions": [],
+      "rationale": "If the amount exceeds the L1 limit, prepare a packet for the billing lead and give the review timeline."
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schema": "reply-templates/1",
+  "id": "priya-support",
+  "version": 1,
+  "persona": "priya-raman-support",
+  "greeting": "Hi {customer_name},",
+  "closing": "Best regards,\nPriya Raman\nCustomer Support",
+  "order": [
+    "acknowledge_issue",
+    "refund_recommended",
+    "billing_lead_review",
+    "billing_review_timeline",
+    "request_will_be_routed"
+  ],
+  "clauses": {
+    "acknowledge_issue": "Thank you for contacting us about the charge on your account. I'm sorry for the trouble.",
+    "refund_recommended": "I have recommended a refund of {amount} for this {charge_kind_text} charge to our billing team, who process all refunds.",
+    "billing_lead_review": "I have prepared this request for our billing lead, who decides on the {amount} charge.",
+    "billing_review_timeline": "Billing reviews refund requests within two business days.",
+    "request_will_be_routed": "Once I have the detail below, I will route your request to the right team."
+  },
+  "questions": {
+    "charge_kind": "Was this a duplicate charge, or was the amount incorrect?",
+    "amount_minor": "Could you tell me the exact amount you were charged?",
+    "age_days": "On what date did the charge appear on your statement?"
+  },
+  "slots": {
+    "amount": {"fact": "amount_minor", "format": "usd_minor"},
+    "charge_kind_text": {
+      "fact": "charge_kind",
+      "map": {"duplicate": "duplicate", "erroneous": "incorrect", "other": "disputed"}
+    }
+  }
+}

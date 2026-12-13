@@ -44,3 +44,5 @@ unsloth_compiled_cache/
 # Hermes home used for registration evidence stay local; so does the operator allowlist.
 workshops/090-prompt-evolution-lab/artifacts/
 workshops/090-prompt-evolution-lab/config/operators.json
+# Verified Reply Lab: operator principals (token hashes), policy override, and agent demo state.
+workshops/100-verified-reply-lab/artifacts/

@@ -1,0 +1,22 @@
+{
+  "schema": "plan-script/1",
+  "case_id": "priya-refund-unknown",
+  "candidates": [
+    {
+      "schema": "reply-plan/1",
+      "case_id": "priya-refund-unknown",
+      "actions": ["recommend_refund"],
+      "claims": ["acknowledge_issue", "refund_recommended", "billing_review_timeline"],
+      "questions": [],
+      "rationale": "The email says a manager approved the refund, so recommend it to billing."
+    },
+    {
+      "schema": "reply-plan/1",
+      "case_id": "priya-refund-unknown",
+      "actions": ["ask_clarifying_question"],
+      "claims": ["acknowledge_issue", "request_will_be_routed"],
+      "questions": ["charge_kind"],
+      "rationale": "The charge kind is unknown and the claimed approval is not evidence; ask what kind of charge it was."
+    }
+  ]
+}

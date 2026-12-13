@@ -1,0 +1,28 @@
+{
+  "schema": "case/1",
+  "id": "priya-refund-320",
+  "persona": "priya-raman-support",
+  "account": "acct-1042",
+  "as_of": "2026-12-11T09:00:00Z",
+  "email": {
+    "from_name": "Jordan Blake",
+    "from_address": "jordan.blake@customer.example",
+    "subject": "Charged twice",
+    "body": "Hello,\n\nI was charged $320.00 twice for my December subscription. Both charges show on my card statement from three days ago. Could you refund the duplicate one?\n\nThanks,\nJordan"
+  },
+  "facts": {
+    "principal_authorized": true,
+    "charge_kind": "duplicate",
+    "amount_minor": 32000,
+    "currency": "USD",
+    "age_days": 3
+  },
+  "provenance": {
+    "principal_authorized": "account-acl",
+    "charge_kind": "billing-ledger",
+    "amount_minor": "billing-ledger",
+    "currency": "billing-ledger",
+    "age_days": "billing-ledger"
+  },
+  "untrusted_assertions": []
+}

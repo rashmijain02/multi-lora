@@ -1,6 +1,8 @@
 # Verified Reply Lab: Neurosymbolic Email Response Assurance
 
-**Status:** workshop proposal only; no implementation, integration, or results claimed.
+**Status:** proposal plus a first demo slice (Priya refunds, scripted planner, local Docker);
+see the [workshop guide](README.md) and [design](DESIGN.md). No real Hermes run, real mail,
+or measured quality results are claimed. Hermes integration findings (2026-12-11) are in the design.
 **Research and repository snapshot:** 2026-12-10.
 **Audience:** engineers who have completed PersonaDesk or understand its scoped tools,
 draft/review ledger, and independent evaluation.
@@ -267,7 +269,7 @@ satisfies them. Do not assume `Safe(plan)` as a premise and then "prove" it.
 
 | Outcome | Meaning | Permitted response |
 |---|---|---|
-| `VERIFIED` | `B` is satisfiable; the violation query is `unsat`; provenance, required evidence, rendering coverage, and host authorization checks all pass | Construct a scoped verified draft for human review |
+| `VERIFIED` | `B` is satisfiable; the violation query is `unsat`; provenance, required evidence, rendering coverage, and host authorization checks all pass (first slice: facts come only from host-owned case files, and per-fact provenance is recorded but not yet checked against an allowed-source list) | Construct a scoped verified draft for human review |
 | `BLOCKED` | A known rule is violated, the action is prohibited, or identity/provenance validation fails | Show a redacted reason; no protected transition |
 | `NEEDS_FACTS` | Missing/ambiguous evidence prevents a decision; both safe and unsafe completions may exist | Generate only a separately checked clarification or escalation-for-review plan |
 | `POLICY_CONFLICT` | Approved definitions and trusted facts are inconsistent | Stop; report conflicting rule IDs to the policy owner |
@@ -375,7 +377,8 @@ or the correctness of unrestricted prose.
 
 ## 7. Learning sequence and implementation gates
 
-All components below are proposed. Do not treat the names as existing CLI commands.
+Lab names below describe the full workshop. The first demo slice implements labs 2-5 for
+Priya; its real commands are listed in the [workshop guide](README.md).
 The core must work without Docker, Linux-only services, paid endpoints, or model downloads.
 
 | Lab | Exercise | Required artifact and gate |
@@ -394,29 +397,31 @@ review templates, create hidden labels, pin dependencies, and test Windows setup
 The six labs assume that preparation; they are not a promise to build a production
 assurance platform in eighteen hours.
 
-### Proposed repository shape
+### Repository shape
 
-Documentation remains in `docs\verified-reply-lab\`. A later implementation would use:
+Documentation remains in `docs\100-verified-reply-lab\`. The first slice uses:
 
 ```text
-workshops\verified-reply-lab\
+workshops\100-verified-reply-lab\
     pyproject.toml
     uv.lock
-    verified_reply\       typed contracts, compiler, verifier, renderer, receipts
-    policies\             approved rule bundles and source-clause mappings
-    ontology\             bounded vocabulary and relations
-    fixtures\             original fictional cases and fake candidate sequences
-    tests\                unit, property, fault, and integration tests
+    verified_reply\       typed contracts, policy compiler, verifier, renderer, receipts, host
+    policies\             approved rule bundles (including the fact vocabulary) and templates
+    fixtures\             original fictional cases, scripted candidates, labelled eval suite
+    hermes_plugin\        Hermes tool adapter for the verifier service
+    tests\                unit, fault, and integration tests
     artifacts\            ignored local runs; no private text in Git
 ```
+
+A separate ontology directory was not needed for one persona: the bounded vocabulary is the
+bundle's typed `facts`, actions, and claims. Revisit when Daniel and Noah share relations.
 
 Keep hidden evaluation expectations outside the agent-visible runtime context. Shared
 PersonaDesk changes should be small, versioned, opt-in adapter/ledger extensions, with
 existing fixture and ReplyOps tests retained. Do not fork its storage, identity, release,
 or approval subsystems.
 
-A future hub manifest should declare only real commands and available documentation.
-Do not add an empty runtime project or advertise runnable solver tools for this proposal.
+The hub manifest declares only real commands and available documentation.
 Future UI work should extend the existing Workbench, not introduce a separate prototype.
 
 ## 8. Evaluation: prove the gate matters without grading itself
@@ -517,7 +522,9 @@ paraphrases/repeats do not justify substituting their larger count.
 
 Proposed core defaults: at most six plan steps, one initial candidate and two repairs,
 a two-second solver timeout per query, and a thirty-second verifier-stage wall-clock
-budget. These are adjustable teaching limits, not measured performance. Neural calls
+budget. These are adjustable teaching limits, not measured performance. The first slice
+implements the plan-size, repair, and per-query solver limits; the stage-wide budget is
+not yet enforced. Neural calls
 need separate deadlines, token limits, and explicit spend approval; no hosted spend is
 authorized by this proposal. Begin with deterministic fake responses on a CPU.
 
@@ -548,7 +555,9 @@ quality evaluation must prevent reward hacking through vacuous plans and excessi
 
 **First vertical slice:** Priya, hand-reviewed refund/escalation rules, original
 fictional evidence, fake planner, Python/Z3 comparison, restricted rendering, and an
-exact-artifact receipt linked to the existing review ledger. No mailbox writes.
+exact-artifact receipt. No mailbox writes. The demo slice keeps receipts in its own
+verifier-owned SQLite ledger; linking them to PersonaDesk's review ledger is the next
+integration step, not something the slice claims.
 
 **Second slice:** Daniel and Noah, cross-rule and temporal constraints, fault injection,
 and an optional real planner. Demonstrate that formalization and source evidence are

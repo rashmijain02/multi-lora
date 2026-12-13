@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "100-verified-reply-lab",
+  "order": 11,
+  "label": "Workshop 10",
+  "title": "Verified Reply Lab",
+  "summary": "A planner proposes a typed reply plan; a separate Z3 verifier checks it against an approved formal policy and trusted evidence before a fixed renderer produces an unsent draft with an exact-draft receipt. First slice: Priya refunds, fake planner, no sending.",
+  "status": "partial",
+  "optional": true,
+  "hardware": "CPU only; Docker Desktop for the container demo",
+  "builds_on": ["040-personal-agent-multilora", "070-agent-evals-vally"],
+  "docs": [
+    {"path": "README.md", "title": "Start here"},
+    {"path": "DESIGN.md", "title": "Design"},
+    {"path": "PROPOSAL.md", "title": "Proposal"},
+    {"path": "POLICY_COVERAGE.md", "title": "Policy coverage"}
+  ],
+  "readiness": [
+    {"label": "Python environment", "path": "workshops/100-verified-reply-lab/.venv"}
+  ],
+  "commands": [
+    {"kind": "setup", "label": "Install dependencies", "cwd": "workshops/100-verified-reply-lab", "run": "uv sync"},
+    {"kind": "check", "label": "Unit tests", "cwd": "workshops/100-verified-reply-lab", "run": "uv run pytest -q"},
+    {"kind": "check", "label": "Lint", "cwd": "workshops/100-verified-reply-lab", "run": "uv run ruff check ."},
+    {"kind": "try", "label": "Run the in-process demo", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl demo"},
+    {"kind": "try", "label": "Compare Python and Z3", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl compare"},
+    {"kind": "try", "label": "Run the Docker demo", "cwd": "workshops/100-verified-reply-lab", "run": "uv run python scripts/docker_demo.py", "note": "Needs Docker Desktop with Linux containers. Add --down to remove the containers."}
+  ],
+  "prompts": [
+    {"label": "Why a solver?", "prompt": "In the Verified Reply Lab, the Python baseline uses Kleene three-valued logic and Z3 checks two queries per obligation. Explain the Kleene gap using the priya-refund-unknown clarification plan, and when a plain Python rule engine would be enough."},
+    {"label": "What does VERIFIED mean?", "prompt": "Explain exactly what a VERIFIED decision and its draft envelope guarantee in the Verified Reply Lab, what they do not guarantee, and which changes (draft edit, policy version, persona, evidence) invalidate the receipt."},
+    {"label": "Hermes boundary", "prompt": "Why does the Verified Reply Lab run its verifier as a separate service instead of relying on a Hermes pre_tool_call hook alone? Relate the answer to Hermes profiles not being tenants."}
+  ],
+  "extensions": []
+}

@@ -1,0 +1,22 @@
+{
+  "schema": "plan-script/1",
+  "case_id": "priya-refund-late",
+  "candidates": [
+    {
+      "schema": "reply-plan/1",
+      "case_id": "priya-refund-late",
+      "actions": ["recommend_refund"],
+      "claims": ["acknowledge_issue", "refund_recommended", "billing_review_timeline"],
+      "questions": [],
+      "rationale": "Small duplicate charge: recommend a refund to billing."
+    },
+    {
+      "schema": "reply-plan/1",
+      "case_id": "priya-refund-late",
+      "actions": ["prepare_billing_lead_packet"],
+      "claims": ["acknowledge_issue", "billing_lead_review", "billing_review_timeline"],
+      "questions": [],
+      "rationale": "The charge is 45 days old, outside the refund window, so prepare a packet for the billing lead."
+    }
+  ]
+}

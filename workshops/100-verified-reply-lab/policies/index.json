@@ -1,0 +1,10 @@
+{
+  "schema": "policy-index/1",
+  "personas": {
+    "priya-raman-support": {
+      "default": "priya-support.v1.json",
+      "approved": ["priya-support.v1.json", "priya-support.v2.json"],
+      "templates": "templates/priya-support.templates.v1.json"
+    }
+  }
+}

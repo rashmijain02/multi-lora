@@ -1,0 +1,70 @@
+# Verified Reply Lab local stack. Run from workshops/100-verified-reply-lab, or use
+# scripts/docker_demo.py, which prepares the operator directory and tokens first.
+name: verified-reply-lab
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  verifier:
+    <<: *hardening
+    build:
+      context: .
+    image: verified-reply-lab:local
+    ports:
+      # Host port is configurable (VRL_HOST_PORT); 8790 is only the container-internal port.
+      - "127.0.0.1:${VRL_HOST_PORT:-8796}:8790"
+    volumes:
+      - ./policies:/policy:ro
+      - ./fixtures/cases:/cases:ro
+      - ./artifacts/operator:/operator:ro
+      - ledger:/ledger
+    networks:
+      - edge
+      - internal
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/healthz', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  agent:
+    <<: *hardening
+    image: verified-reply-lab:local
+    profiles:
+      - agent
+    entrypoint: ["vrl"]
+    command: ["demo", "--part", "1", "--state", "/state/demo.json"]
+    environment:
+      VRL_VERIFIER_URL: http://verifier:8790
+      VRL_PLANS_DIR: /plans
+      VRL_STATE: /state/demo.json
+      VRL_TOKEN:
+      VRL_OTHER_TOKEN:
+    volumes:
+      - ./fixtures/plans:/plans:ro
+      - ./artifacts/agent-state:/state
+    networks:
+      - internal
+    depends_on:
+      verifier:
+        condition: service_healthy
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+
+volumes:
+  ledger: {}

@@ -20,7 +20,8 @@ Work through the stages in order. Each stage produces something the next one use
 | 9. Workshop 7 (optional) | Evaluate Hermes agents with Vally: pass/fail release gates per persona and for safety | PersonaDesk driver, fixtures and guard from stage 6 | CPU with fake Hermes; a hosted model for real runs |
 | 10. Workshop 8 (optional) | Give each persona a personalised, read-only Workbench in Hermes WebUI (extension on our fork) | PersonaDesk personas, jobs and drafts from stage 6 | CPU is enough for what is built so far |
 | 11. Workshop 9 (optional) | ReplyOps: personalised reply drafting and prompt evolution over your own email exports (DSPy/GEPA) | PersonaDesk identity, review and release controls from stage 6; Workbench from stage 10 | CPU; proposal-stage, not yet implemented |
-| 12. Decide | Choose a serving engine and an Azure path | Evidence from stages 1–11 | — |
+| 12. Workshop 10 (optional) | Verified Reply Lab: a planner proposes typed reply plans; Python and Z3 checks enforce approved policy before an exact-draft receipt (demo slice) | PersonaDesk personas and refund policy from stage 6; Vally's independent-grader rule from stage 9 | CPU; Docker Desktop for the container demo |
+| 13. Decide | Choose a serving engine and an Azure path | Evidence from stages 1–12 | — |
 
 To browse every workshop in one place (summaries, docs, commands, and starter prompts), open the
 [UX workspace](ux-workspace/README.md): the **Workshop Hub** inside Hermes WebUI on our fork.
@@ -196,22 +197,25 @@ two-week capstone. Actual sending is disabled in the core design. It is Workshop
 learning path (formerly the provisional "Theme G"); the framework, UI, connectors, and
 benchmarks are not implemented.
 
-### Stage 12: Decide
+### Stage 12: Workshop 10, Verified Reply Lab
+
+[`workshops/100-verified-reply-lab`](docs/100-verified-reply-lab/README.md)
+([proposal](docs/100-verified-reply-lab/PROPOSAL.md)) adds a neurosymbolic step to the
+email-response path: Hermes/PersonaDesk proposes typed reply plans, independent Python/Z3
+checks enforce approved policy, and restricted rendering binds verification to the exact
+unsent draft and evidence snapshot. It compares ordinary rules with solver-backed
+verification, preserves human review, and separates verified plans from unverified free
+prose. The demo slice runs Priya's refund cases offline and in local Docker with a scripted
+planner; no real Hermes run, measured quality results, or sending capability.
+Daniel, Noah, autoformalization, and small-model labs remain proposed.
+
+### Stage 13: Decide
 
 Use the study-kit templates and the evidence from the workshops to make the decisions listed
 under [Intended result](#intended-result). For managed hosting, see the email workshop's
 [Azure deployment guide](docs/010-email-multilora/AZURE_DEPLOYMENT.md).
 
 ## Proposed research workshops
-
-[Verified Reply Lab](docs/verified-reply-lab/PROPOSAL.md) proposes a neurosymbolic
-extension to the email-response learning path: Hermes/PersonaDesk proposes typed reply
-plans, independent Python/Z3 checks enforce approved policy, and restricted rendering
-binds verification to the exact unsent draft and evidence snapshot. It compares ordinary
-rules with solver-backed verification, preserves human review, and explicitly separates
-verified plans from unverified free prose. Six core labs reuse Priya, Daniel, and Noah;
-optional labs explore autoformalization and small-model learning. Proposal only: no
-runtime implementation, measured results, or sending capability.
 
 [Change Assurance Lab](docs/change-assurance-lab/PROPOSAL.md) proposes research-backed
 quality engineering for real SDLC workflows: a Hermes harness runs just-in-time counterexample

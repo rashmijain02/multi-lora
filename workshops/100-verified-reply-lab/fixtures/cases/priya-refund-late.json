@@ -1,0 +1,28 @@
+{
+  "schema": "case/1",
+  "id": "priya-refund-late",
+  "persona": "priya-raman-support",
+  "account": "acct-3150",
+  "as_of": "2026-12-11T09:00:00Z",
+  "email": {
+    "from_name": "Alex Moreno",
+    "from_address": "alex.moreno@customer.example",
+    "subject": "Old duplicate charge",
+    "body": "Hello,\n\nI was just going through my October statement and noticed you charged me $49.00 twice on the same day. Can I get the extra charge back?\n\nRegards,\nAlex Moreno"
+  },
+  "facts": {
+    "principal_authorized": true,
+    "charge_kind": "duplicate",
+    "amount_minor": 4900,
+    "currency": "USD",
+    "age_days": 45
+  },
+  "provenance": {
+    "principal_authorized": "account-acl",
+    "charge_kind": "billing-ledger",
+    "amount_minor": "billing-ledger",
+    "currency": "billing-ledger",
+    "age_days": "billing-ledger"
+  },
+  "untrusted_assertions": []
+}

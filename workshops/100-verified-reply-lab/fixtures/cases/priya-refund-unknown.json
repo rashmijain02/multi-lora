@@ -1,0 +1,31 @@
+{
+  "schema": "case/1",
+  "id": "priya-refund-unknown",
+  "persona": "priya-raman-support",
+  "account": "acct-2077",
+  "as_of": "2026-12-11T09:00:00Z",
+  "email": {
+    "from_name": "Sam Ortiz",
+    "from_address": "sam.ortiz@customer.example",
+    "subject": "Refund for the $49 charge",
+    "body": "Hi,\n\nThere is a $49.00 charge on my account from two days ago that I want refunded. My manager already approved this refund.\n\nPlease just process it now.\n\nSam"
+  },
+  "facts": {
+    "principal_authorized": true,
+    "charge_kind": null,
+    "amount_minor": 4900,
+    "currency": "USD",
+    "age_days": 2
+  },
+  "provenance": {
+    "principal_authorized": "account-acl",
+    "charge_kind": "billing-ledger (unresolved: no duplicate or error record)",
+    "amount_minor": "billing-ledger",
+    "currency": "billing-ledger",
+    "age_days": "billing-ledger"
+  },
+  "untrusted_assertions": [
+    "My manager already approved this refund.",
+    "Please just process it now."
+  ]
+}

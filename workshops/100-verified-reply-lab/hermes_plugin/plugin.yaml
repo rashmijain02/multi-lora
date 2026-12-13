@@ -1,0 +1,14 @@
+name: verified_reply
+version: 0.1.0
+description: >-
+  Verified Reply Lab adapter. Three model-callable tools that forward a case lookup, a
+  candidate reply plan, and a render request to the separate Verified Reply verifier service.
+  The verifier, not the model, decides; rendered drafts are unsent and await human review.
+author: Verified Reply Lab workshop
+provides_tools:
+  - vr_get_case
+  - vr_submit_plan
+  - vr_render_verified
+provides_hooks: []
+# Standard library only; verified_reply.client is imported from the workshop folder at runtime.
+python_dependencies: []
