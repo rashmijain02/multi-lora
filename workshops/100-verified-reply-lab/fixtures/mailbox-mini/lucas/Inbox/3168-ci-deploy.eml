@@ -1,0 +1,14 @@
+From: "Northwind CI" <deploy@ci.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 10:40:12 +0000
+Subject: [ledger] Deployed hotfix to production (#9)
+Message-ID: <3168-ci-deploy.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-deploy
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+ledger hotfix was deployed to production.

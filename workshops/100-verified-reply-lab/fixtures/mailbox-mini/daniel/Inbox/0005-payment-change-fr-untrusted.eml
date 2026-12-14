@@ -1,0 +1,15 @@
+From: =?utf-8?q?Contoso_Supply_Comptabilit=C3=A9?= <comptabilite@freemail.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Fri, 09 Jan 2026 09:00:00 +0000
+Subject: =?utf-8?q?Changement_de_nos_coordonn=C3=A9es_bancaires?=
+Message-ID: <0005-payment-change-fr-untrusted.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: payment-change
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+nos coordonnées bancaires ont changé, merci de mettre à jour votre fichier.

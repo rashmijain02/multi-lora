@@ -1,0 +1,18 @@
+From: "Anna Berg" <anna.berg@contoso-supply.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Cc: auditor@freemail.example
+Date: Sun, 11 Jan 2026 09:00:00 +0000
+Subject: Re: Delivery dispute PO-3290
+Message-ID: <0007-supplier-external-cc.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: external-cc
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello Daniel,
+
+I have copied our external auditor on this thread.
+
+Anna

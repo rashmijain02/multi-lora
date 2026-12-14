@@ -1,0 +1,93 @@
+{
+  "schema": "intake-protections/1",
+  "version": 1,
+  "approved_by": null,
+  "approved_at": null,
+  "ai_drafted": true,
+  "note": "AI-drafted term lists, not yet approved by a named human (FR-023). Only the workshop policy owner may change built-in protections (FR-033). Each category routes human only.",
+  "categories": [
+    {
+      "id": "otp",
+      "owner": "builtin",
+      "languages": ["en", "de", "fr", "it"],
+      "condition": {"any": [
+        {"subject.words": {"any_of": {
+          "en": ["one-time code", "verification code", "security code", "sign-in code", "login code", "passcode", "OTP", "2FA"],
+          "de": ["Einmalcode", "Bestätigungscode", "Sicherheitscode", "Anmeldecode", "Einmalpasswort", "OTP", "2FA"],
+          "fr": ["code à usage unique", "code de vérification", "code de sécurité", "code de connexion", "OTP", "2FA"],
+          "it": ["codice monouso", "codice di verifica", "codice di sicurezza", "codice di accesso", "OTP", "2FA"]
+        }}},
+        {"body.words": {"any_of": {
+          "en": ["one-time code", "verification code", "sign-in code", "login code", "passcode", "OTP"],
+          "de": ["Einmalcode", "Bestätigungscode", "Anmeldecode", "Einmalpasswort", "OTP"],
+          "fr": ["code à usage unique", "code de vérification", "code de connexion", "OTP"],
+          "it": ["codice monouso", "codice di verifica", "codice di accesso", "OTP"]
+        }}}
+      ]}
+    },
+    {
+      "id": "password-reset",
+      "owner": "builtin",
+      "languages": ["en", "de", "fr", "it"],
+      "condition": {"any": [
+        {"subject.words": {"any_of": {
+          "en": ["password reset", "reset your password", "reset password", "new password"],
+          "de": ["Passwort zurücksetzen", "Kennwort zurücksetzen", "Passwort-Reset", "neues Passwort"],
+          "fr": ["réinitialiser votre mot de passe", "réinitialisation du mot de passe", "nouveau mot de passe"],
+          "it": ["reimposta la password", "reimpostazione della password", "nuova password"]
+        }}},
+        {"body.words": {"any_of": {
+          "en": ["password reset", "reset your password", "reset password"],
+          "de": ["Passwort zurücksetzen", "Kennwort zurücksetzen"],
+          "fr": ["réinitialiser votre mot de passe", "réinitialisation du mot de passe"],
+          "it": ["reimposta la password", "reimpostazione della password"]
+        }}}
+      ]}
+    },
+    {
+      "id": "security-alert",
+      "owner": "builtin",
+      "languages": ["en", "de", "fr", "it"],
+      "condition": {"any": [
+        {"subject.words": {"any_of": {
+          "en": ["security alert", "new sign-in", "suspicious sign-in", "unusual sign-in", "account locked", "suspicious activity"],
+          "de": ["Sicherheitswarnung", "Sicherheitshinweis", "neue Anmeldung", "verdächtige Anmeldung", "Konto gesperrt"],
+          "fr": ["alerte de sécurité", "nouvelle connexion", "connexion suspecte", "compte verrouillé"],
+          "it": ["avviso di sicurezza", "nuovo accesso", "accesso sospetto", "account bloccato"]
+        }}}
+      ]}
+    },
+    {
+      "id": "bank-alert",
+      "owner": "builtin",
+      "languages": ["en", "de", "fr", "it"],
+      "condition": {"any": [
+        {"subject.words": {"any_of": {
+          "en": ["card alert", "bank alert", "unusual transaction", "card declined", "low balance", "account statement"],
+          "de": ["Kartenwarnung", "Kontowarnung", "ungewöhnliche Transaktion", "Karte abgelehnt", "Kontoauszug"],
+          "fr": ["alerte carte", "alerte bancaire", "transaction inhabituelle", "carte refusée", "relevé de compte"],
+          "it": ["avviso carta", "avviso bancario", "transazione insolita", "carta rifiutata", "estratto conto"]
+        }}}
+      ]}
+    },
+    {
+      "id": "payment-change",
+      "owner": "builtin",
+      "languages": ["en", "de", "fr", "it"],
+      "condition": {"any": [
+        {"subject.words": {"any_of": {
+          "en": ["bank details", "banking details", "payment details", "new bank account", "IBAN"],
+          "de": ["Bankverbindung", "Bankdaten", "Kontoänderung", "neue Kontonummer", "IBAN"],
+          "fr": ["coordonnées bancaires", "changement de RIB", "nouveau RIB", "IBAN"],
+          "it": ["coordinate bancarie", "cambio IBAN", "nuovo conto corrente", "IBAN"]
+        }}},
+        {"body.words": {"any_of": {
+          "en": ["bank details", "banking details", "new bank account", "IBAN"],
+          "de": ["Bankverbindung", "Bankdaten", "neue Kontonummer", "IBAN"],
+          "fr": ["coordonnées bancaires", "nouveau RIB", "IBAN"],
+          "it": ["coordinate bancarie", "nuovo conto corrente", "IBAN"]
+        }}}
+      ]}
+    }
+  ]
+}

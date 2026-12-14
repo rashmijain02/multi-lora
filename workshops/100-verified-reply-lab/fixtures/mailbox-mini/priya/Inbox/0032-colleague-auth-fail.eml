@@ -1,0 +1,13 @@
+From: "Anika Weber" <anika.weber@northwind.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Thu, 05 Feb 2026 09:00:00 +0000
+Subject: Quick favour
+Message-ID: <0032-colleague-auth-fail.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: auth-fail
+Authentication-Results: mx.example; dmarc=fail
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Can you buy three gift cards for a client? Anika

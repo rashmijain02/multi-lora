@@ -1,0 +1,13 @@
+From: "Maria Lopez" <maria.lopez@acme-example.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Mon, 26 Jan 2026 09:00:00 +0000
+Subject: Order 88120 update
+Message-ID: <0022-lookalike-hyphen.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: lookalike-domain
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello, the order has a new delivery address. Maria

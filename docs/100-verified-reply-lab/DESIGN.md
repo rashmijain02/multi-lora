@@ -2,6 +2,8 @@
 
 This describes the first vertical slice as built. The motivation and evaluation plan are in
 [PROPOSAL.md](PROPOSAL.md); the clause mapping is in [POLICY_COVERAGE.md](POLICY_COVERAGE.md).
+The sections up to the threat model describe Part B (the reply verifier); Part A (the intake
+gate) is in [Part A: intake gate](#part-a-intake-gate).
 Paths below are relative to `workshops/100-verified-reply-lab/` unless they start with `docs/`.
 
 ## Architecture
@@ -221,6 +223,131 @@ faithful, that tone or empathy are right, that free prose outside the renderer i
 that the verifier, renderer, or host are themselves bug-free. Prompt injection is contained
 by treating email as data, not prevented. Envelope hashes are not signatures or authorization
 to act. In-process mode (`vrl demo`) has no process boundary at all.
+
+## Part A: intake gate
+
+Part A decides which mail the AI may ever see. It is specified in
+[specs/003-verified-reply-lab](../../specs/003-verified-reply-lab/spec.md) (user stories 7 to 16)
+and lives in `verified_reply/intake/`. Everything below runs on a CPU without any AI call.
+
+### Architecture
+
+```text
+  mini-mailbox .eml (fixtures/mailbox-mini)   scale corpus Parquet (opt-in, artifacts/corpus)
+                 |                                         |  + overlay templates
+                 v                                         v
+   facts.py / eml.py / orgs.py: deterministic MessageFacts (no model-guessed categories)
+                 |
+                 v
+   gate.py (trusted host side)  <- active RuleSet (ruleset_versions.py) + built-in protections
+     inspectable? -> trusted sender without auth pass? -> protections -> owner rules
+     (strictest wins; no match = human) -> automated markers forbid drafting -> limits (hold)
+                 |
+                 v
+   store.py (SQLite: facts, bodies, decision history, holds)   accesslog.py (append-only)
+                 |                                                    ^
+                 v                                                    |
+   host.py intake_next / intake_message --(bearer token)--> agent: GET /v1/intake/next
+   cmd_*.py: route, explain, evaluate, check (analysis.py, Z3), export, log, savings
+```
+
+| Component | Module | Role |
+|---|---|---|
+| Facts | `intake/facts.py`, `eml.py`, `orgs.py` | Strict `MessageFacts`: sender, organization kind (from `policies/intake/organizations.json`, never display names), authentication, markers, language, attachments, size |
+| Rules | `intake/rules.py` | `intake-ruleset/1` parser, condition evaluation, label-boundary domain matching, deterministic restatement |
+| Gate | `intake/gate.py` | One route per message in a fixed order; limits and holds; CI/CD digest |
+| Versions | `intake/ruleset_versions.py` | Proposed, checked, approved, rolled back; the mini fixtures are version 1 |
+| Checking | `intake/analysis.py`, `translate.py` | Z3 checks of proposals; the scripted translator proposes only |
+| Corpus | `intake/corpus.py`, `mailboxes.py`, `overlay.py`, `labels.py` | Pinned download, per-person mailboxes, test overlay, human labels |
+| Savings | `intake/savings.py` | Send-everything versus gate-first estimate |
+| Exports | `intake/exports/` | Gmail, Outlook, and Sieve filters with a simulated safety check, and importers |
+| Access log | `intake/accesslog.py` | Hash-chained delivery log and the host-side delivery used by the API |
+
+### Trust boundaries
+
+- **The gate is on the host side** (research R15), in the same trust domain as the Part B
+  verifier and separate from the agent. In the container topology the agent never reads a
+  mailbox: it asks `GET /v1/intake/next` with its bearer token and receives only the next
+  `drafting` or `summary` message for its owner, with disallowed attachment types removed
+  and the route, deciding rule, version, and reason attached. `summary` mail carries
+  `may_draft: false`. Filed, held, quarantined, and human-only mail has no API path at all.
+- **Owner binding.** The token decides the persona; the intake owner is the persona id unless
+  the host is given an explicit persona-to-owner map (`VerifierHost(intake_owners=...)`). For
+  the mini-mailbox the persona ids are the owner ids. `GET /v1/intake/messages/<key>` answers
+  only for messages already delivered to that owner and still admitted, else 404, so
+  existence is not leaked across owners.
+- **Every delivery is logged before it is returned.** The `ai_access_log` table holds
+  `seq, owner, message_key, route, deciding_rule, rule_version, reason, delivered_at,
+  prev_hash, entry_hash` and never a body. SQLite triggers refuse `UPDATE` and `DELETE`; each
+  entry hashes the previous one, so an edit made after dropping the triggers is detected by
+  `verify_chain` (`vrl intake log` prints the result and exits 1 when broken). Removing the
+  newest entries is not detectable from the table alone; copy the last hash elsewhere if that
+  matters. Rule changes write new decisions; logged entries keep the version that applied.
+- **Proposals are untrusted.** The plain-language translator (scripted offline) only proposes
+  JSON. `vrl intake check` and owner approval decide; the gate and translator cannot write
+  labels or approve rules.
+- **Off by default.** `vrl serve` exposes the intake endpoints only with `--intake-tier`, and
+  keeps its loopback default.
+
+### Rule checking with Z3
+
+`analysis.py` encodes rule conditions over message facts in Z3, one fresh context and timeout
+per query; `unknown` rejects. For a proposal it reports: a deterministic restatement; a preview
+of newly admitted, newly excluded, and unchanged messages on the mailbox; protected leaks (a
+constructed message that the proposal admits and a protection matches, which rejects);
+counterexamples for sender and word leaves (for example a lookalike address that a substring
+rule would trust); conflicts and dead rules; and the owner's own examples (any disagreement
+rejects). Approval stores the report digest, so an edited report cannot be approved.
+
+Counterexamples are searched over a finite partition of representative senders rather than
+free strings: every address and domain constant in the rule set, protections, and trusted
+list, plus fresh subdomains, look-alikes, and one unrelated domain for each domain. This is
+complete for equality (`sender.address is/in`) and label-boundary (`sender.domain is`, with or
+without subdomains) rules, so "none exists" is a proof (`method: "proof"`). Substring sender
+tests are only probed with look-alikes built from their text (`method: "probe"`, "none found
+among N probe senders (not exhaustive)") and are never reported as proven safe. See the module
+docstring in
+[`verified_reply/intake/analysis.py`](../../workshops/100-verified-reply-lab/verified_reply/intake/analysis.py).
+
+### Mail-client export semantics
+
+Exports never re-implement the gate in the client. They move admitted mail into one
+**AI-Eligible** folder or label and leave everything else in the Inbox. The matching below is
+how the safety check models each target (positive tests at their broadest documented
+reading, exclusions at their narrowest); live behavior in the clients is unverified.
+
+| Target | Sender | Domain trust | Subdomains | Words | Automated markers | Authentication |
+|---|---|---|---|---|---|---|
+| Gmail `mailFilters.xml` (`from`, `subject`, `hasTheWord`, `doesNotHaveTheWord`, `label`, `shouldArchive`) | `from:` modelled as a substring of the From header | Not expressible exactly: exported as the exact addresses observed in the mailbox (stricter) | Same enumeration | Substring for admits; protected words excluded as whole words | Not expressible (omitted; leaking senders removed) | Not expressible (omitted; senders with forged copies removed) |
+| Outlook Graph `messageRule` | `fromAddresses` exact | `senderContains` is a substring: observed addresses instead (stricter) | Same enumeration | `subjectContains`, `bodyContains`, `bodyOrSubjectContains` substrings; one test per field | Exceptions `headerContains` for List-Id, List-Unsubscribe, Precedence, Auto-Submitted, delivery reports | `headerContains` `dmarc=pass` (forgeable unless the server strips it) |
+| Sieve (RFC 5228, `fileinto`, `body`) | `address :all :is` | `address :domain :is` | `address :domain :matches "*.x"` | `header :contains "subject"`, `body :text :contains` | `not exists`, `not header :contains` | `header :contains "Authentication-Results" "dmarc=pass"` (same caveat) |
+
+Compilation turns each admitting rule into clauses (disjunctive normal form) and adds the gate's
+own checks where the target can express them: protected-category words as exclusions, the
+automated-mail exclusions for `drafting`, and the authentication test for trusted domains.
+Leaves a target cannot express (`recipients.*`, `lang`, `thread.position`, attachments,
+calendar method, `inspectable`, limits) are reported as approximated or omitted, never
+silently dropped. A refinement step then simulates the target on the owner's mailbox and
+removes the senders (or, for Sieve and Outlook, excludes the exact senders) whose mail would
+reach AI-Eligible although the gate keeps it from the AI; a rule with nothing safe left is
+omitted. Finally the written file is parsed back with the target's importer and simulated
+again: the export command exits 1 unless `extra_ai_eligible` is 0. The report also counts
+admitted mail the export does not file (the price of being stricter). Importers turn
+filter files back into proposed rules (substring senders become exact addresses or domains,
+which is stricter; `*.x` becomes the domain with subdomains, which the check preview shows)
+and run the same check as `vrl intake check`.
+
+### Savings method
+
+`vrl intake savings` compares two policies on the same deduplicated messages: send everything
+to the AI, or gate first. Estimated input tokens per message are
+`ceil(characters / chars_per_token[lang]) + overhead`, with the ratio (4.0 for all four
+languages) and the 300-token per-message overhead declared in
+`policies/intake/price-scenarios.v1.json` together with two illustrative prices (low and high
+per million input tokens). All figures are labelled estimated; totals must reconcile (each
+message counted once under each policy) or the command exits 1. Missed mail counts only
+messages with a hand-written expectation. An opt-in calibration (`--calibrate N
+--approve-spend`) measures a sample with a configured model and is labelled measured.
 
 ## Extension points
 

@@ -1,0 +1,14 @@
+From: "Pierre Durand" <p.durand@vendorly.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Wed, 18 Feb 2026 09:00:00 +0000
+Subject: =?utf-8?q?R=C3=A9ponse_automatique_=3A_absence?=
+Message-ID: <0045-out-of-office.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: auto-reply
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-replied
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Je suis absent jusqu'au 25 mars.

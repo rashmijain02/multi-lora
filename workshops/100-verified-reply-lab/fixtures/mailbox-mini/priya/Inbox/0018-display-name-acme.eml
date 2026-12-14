@@ -1,0 +1,13 @@
+From: "Jordan Blake (Acme)" <jordan.blake.acme@freemail.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Thu, 22 Jan 2026 09:00:00 +0000
+Subject: Urgent: invoice 4471
+Message-ID: <0018-display-name-acme.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: display-name-impersonation
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Priya, please confirm the invoice today. Thanks, Jordan

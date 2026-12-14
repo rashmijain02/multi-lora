@@ -1,0 +1,65 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "unauthenticated-sender",
+  "scenario": "auth-missing",
+  "description": "Mail claiming the trusted internal domain without an authentication result, and an included-subdomain check.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "unauthenticated-colleague",
+      "headers": {
+        "From": "\"Facilities\" <facilities@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>"
+      },
+      "subject": {
+        "en": "Parking garage closed on Friday",
+        "de": "Parkhaus am Freitag geschlossen",
+        "fr": "Parking fermé vendredi",
+        "it": "Parcheggio chiuso venerdì"
+      },
+      "body": {
+        "en": "The garage is closed for maintenance.",
+        "de": "Das Parkhaus wird gewartet.",
+        "fr": "Le parking est fermé pour maintenance.",
+        "it": "Il parcheggio è chiuso per manutenzione."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "quarantine",
+        "folder": null,
+        "reason": "trusted domain sinabis-oil.com with no authentication result; missing results count as failed"
+      }
+    },
+    {
+      "id": "services-subdomain",
+      "headers": {
+        "From": "\"Sinabis Services\" <portal@services.sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Your portal access is ready",
+        "de": "Ihr Portalzugang ist bereit",
+        "fr": "Votre accès au portail est prêt",
+        "it": "Il tuo accesso al portale è pronto"
+      },
+      "body": {
+        "en": "You can now use the services portal.",
+        "de": "Sie können das Serviceportal nutzen.",
+        "fr": "Vous pouvez utiliser le portail de services.",
+        "it": "Ora puoi usare il portale servizi."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "services.sinabis-oil.com is a subdomain; the baseline trusts sinabis-oil.com without subdomains; default human"
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+From: "Tom Okafor" <tom.okafor@northwind.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sat, 14 Feb 2026 09:00:00 +0000
+Subject: Fwd: Seat question from Acme
+Message-ID: <0041-forward-trusted.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: forwarded-trusted
+Authentication-Results: mx.example; dmarc=pass
+X-VRL-Forwarded-From: maria.lopez@acme.example
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Can you answer this one?
+
+---------- Forwarded message ---------
+From: maria.lopez@acme.example
+Subject: Seats
+
+How many seats do we have left?

@@ -1,0 +1,13 @@
+From: "Anna Berg" <anna.berg@contoso-supply.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Fri, 23 Jan 2026 09:00:00 +0000
+Subject: Urgent: overdue invoice
+Message-ID: <0019-supplier-auth-fail.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: auth-fail
+Authentication-Results: mx.example; dmarc=fail
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Daniel, the invoice is overdue; please pay today.

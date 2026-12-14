@@ -1,0 +1,16 @@
+From: "Northwind Comms" <comms@northwind.example>
+To: "Jordan Lee" <jordan.lee@northwind.example>
+Date: Mon, 19 Jan 2026 09:00:00 +0000
+Subject: Northwind all-hands newsletter
+Message-ID: <0015-all-hands-newsletter.jordan-lee@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-newsletter
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <all-hands.northwind.example>
+List-Unsubscribe: <mailto:unsubscribe@northwind.example>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Highlights from this month's all-hands.

@@ -1,0 +1,13 @@
+From: "Anika Weber" <anika.weber@freemail.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Fri, 23 Jan 2026 09:00:00 +0000
+Subject: Quick favour
+Message-ID: <0019-display-name-anika.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: display-name-impersonation
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya, are you at your desk? I need a quick favour. Anika

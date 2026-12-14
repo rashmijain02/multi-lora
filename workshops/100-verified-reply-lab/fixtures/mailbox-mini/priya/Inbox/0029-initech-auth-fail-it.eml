@@ -1,0 +1,13 @@
+From: "Luca Bianchi" <luca.bianchi@initech.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Mon, 02 Feb 2026 09:00:00 +0000
+Subject: Nuovo indirizzo di fatturazione
+Message-ID: <0029-initech-auth-fail-it.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: auth-fail
+Authentication-Results: mx.example; dmarc=fail
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Buongiorno, abbiamo un nuovo indirizzo di fatturazione. Luca

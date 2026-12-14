@@ -1,0 +1,13 @@
+From: "Northbank" <no-reply@northbank.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Fri, 16 Jan 2026 09:00:00 +0000
+Subject: Your one-time code is 771204
+Message-ID: <0012-otp.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: otp
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Use the one-time code 771204 to sign in. Do not share it.

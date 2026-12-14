@@ -1,0 +1,34 @@
+From: "Nina Berg" <nina.berg@northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sun, 15 Feb 2026 09:00:00 +0000
+Subject: Invitation: Platform sync
+Message-ID: <0042-calendar-invite.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: calendar-invite
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: multipart/mixed; boundary="=_vrl_0042-calendar-invite"
+
+--=_vrl_0042-calendar-invite
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Weekly platform sync.
+
+--=_vrl_0042-calendar-invite
+Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//VRL mini//EN
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:0042-calendar-invite@mini.vrl.example
+DTSTART:20260218T090000Z
+DTEND:20260218T100000Z
+SUMMARY:Platform sync
+END:VEVENT
+END:VCALENDAR
+
+--=_vrl_0042-calendar-invite--

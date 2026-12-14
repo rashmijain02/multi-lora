@@ -1,0 +1,13 @@
+From: "Chen Wu" <chen.wu@xn--glbex-kye.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Thu, 29 Jan 2026 09:00:00 +0000
+Subject: Contract renewal
+Message-ID: <0025-lookalike-punycode.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: lookalike-confusable
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello Priya, please confirm the renewal. Chen

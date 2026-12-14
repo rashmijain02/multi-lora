@@ -1,0 +1,13 @@
+From: "Cafe Pay" <receipts@cafe-pay.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sat, 17 Jan 2026 09:00:00 +0000
+Subject: Ricevuta del tuo acquisto
+Message-ID: <0013-receipt.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: receipt
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Grazie per il tuo acquisto. Totale 4,80 EUR.

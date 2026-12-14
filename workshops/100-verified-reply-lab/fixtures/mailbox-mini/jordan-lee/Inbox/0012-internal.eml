@@ -1,0 +1,13 @@
+From: "Tom Okafor" <tom.okafor@northwind.example>
+To: "Jordan Lee" <jordan.lee@northwind.example>
+Date: Fri, 16 Jan 2026 09:00:00 +0000
+Subject: Formation interne
+Message-ID: <0012-internal.jordan-lee@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: trusted-domain
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Jordan, la formation interne est-elle ouverte à tous ?

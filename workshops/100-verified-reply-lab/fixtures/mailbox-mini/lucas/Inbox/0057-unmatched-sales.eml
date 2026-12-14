@@ -1,0 +1,13 @@
+From: "Vendorly Sales" <sales@vendorly.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Mon, 02 Mar 2026 09:00:00 +0000
+Subject: Can we show you our new monitoring tool?
+Message-ID: <0057-unmatched-sales.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: unmatched
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Lucas, do you have 15 minutes next week for a demo?

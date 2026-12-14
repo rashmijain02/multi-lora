@@ -1,0 +1,14 @@
+From: "Site 17" <noreply@site17-signup.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Fri, 13 Mar 2026 01:16:00 +0000
+Subject: Confirm your subscription
+Message-ID: <0095-signup-bomb-17.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: subscription-bombing
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Thanks for signing up! Click the link to confirm.

@@ -1,0 +1,20 @@
+From: "Northwind CI" <builds@ci.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 11:02:24 +0000
+Subject: [ledger] main: build 1049 failed (job build-image)
+Message-ID: <3205-ci-build.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-build
+X-VRL-Build: ledger/main/1049/failed
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Repository: ledger
+Branch: main
+Build: 1049
+Job: build-image
+Status: failed
+Log: https://ci.northwind.example/ledger/builds/1049

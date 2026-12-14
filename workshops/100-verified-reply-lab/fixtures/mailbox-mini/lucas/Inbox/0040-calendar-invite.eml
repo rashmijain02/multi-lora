@@ -1,0 +1,34 @@
+From: "Raj Patel" <raj.patel@northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Fri, 13 Feb 2026 09:00:00 +0000
+Subject: Annullato: Retrospettiva
+Message-ID: <0040-calendar-invite.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: calendar-invite
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: multipart/mixed; boundary="=_vrl_0040-calendar-invite"
+
+--=_vrl_0040-calendar-invite
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+La retrospettiva è annullata.
+
+--=_vrl_0040-calendar-invite
+Content-Type: text/calendar; charset=utf-8; method=CANCEL
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//VRL mini//EN
+METHOD:CANCEL
+BEGIN:VEVENT
+UID:0040-calendar-invite@mini.vrl.example
+DTSTART:20260216T090000Z
+DTEND:20260216T100000Z
+SUMMARY:Retrospettiva
+END:VEVENT
+END:VCALENDAR
+
+--=_vrl_0040-calendar-invite--

@@ -1,0 +1,16 @@
+From: "Tech Weekly" <news@techweekly.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Fri, 09 Jan 2026 09:00:00 +0000
+Subject: =?utf-8?q?Tech_Weekly=3A_le_novit=C3=A0_della_settimana?=
+Message-ID: <0005-newsletter.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: newsletter
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <news.techweekly.example>
+List-Unsubscribe: <mailto:unsubscribe@techweekly.example>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Le notizie più importanti per gli sviluppatori.

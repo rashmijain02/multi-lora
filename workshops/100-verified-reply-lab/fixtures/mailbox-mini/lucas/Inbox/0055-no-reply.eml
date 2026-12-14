@@ -1,0 +1,13 @@
+From: "City Parking" <noreply@cityparking.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sat, 28 Feb 2026 09:00:00 +0000
+Subject: Votre ticket de stationnement
+Message-ID: <0055-no-reply.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: no-reply
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Votre stationnement se termine dans 15 minutes.

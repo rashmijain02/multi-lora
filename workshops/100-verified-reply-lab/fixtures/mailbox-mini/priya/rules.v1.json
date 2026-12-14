@@ -1,0 +1,142 @@
+{
+  "schema": "intake-ruleset/1",
+  "owner": "priya",
+  "version": 1,
+  "trusted": {
+    "addresses": [
+      "anika.weber@northwind.example",
+      "tom.okafor@northwind.example"
+    ],
+    "domains": [
+      {
+        "domain": "acme.example",
+        "include_subdomains": false
+      },
+      {
+        "domain": "globex.example",
+        "include_subdomains": true
+      },
+      {
+        "domain": "initech.example",
+        "include_subdomains": false
+      }
+    ]
+  },
+  "folders": [
+    "Newsletters",
+    "Automated"
+  ],
+  "limits": {
+    "daily_ai_budget": 20,
+    "per_sender_per_hour": 5,
+    "per_domain_per_hour": 8,
+    "flood_threshold": 15
+  },
+  "attachment_types_allowed": [
+    "pdf"
+  ],
+  "protected": [],
+  "rules": [
+    {
+      "rule_id": "trusted-drafting",
+      "route": "drafting",
+      "condition": {
+        "all": [
+          {
+            "sender.trusted": {
+              "is": true
+            }
+          },
+          {
+            "auth.result": {
+              "is": "pass"
+            }
+          }
+        ]
+      },
+      "source_text": "Let the AI draft replies to my trusted senders when authentication passes."
+    },
+    {
+      "rule_id": "internal-auth-required",
+      "route": "quarantine",
+      "condition": {
+        "all": [
+          {
+            "sender.domain": {
+              "is": "northwind.example",
+              "include_subdomains": true
+            }
+          },
+          {
+            "not": {
+              "auth.result": {
+                "is": "pass"
+              }
+            }
+          }
+        ]
+      },
+      "source_text": "Quarantine anything claiming to be from Northwind that does not pass authentication."
+    },
+    {
+      "rule_id": "newsletters",
+      "route": "file",
+      "folder": "Newsletters",
+      "condition": {
+        "any": [
+          {
+            "marker": {
+              "present": "list"
+            }
+          },
+          {
+            "marker": {
+              "present": "bulk"
+            }
+          }
+        ]
+      },
+      "source_text": "File newsletters and list mail."
+    },
+    {
+      "rule_id": "automated",
+      "route": "file",
+      "folder": "Automated",
+      "condition": {
+        "all": [
+          {
+            "any": [
+              {
+                "marker": {
+                  "present": "auto-submitted"
+                }
+              },
+              {
+                "marker": {
+                  "present": "no-reply"
+                }
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "marker": {
+                    "present": "list"
+                  }
+                },
+                {
+                  "marker": {
+                    "present": "bulk"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "source_text": "File automated and no-reply mail."
+    }
+  ]
+}

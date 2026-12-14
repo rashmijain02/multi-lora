@@ -1,0 +1,13 @@
+From: "Initech Legal" <legal@legal.initech.example>
+To: "Marcus Reid" <marcus.reid@northwind.example>
+Date: Thu, 15 Jan 2026 09:00:00 +0000
+Subject: Termine per la firma
+Message-ID: <0011-trusted.marcus@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: trusted-sender
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Possiamo fissare la firma per lunedì?

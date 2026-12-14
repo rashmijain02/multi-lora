@@ -1,0 +1,17 @@
+From: "Maria Lopez" <maria.lopez@acme.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Tue, 06 Jan 2026 09:00:00 +0000
+Subject: Order 88120 delivery date
+Message-ID: <0002-acme-order-status.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-customer
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello,
+
+Can you confirm when order 88120 will ship?
+
+Maria Lopez

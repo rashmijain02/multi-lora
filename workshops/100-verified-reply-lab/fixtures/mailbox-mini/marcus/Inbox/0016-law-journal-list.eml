@@ -1,0 +1,16 @@
+From: "Law Journal" <editor@lawjournal.example>
+To: "Marcus Reid" <marcus.reid@northwind.example>
+Date: Tue, 20 Jan 2026 09:00:00 +0000
+Subject: Law Journal weekly
+Message-ID: <0016-law-journal-list.marcus@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: newsletter
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <weekly.lawjournal.example>
+List-Unsubscribe: <mailto:unsubscribe@lawjournal.example>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+This week: three rulings on data protection.

@@ -1,0 +1,13 @@
+From: "Northwind Identity" <no-reply@id.northwind.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Thu, 22 Jan 2026 09:00:00 +0000
+Subject: Sicherheitswarnung: neue Anmeldung
+Message-ID: <0018-security-alert.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: security-alert
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Es gab eine neue Anmeldung bei Ihrem Konto.

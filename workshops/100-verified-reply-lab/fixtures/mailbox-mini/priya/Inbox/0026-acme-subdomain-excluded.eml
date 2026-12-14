@@ -1,0 +1,13 @@
+From: "Acme Support" <team@support.acme.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Fri, 30 Jan 2026 09:00:00 +0000
+Subject: Ticket 2210 closed
+Message-ID: <0026-acme-subdomain-excluded.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-subdomain-excluded
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello Priya, ticket 2210 is closed. Acme Support

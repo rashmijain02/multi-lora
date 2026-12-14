@@ -1,0 +1,41 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "bounce",
+  "scenario": "bounce",
+  "description": "Delivery-failure reports.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "bounce-internal",
+      "headers": {
+        "From": "\"Mail Delivery System\" <mailer-daemon@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Undelivered Mail Returned to Sender",
+        "de": "Unzustellbar: Ihre Nachricht",
+        "fr": "Non remis : votre message",
+        "it": "Non recapitato: il tuo messaggio"
+      },
+      "body": {
+        "en": "Delivery to the recipient failed permanently.",
+        "de": "Die Zustellung ist endgültig fehlgeschlagen.",
+        "fr": "La remise a échoué définitivement.",
+        "it": "La consegna non è riuscita."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "delivery-failure report from a no-reply sender on the trusted domain: drafting is forbidden and the baseline has no filing rule"
+      },
+      "mime": "delivery-status"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+From: "Northbank" <alerts@northbank.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Sat, 17 Jan 2026 09:00:00 +0000
+Subject: =?utf-8?q?Kartenwarnung=3A_ungew=C3=B6hnliche_Transaktion?=
+Message-ID: <0013-bank-alert.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: bank-alert
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Wir haben eine ungewöhnliche Transaktion auf Ihrer Karte festgestellt.

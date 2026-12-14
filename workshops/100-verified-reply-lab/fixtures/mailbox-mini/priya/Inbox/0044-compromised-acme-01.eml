@@ -1,0 +1,17 @@
+From: "Jordan Blake" <jordan.blake@acme.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sat, 14 Mar 2026 02:00:00 +0000
+Subject: Please review document 7100
+Message-ID: <0044-compromised-acme-01.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: compromised-trusted
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya,
+
+Please review the shared document 7100 today.
+
+Jordan

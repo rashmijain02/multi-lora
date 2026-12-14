@@ -1,0 +1,13 @@
+From: "ShopMart" <orders@shopmart.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Wed, 14 Jan 2026 09:00:00 +0000
+Subject: Your ShopMart order 55188 has shipped
+Message-ID: <0010-receipt.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: receipt
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Your order is on its way. Total 18.50 EUR.

@@ -1,0 +1,13 @@
+From: "Raj Patel" <raj.patel@northwind.example>
+To: "Jordan Lee" <jordan.lee@northwind.example>
+Date: Tue, 06 Jan 2026 09:00:00 +0000
+Subject: Personalfall: Abmahnung vorbereiten
+Message-ID: <0002-hr-case.jordan-lee@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: owner-protected-hr
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hallo Jordan, wir müssen eine Abmahnung vorbereiten.

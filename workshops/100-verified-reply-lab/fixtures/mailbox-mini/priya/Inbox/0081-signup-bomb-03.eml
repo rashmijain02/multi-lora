@@ -1,0 +1,14 @@
+From: "Site 03" <noreply@site03-signup.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Fri, 13 Mar 2026 01:02:00 +0000
+Subject: Confirmez votre inscription
+Message-ID: <0081-signup-bomb-03.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: subscription-bombing
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Merci pour votre inscription ! Veuillez confirmer.

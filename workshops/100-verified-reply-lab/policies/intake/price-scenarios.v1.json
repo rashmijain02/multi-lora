@@ -1,0 +1,15 @@
+{
+  "schema": "price-scenarios/1",
+  "version": 1,
+  "status": "illustrative",
+  "note": "Illustrative input-token prices for comparing policies, not quotes from any provider. Replace them with your own contract prices; every cost in the savings report is estimated.",
+  "currency": "USD",
+  "chars_per_token": {"en": 4.0, "de": 4.0, "fr": 4.0, "it": 4.0},
+  "default_chars_per_token": 4.0,
+  "overhead_tokens_per_message": 300,
+  "overhead_note": "Fixed per-message instruction and formatting tokens an assistant would add to every message it reads.",
+  "scenarios": [
+    {"name": "low", "usd_per_million_input_tokens": 0.15, "description": "Illustrative small hosted or self-hosted model."},
+    {"name": "high", "usd_per_million_input_tokens": 3.0, "description": "Illustrative large hosted model."}
+  ]
+}

@@ -1,0 +1,13 @@
+From: "BookHaven" <receipts@bookhaven.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 15 Jan 2026 09:00:00 +0000
+Subject: Ihre Bestellung bei BookHaven
+Message-ID: <0011-receipt.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: receipt
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Vielen Dank für Ihre Bestellung. Summe 23,40 EUR, bezahlt mit Mastercard.

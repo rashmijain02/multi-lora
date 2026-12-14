@@ -1,0 +1,36 @@
+From: "Anna Berg" <anna.berg@contoso-supply.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Sat, 24 Jan 2026 09:00:00 +0000
+Subject: Framework agreement draft
+Message-ID: <0020-supplier-docx.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: attachment-not-allowed
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: multipart/mixed; boundary="=_vrl_0020-supplier-docx"
+
+--=_vrl_0020-supplier-docx
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello Daniel,
+
+attached is the framework agreement draft and the signed cover sheet.
+
+Anna
+
+--=_vrl_0020-supplier-docx
+Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document; name="agreement-draft.docx"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="agreement-draft.docx"
+
+cGxhY2Vob2xkZXIgYWdyZWVtZW50LWRyYWZ0LmRvY3g=
+
+--=_vrl_0020-supplier-docx
+Content-Type: application/pdf; name="cover-sheet.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="cover-sheet.pdf"
+
+cGxhY2Vob2xkZXIgY292ZXItc2hlZXQucGRm
+
+--=_vrl_0020-supplier-docx--

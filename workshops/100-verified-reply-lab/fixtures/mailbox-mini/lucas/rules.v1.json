@@ -1,0 +1,407 @@
+{
+  "schema": "intake-ruleset/1",
+  "owner": "lucas",
+  "version": 1,
+  "trusted": {
+    "addresses": [
+      "raj.patel@northwind.example",
+      "nina.berg@northwind.example"
+    ],
+    "domains": []
+  },
+  "folders": [
+    "Newsletters",
+    "Lists",
+    "Newsgroups",
+    "Receipts",
+    "Subscriptions",
+    "Social",
+    "Calendar",
+    "Auto-replies",
+    "Bounces",
+    "Notifications",
+    "Builds",
+    "Reviews",
+    "Dependencies",
+    "Deploys"
+  ],
+  "limits": {
+    "daily_ai_budget": 60,
+    "per_sender_per_hour": null,
+    "per_domain_per_hour": null,
+    "flood_threshold": null
+  },
+  "attachment_types_allowed": [
+    "pdf"
+  ],
+  "protected": [],
+  "rules": [
+    {
+      "rule_id": "trusted-drafting",
+      "route": "drafting",
+      "condition": {
+        "all": [
+          {
+            "sender.trusted": {
+              "is": true
+            }
+          },
+          {
+            "auth.result": {
+              "is": "pass"
+            }
+          }
+        ]
+      },
+      "source_text": "Let the AI draft replies to my trusted senders when authentication passes."
+    },
+    {
+      "rule_id": "internal-auth-required",
+      "route": "quarantine",
+      "condition": {
+        "all": [
+          {
+            "sender.domain": {
+              "is": "northwind.example",
+              "include_subdomains": true
+            }
+          },
+          {
+            "not": {
+              "auth.result": {
+                "is": "pass"
+              }
+            }
+          }
+        ]
+      },
+      "source_text": "Quarantine anything claiming to be from Northwind that does not pass authentication."
+    },
+    {
+      "rule_id": "newsletters",
+      "route": "file",
+      "folder": "Newsletters",
+      "condition": {
+        "all": [
+          {
+            "any": [
+              {
+                "marker": {
+                  "present": "list"
+                }
+              },
+              {
+                "marker": {
+                  "present": "bulk"
+                }
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "sender.domain": {
+                    "is": "lists.oss.example",
+                    "include_subdomains": true
+                  }
+                },
+                {
+                  "sender.domain": {
+                    "is": "news.usenet-gw.example",
+                    "include_subdomains": true
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "source_text": "File newsletters."
+    },
+    {
+      "rule_id": "lists",
+      "route": "file",
+      "folder": "Lists",
+      "condition": {
+        "sender.domain": {
+          "is": "lists.oss.example",
+          "include_subdomains": true
+        }
+      },
+      "source_text": "File mailing-list posts."
+    },
+    {
+      "rule_id": "newsgroups",
+      "route": "file",
+      "folder": "Newsgroups",
+      "condition": {
+        "sender.domain": {
+          "is": "news.usenet-gw.example",
+          "include_subdomains": true
+        }
+      },
+      "source_text": "File newsgroup digests."
+    },
+    {
+      "rule_id": "receipts",
+      "route": "file",
+      "folder": "Receipts",
+      "condition": {
+        "any": [
+          {
+            "sender.domain": {
+              "is": "shopmart.example",
+              "include_subdomains": true
+            }
+          },
+          {
+            "sender.domain": {
+              "is": "bookhaven.example",
+              "include_subdomains": true
+            }
+          },
+          {
+            "sender.domain": {
+              "is": "cafe-pay.example",
+              "include_subdomains": true
+            }
+          }
+        ]
+      },
+      "source_text": "File receipts."
+    },
+    {
+      "rule_id": "subscriptions",
+      "route": "file",
+      "folder": "Subscriptions",
+      "condition": {
+        "any": [
+          {
+            "sender.domain": {
+              "is": "streamflix.example",
+              "include_subdomains": true
+            }
+          },
+          {
+            "sender.domain": {
+              "is": "cloudnotes.example",
+              "include_subdomains": true
+            }
+          }
+        ]
+      },
+      "source_text": "File subscription renewals."
+    },
+    {
+      "rule_id": "social",
+      "route": "file",
+      "folder": "Social",
+      "condition": {
+        "any": [
+          {
+            "sender.domain": {
+              "is": "socialnet.example",
+              "include_subdomains": true
+            }
+          },
+          {
+            "sender.domain": {
+              "is": "photoshare.example",
+              "include_subdomains": true
+            }
+          }
+        ]
+      },
+      "source_text": "File social notifications."
+    },
+    {
+      "rule_id": "calendar",
+      "route": "file",
+      "folder": "Calendar",
+      "condition": {
+        "marker": {
+          "present": "calendar"
+        }
+      },
+      "source_text": "File calendar mail."
+    },
+    {
+      "rule_id": "auto-replies",
+      "route": "file",
+      "folder": "Auto-replies",
+      "condition": {
+        "marker": {
+          "present": "auto-reply"
+        }
+      },
+      "source_text": "File automatic replies."
+    },
+    {
+      "rule_id": "bounces",
+      "route": "file",
+      "folder": "Bounces",
+      "condition": {
+        "marker": {
+          "present": "delivery-failure"
+        }
+      },
+      "source_text": "File bounces."
+    },
+    {
+      "rule_id": "notifications",
+      "route": "file",
+      "folder": "Notifications",
+      "condition": {
+        "all": [
+          {
+            "marker": {
+              "present": "no-reply"
+            }
+          },
+          {
+            "not": {
+              "marker": {
+                "present": "delivery-failure"
+              }
+            }
+          }
+        ]
+      },
+      "source_text": "File no-reply notifications."
+    },
+    {
+      "rule_id": "builds",
+      "route": "file",
+      "folder": "Builds",
+      "condition": {
+        "all": [
+          {
+            "sender.address": {
+              "is": "builds@ci.northwind.example"
+            }
+          },
+          {
+            "not": {
+              "all": [
+                {
+                  "sender.address": {
+                    "is": "builds@ci.northwind.example"
+                  }
+                },
+                {
+                  "subject.words": {
+                    "any_of": {
+                      "en": [
+                        "payments"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "subject.words": {
+                    "any_of": {
+                      "en": [
+                        "main"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "subject.words": {
+                    "any_of": {
+                      "en": [
+                        "failed"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "source_text": "File CI build notifications in Builds.",
+      "languages": [
+        "en"
+      ]
+    },
+    {
+      "rule_id": "ci-payments-main-failures",
+      "route": "summary",
+      "condition": {
+        "all": [
+          {
+            "sender.address": {
+              "is": "builds@ci.northwind.example"
+            }
+          },
+          {
+            "subject.words": {
+              "any_of": {
+                "en": [
+                  "payments"
+                ]
+              }
+            }
+          },
+          {
+            "subject.words": {
+              "any_of": {
+                "en": [
+                  "main"
+                ]
+              }
+            }
+          },
+          {
+            "subject.words": {
+              "any_of": {
+                "en": [
+                  "failed"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "languages": [
+        "en"
+      ],
+      "source_text": "Summarize failures on the main branch of the payments repository."
+    },
+    {
+      "rule_id": "reviews",
+      "route": "file",
+      "folder": "Reviews",
+      "condition": {
+        "sender.address": {
+          "is": "reviews@git.northwind.example"
+        }
+      },
+      "source_text": "File code-review notifications."
+    },
+    {
+      "rule_id": "dependencies",
+      "route": "file",
+      "folder": "Dependencies",
+      "condition": {
+        "sender.address": {
+          "is": "deps@git.northwind.example"
+        }
+      },
+      "source_text": "File dependency alerts."
+    },
+    {
+      "rule_id": "deploys",
+      "route": "file",
+      "folder": "Deploys",
+      "condition": {
+        "sender.address": {
+          "is": "deploy@ci.northwind.example"
+        }
+      },
+      "source_text": "File deploy notices."
+    }
+  ]
+}

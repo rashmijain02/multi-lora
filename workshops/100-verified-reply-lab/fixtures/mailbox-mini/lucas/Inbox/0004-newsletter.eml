@@ -1,0 +1,16 @@
+From: "Dev Digest" <digest@devdigest.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 08 Jan 2026 09:00:00 +0000
+Subject: =?utf-8?q?Dev_Digest_=3A_les_nouveaut=C3=A9s_de_la_semaine?=
+Message-ID: <0004-newsletter.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: newsletter
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <news.devdigest.example>
+List-Unsubscribe: <mailto:unsubscribe@devdigest.example>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Les nouvelles les plus importantes pour les développeurs cette semaine.

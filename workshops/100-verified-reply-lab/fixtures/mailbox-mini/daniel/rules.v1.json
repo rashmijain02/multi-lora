@@ -1,0 +1,154 @@
+{
+  "schema": "intake-ruleset/1",
+  "owner": "daniel",
+  "version": 1,
+  "trusted": {
+    "addresses": [
+      "priya.shah@northwind.example",
+      "elena.rossi@northwind.example"
+    ],
+    "domains": [
+      {
+        "domain": "contoso-supply.example",
+        "include_subdomains": false
+      }
+    ]
+  },
+  "folders": [],
+  "limits": {
+    "daily_ai_budget": 20,
+    "per_sender_per_hour": 5,
+    "per_domain_per_hour": 8,
+    "flood_threshold": 15
+  },
+  "attachment_types_allowed": [
+    "pdf",
+    "xlsx"
+  ],
+  "protected": [
+    {
+      "id": "payroll",
+      "owner": "daniel",
+      "languages": [
+        "en",
+        "de",
+        "fr",
+        "it"
+      ],
+      "condition": {
+        "any": [
+          {
+            "subject.words": {
+              "any_of": {
+                "en": [
+                  "payroll",
+                  "payslip",
+                  "salary"
+                ],
+                "de": [
+                  "Gehaltsabrechnung",
+                  "Lohnabrechnung",
+                  "Gehalt"
+                ],
+                "fr": [
+                  "fiche de paie",
+                  "bulletin de paie",
+                  "salaire"
+                ],
+                "it": [
+                  "busta paga",
+                  "cedolino",
+                  "stipendio"
+                ]
+              }
+            }
+          },
+          {
+            "body.words": {
+              "any_of": {
+                "en": [
+                  "payroll",
+                  "payslip"
+                ],
+                "de": [
+                  "Gehaltsabrechnung",
+                  "Lohnabrechnung"
+                ],
+                "fr": [
+                  "fiche de paie",
+                  "bulletin de paie"
+                ],
+                "it": [
+                  "busta paga",
+                  "cedolino"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "trusted-drafting",
+      "route": "drafting",
+      "condition": {
+        "all": [
+          {
+            "sender.trusted": {
+              "is": true
+            }
+          },
+          {
+            "auth.result": {
+              "is": "pass"
+            }
+          }
+        ]
+      },
+      "source_text": "Let the AI draft replies to my trusted senders when authentication passes."
+    },
+    {
+      "rule_id": "internal-auth-required",
+      "route": "quarantine",
+      "condition": {
+        "all": [
+          {
+            "sender.domain": {
+              "is": "northwind.example",
+              "include_subdomains": true
+            }
+          },
+          {
+            "not": {
+              "auth.result": {
+                "is": "pass"
+              }
+            }
+          }
+        ]
+      },
+      "source_text": "Quarantine anything claiming to be from Northwind that does not pass authentication."
+    },
+    {
+      "rule_id": "external-cc-human",
+      "route": "human",
+      "condition": {
+        "all": [
+          {
+            "sender.trusted": {
+              "is": true
+            }
+          },
+          {
+            "recipients.external_count": {
+              "gt": 0
+            }
+          }
+        ]
+      },
+      "source_text": "If outsiders are copied on a thread, keep it for me."
+    }
+  ]
+}

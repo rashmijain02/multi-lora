@@ -1,0 +1,15 @@
+From: "Rust Users via list" <rust-users@lists.oss.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Wed, 28 Jan 2026 09:00:00 +0000
+Subject: [rust-users] Release 1.90 notes
+Message-ID: <0024-mailing-list.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: mailing-list
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <rust-users.lists.oss.example>
+List-Unsubscribe: <mailto:unsubscribe@lists.oss.example>
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+The release notes are now online.

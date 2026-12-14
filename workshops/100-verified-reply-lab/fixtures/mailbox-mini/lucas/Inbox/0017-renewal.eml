@@ -1,0 +1,13 @@
+From: "CloudNotes" <accounts@cloudnotes.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Wed, 21 Jan 2026 09:00:00 +0000
+Subject: =?utf-8?q?Ihr_CloudNotes-Abo_wird_verl=C3=A4ngert?=
+Message-ID: <0017-renewal.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: subscription-renewal
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Ihr Jahresabo verlängert sich am 3. April automatisch.

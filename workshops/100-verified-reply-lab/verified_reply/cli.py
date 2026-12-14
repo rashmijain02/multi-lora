@@ -206,6 +206,9 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "activate":
             p.add_argument("--bundle", required=True)
         paths(p, cases=False)
+    from .intake.commands import register_intake
+
+    register_intake(sub)
     return parser
 
 
@@ -220,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
 
         return serve_main(argv[1:])
     args = build_parser().parse_args(argv)
+    if getattr(args, "func", None) is not None:
+        return args.func(args)
     handlers = {"verify": cmd_verify, "compare": cmd_compare,
                 "mutation-check": cmd_mutation_check, "demo": cmd_demo,
                 "operator": cmd_operator}

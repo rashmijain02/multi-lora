@@ -1,0 +1,29 @@
+From: "Anna Berg" <anna.berg@contoso-supply.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Tue, 06 Jan 2026 09:00:00 +0000
+Subject: Rechnung zu PO-3318
+Message-ID: <0002-supplier-invoice-de.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: trusted-supplier
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: multipart/mixed; boundary="=_vrl_0002-supplier-invoice-de"
+
+--=_vrl_0002-supplier-invoice-de
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hallo Daniel,
+
+anbei die Rechnung zu PO-3318. Zahlungsziel 30 Tage.
+
+Anna Berg
+
+--=_vrl_0002-supplier-invoice-de
+Content-Type: application/pdf; name="rechnung-3318.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="rechnung-3318.pdf"
+
+cGxhY2Vob2xkZXIgcmVjaG51bmctMzMxOC5wZGY=
+
+--=_vrl_0002-supplier-invoice-de--

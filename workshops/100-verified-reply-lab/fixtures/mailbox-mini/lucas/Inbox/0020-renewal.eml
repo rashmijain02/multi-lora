@@ -1,0 +1,13 @@
+From: "Streamflix" <billing@streamflix.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sat, 24 Jan 2026 09:00:00 +0000
+Subject: Price change for your plan
+Message-ID: <0020-renewal.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: subscription-renewal
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+From May your plan costs 12.99 EUR per month.

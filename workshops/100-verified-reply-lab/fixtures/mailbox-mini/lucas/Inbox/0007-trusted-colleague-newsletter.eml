@@ -1,0 +1,16 @@
+From: "Nina Berg" <nina.berg@northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sun, 11 Jan 2026 09:00:00 +0000
+Subject: Platform-Newsletter April
+Message-ID: <0007-trusted-colleague-newsletter.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: trusted-newsletter
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <platform-news.northwind.example>
+List-Unsubscribe: <mailto:unsubscribe@northwind.example>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Neu: schnellerer Build-Cache und Bereitschaftsplan.

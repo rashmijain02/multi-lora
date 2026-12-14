@@ -1,0 +1,20 @@
+From: "Northwind CI" <builds@ci.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 11:57:00 +0000
+Subject: [webshop] develop: build 1028 fixed (job lint)
+Message-ID: <3296-ci-build.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-build
+X-VRL-Build: webshop/develop/1028/fixed
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Repository: webshop
+Branch: develop
+Build: 1028
+Job: lint
+Status: fixed
+Log: https://ci.northwind.example/webshop/builds/1028

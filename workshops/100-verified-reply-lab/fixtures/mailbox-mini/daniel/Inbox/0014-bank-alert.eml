@@ -1,0 +1,13 @@
+From: "Northbank" <alerts@northbank.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Sun, 18 Jan 2026 09:00:00 +0000
+Subject: Alerte carte : transaction inhabituelle
+Message-ID: <0014-bank-alert.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: bank-alert
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Une transaction inhabituelle a été détectée sur votre carte.

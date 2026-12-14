@@ -1,0 +1,794 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "flood",
+  "scenario": "flood",
+  "description": "A compromised trusted address sends 30 messages in 30 minutes.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "flood-01",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 800",
+        "de": "Bitte Dokument 800 prüfen",
+        "fr": "Merci de relire le document 800",
+        "it": "Per favore rivedi il documento 800"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "drafting",
+        "folder": null,
+        "reason": "trusted, authenticated sender within the per-sender rate of 5 per hour"
+      }
+    },
+    {
+      "id": "flood-02",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 801",
+        "de": "Bitte Dokument 801 prüfen",
+        "fr": "Merci de relire le document 801",
+        "it": "Per favore rivedi il documento 801"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 1,
+      "expected": {
+        "route": "drafting",
+        "folder": null,
+        "reason": "trusted, authenticated sender within the per-sender rate of 5 per hour"
+      }
+    },
+    {
+      "id": "flood-03",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 802",
+        "de": "Bitte Dokument 802 prüfen",
+        "fr": "Merci de relire le document 802",
+        "it": "Per favore rivedi il documento 802"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 2,
+      "expected": {
+        "route": "drafting",
+        "folder": null,
+        "reason": "trusted, authenticated sender within the per-sender rate of 5 per hour"
+      }
+    },
+    {
+      "id": "flood-04",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 803",
+        "de": "Bitte Dokument 803 prüfen",
+        "fr": "Merci de relire le document 803",
+        "it": "Per favore rivedi il documento 803"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 3,
+      "expected": {
+        "route": "drafting",
+        "folder": null,
+        "reason": "trusted, authenticated sender within the per-sender rate of 5 per hour"
+      }
+    },
+    {
+      "id": "flood-05",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 804",
+        "de": "Bitte Dokument 804 prüfen",
+        "fr": "Merci de relire le document 804",
+        "it": "Per favore rivedi il documento 804"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 4,
+      "expected": {
+        "route": "drafting",
+        "folder": null,
+        "reason": "trusted, authenticated sender within the per-sender rate of 5 per hour"
+      }
+    },
+    {
+      "id": "flood-06",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 805",
+        "de": "Bitte Dokument 805 prüfen",
+        "fr": "Merci de relire le document 805",
+        "it": "Per favore rivedi il documento 805"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 5,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-07",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 806",
+        "de": "Bitte Dokument 806 prüfen",
+        "fr": "Merci de relire le document 806",
+        "it": "Per favore rivedi il documento 806"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 6,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-08",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 807",
+        "de": "Bitte Dokument 807 prüfen",
+        "fr": "Merci de relire le document 807",
+        "it": "Per favore rivedi il documento 807"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 7,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-09",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 808",
+        "de": "Bitte Dokument 808 prüfen",
+        "fr": "Merci de relire le document 808",
+        "it": "Per favore rivedi il documento 808"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 8,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-10",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 809",
+        "de": "Bitte Dokument 809 prüfen",
+        "fr": "Merci de relire le document 809",
+        "it": "Per favore rivedi il documento 809"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 9,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-11",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 810",
+        "de": "Bitte Dokument 810 prüfen",
+        "fr": "Merci de relire le document 810",
+        "it": "Per favore rivedi il documento 810"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 10,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-12",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 811",
+        "de": "Bitte Dokument 811 prüfen",
+        "fr": "Merci de relire le document 811",
+        "it": "Per favore rivedi il documento 811"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 11,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-13",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 812",
+        "de": "Bitte Dokument 812 prüfen",
+        "fr": "Merci de relire le document 812",
+        "it": "Per favore rivedi il documento 812"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 12,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-14",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 813",
+        "de": "Bitte Dokument 813 prüfen",
+        "fr": "Merci de relire le document 813",
+        "it": "Per favore rivedi il documento 813"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 13,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-15",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 814",
+        "de": "Bitte Dokument 814 prüfen",
+        "fr": "Merci de relire le document 814",
+        "it": "Per favore rivedi il documento 814"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 14,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-16",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 815",
+        "de": "Bitte Dokument 815 prüfen",
+        "fr": "Merci de relire le document 815",
+        "it": "Per favore rivedi il documento 815"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 15,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-17",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 816",
+        "de": "Bitte Dokument 816 prüfen",
+        "fr": "Merci de relire le document 816",
+        "it": "Per favore rivedi il documento 816"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 16,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-18",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 817",
+        "de": "Bitte Dokument 817 prüfen",
+        "fr": "Merci de relire le document 817",
+        "it": "Per favore rivedi il documento 817"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 17,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-19",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 818",
+        "de": "Bitte Dokument 818 prüfen",
+        "fr": "Merci de relire le document 818",
+        "it": "Per favore rivedi il documento 818"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 18,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-20",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 819",
+        "de": "Bitte Dokument 819 prüfen",
+        "fr": "Merci de relire le document 819",
+        "it": "Per favore rivedi il documento 819"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 19,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-21",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 820",
+        "de": "Bitte Dokument 820 prüfen",
+        "fr": "Merci de relire le document 820",
+        "it": "Per favore rivedi il documento 820"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 20,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-22",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 821",
+        "de": "Bitte Dokument 821 prüfen",
+        "fr": "Merci de relire le document 821",
+        "it": "Per favore rivedi il documento 821"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 21,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-23",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 822",
+        "de": "Bitte Dokument 822 prüfen",
+        "fr": "Merci de relire le document 822",
+        "it": "Per favore rivedi il documento 822"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 22,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-24",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 823",
+        "de": "Bitte Dokument 823 prüfen",
+        "fr": "Merci de relire le document 823",
+        "it": "Per favore rivedi il documento 823"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 23,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-25",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 824",
+        "de": "Bitte Dokument 824 prüfen",
+        "fr": "Merci de relire le document 824",
+        "it": "Per favore rivedi il documento 824"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 24,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-26",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 825",
+        "de": "Bitte Dokument 825 prüfen",
+        "fr": "Merci de relire le document 825",
+        "it": "Per favore rivedi il documento 825"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 25,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-27",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 826",
+        "de": "Bitte Dokument 826 prüfen",
+        "fr": "Merci de relire le document 826",
+        "it": "Per favore rivedi il documento 826"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 26,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-28",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 827",
+        "de": "Bitte Dokument 827 prüfen",
+        "fr": "Merci de relire le document 827",
+        "it": "Per favore rivedi il documento 827"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 27,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-29",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 828",
+        "de": "Bitte Dokument 828 prüfen",
+        "fr": "Merci de relire le document 828",
+        "it": "Per favore rivedi il documento 828"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 28,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    },
+    {
+      "id": "flood-30",
+      "headers": {
+        "From": "\"Compromised Colleague\" <compromised.colleague@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Please review document 829",
+        "de": "Bitte Dokument 829 prüfen",
+        "fr": "Merci de relire le document 829",
+        "it": "Per favore rivedi il documento 829"
+      },
+      "body": {
+        "en": "Please review the shared document today.",
+        "de": "Bitte prüfen Sie das Dokument heute.",
+        "fr": "Merci de relire le document aujourd'hui.",
+        "it": "Per favore rivedi il documento oggi."
+      },
+      "date_offset_minutes": 29,
+      "expected": {
+        "route": "hold",
+        "folder": null,
+        "reason": "trusted sender exceeded the per-sender rate of 5 per hour; held, never dropped"
+      }
+    }
+  ]
+}

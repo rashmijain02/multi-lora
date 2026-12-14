@@ -1,0 +1,14 @@
+From: "SocialNet" <notifications@socialnet.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 05 Feb 2026 09:00:00 +0000
+Subject: Ana mentioned you in a post
+Message-ID: <0032-social-alert.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: social-notification
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Ana mentioned you: great talk yesterday!

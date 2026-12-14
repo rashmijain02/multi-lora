@@ -1,0 +1,15 @@
+From: "Peter Gibbons" <peter.gibbons@initech.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Mon, 16 Feb 2026 09:00:00 +0000
+Subject: Encrypted: contract draft
+Message-ID: <0043-initech-encrypted.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: not-inspectable
+Authentication-Results: mx.example; dmarc=pass
+X-VRL-Inspectable: false
+Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7m"
+
+cGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQgcGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQgcGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQgcGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQg

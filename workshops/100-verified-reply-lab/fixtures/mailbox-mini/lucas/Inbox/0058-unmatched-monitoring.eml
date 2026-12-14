@@ -1,0 +1,14 @@
+From: "Monitoring SaaS" <alerts@monitoring-saas.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Tue, 03 Mar 2026 09:00:00 +0000
+Subject: Disk usage at 91%
+Message-ID: <0058-unmatched-monitoring.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: unmatched-automated
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Host build-07 reports disk usage at 91%.

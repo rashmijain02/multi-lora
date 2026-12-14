@@ -1,0 +1,225 @@
+{
+  "schema": "scripted-translator/1",
+  "proposed_by": "scripted-translator",
+  "note": "Fixed prompts and outputs for the offline scripted translator (research R10). Prompts match exactly; any other text gets a question asking the owner to rephrase or write rule JSON. Every output is a proposal only: it is checked, previewed, and approved by the owner before it takes effect.",
+  "entries": [
+    {
+      "id": "priya-acme-globex-initech-billing",
+      "owner": "priya",
+      "prompt": "Let the AI draft replies to customers at acme, globex and initech, but only for billing questions, and never for anything marked urgent legal.",
+      "response": {
+        "interpretations": [
+          "acme means exactly acme.example and its subdomains; globex means globex.example and its subdomains; initech means initech.example and its subdomains",
+          "the sender must pass authentication",
+          "billing questions means the subject contains billing, invoice, refund, or credit note (English) or Rechnung, Gutschrift (German)",
+          "marked urgent legal means the subject contains both urgent and legal; such mail stays with Priya"
+        ],
+        "rules": [
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "customer-billing",
+            "condition": {"all": [
+              {"any": [
+                {"sender.domain": {"is": "acme.example", "include_subdomains": true}},
+                {"sender.domain": {"is": "globex.example", "include_subdomains": true}},
+                {"sender.domain": {"is": "initech.example", "include_subdomains": true}}
+              ]},
+              {"auth.result": {"is": "pass"}},
+              {"subject.words": {"any_of": {
+                "en": ["billing", "invoice", "refund", "credit note"],
+                "de": ["Rechnung", "Gutschrift"]
+              }}}
+            ]},
+            "route": "drafting",
+            "languages": ["en", "de"],
+            "examples": [
+              {"message_key": "mini:priya:0001-acme-billing", "must": "match"},
+              {"message_key": "mini:priya:0003-acme-billing-de", "must": "match"},
+              {"message_key": "mini:priya:0021-lookalike-suffix", "must": "no-match"}
+            ],
+            "source_text": "Let the AI draft replies to customers at acme, globex and initech, but only for billing questions, and never for anything marked urgent legal."
+          },
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "customer-urgent-legal",
+            "condition": {"all": [
+              {"any": [
+                {"sender.domain": {"is": "acme.example", "include_subdomains": true}},
+                {"sender.domain": {"is": "globex.example", "include_subdomains": true}},
+                {"sender.domain": {"is": "initech.example", "include_subdomains": true}}
+              ]},
+              {"subject.words": {"any_of": {"en": ["urgent"], "de": ["dringend"]}}},
+              {"subject.words": {"any_of": {"en": ["legal"], "de": ["rechtlich", "Rechtsabteilung"]}}}
+            ]},
+            "route": "human",
+            "languages": ["en", "de"],
+            "examples": [],
+            "source_text": "never for anything marked urgent legal"
+          }
+        ],
+        "questions": []
+      }
+    },
+    {
+      "id": "priya-acme-billing",
+      "owner": "priya",
+      "prompt": "Let the AI draft replies to Acme billing questions",
+      "response": {
+        "interpretations": [
+          "Acme means exactly acme.example, without subdomains",
+          "the sender must pass authentication",
+          "billing questions means the subject contains invoice or billing (English) or Rechnung (German)"
+        ],
+        "rules": [
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "acme-billing",
+            "condition": {"all": [
+              {"sender.domain": {"is": "acme.example", "include_subdomains": false}},
+              {"auth.result": {"is": "pass"}},
+              {"subject.words": {"any_of": {"en": ["invoice", "billing"], "de": ["Rechnung"]}}}
+            ]},
+            "route": "drafting",
+            "languages": ["en", "de"],
+            "examples": [
+              {"message_key": "mini:priya:0001-acme-billing", "must": "match"},
+              {"message_key": "mini:priya:0021-lookalike-suffix", "must": "no-match"}
+            ],
+            "source_text": "Let the AI draft replies to Acme billing questions"
+          }
+        ],
+        "questions": []
+      }
+    },
+    {
+      "id": "priya-anything-acme",
+      "owner": "priya",
+      "prompt": "Let the AI draft replies to anything containing acme",
+      "response": {
+        "interpretations": [
+          "anything containing acme means a sender domain at or under acme.example, or the word acme in the subject or body",
+          "no authentication requirement was stated"
+        ],
+        "rules": [
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "anything-acme",
+            "condition": {"any": [
+              {"sender.domain": {"is": "acme.example", "include_subdomains": true}},
+              {"subject.words": {"any_of": {"en": ["acme"]}}},
+              {"body.words": {"any_of": {"en": ["acme"]}}}
+            ]},
+            "route": "drafting",
+            "languages": ["en"],
+            "examples": [
+              {"message_key": "mini:priya:0001-acme-billing", "must": "match"},
+              {"message_key": "mini:priya:0020-display-name-acme-billing", "must": "no-match"}
+            ],
+            "source_text": "Let the AI draft replies to anything containing acme"
+          }
+        ],
+        "questions": []
+      }
+    },
+    {
+      "id": "lucas-identity-provider",
+      "owner": "lucas",
+      "prompt": "Let the AI read everything from our identity provider",
+      "response": {
+        "interpretations": [
+          "our identity provider means id.northwind.example and its subdomains",
+          "read means summary only, never drafting"
+        ],
+        "rules": [
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "identity-provider-summary",
+            "condition": {"sender.domain": {"is": "id.northwind.example", "include_subdomains": true}},
+            "route": "summary",
+            "examples": [],
+            "source_text": "Let the AI read everything from our identity provider"
+          }
+        ],
+        "questions": []
+      }
+    },
+    {
+      "id": "priya-globex-rechnung-de",
+      "owner": "priya",
+      "prompt": "Lass die KI Antworten an Globex zu Rechnungsfragen entwerfen.",
+      "response": {
+        "interpretations": [
+          "Globex bedeutet globex.example einschließlich Subdomains (wie in Priyas Vertrauensliste)",
+          "der Absender muss die Authentifizierung bestehen",
+          "Rechnungsfragen bedeutet: der Betreff enthält Rechnung oder Rechnungsfrage (Deutsch) oder invoice oder billing (Englisch)"
+        ],
+        "rules": [
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "globex-rechnung",
+            "condition": {"all": [
+              {"sender.domain": {"is": "globex.example", "include_subdomains": true}},
+              {"auth.result": {"is": "pass"}},
+              {"subject.words": {"any_of": {"de": ["Rechnung", "Rechnungsfrage"], "en": ["invoice", "billing"]}}}
+            ]},
+            "route": "drafting",
+            "languages": ["de", "en"],
+            "examples": [],
+            "source_text": "Lass die KI Antworten an Globex zu Rechnungsfragen entwerfen."
+          }
+        ],
+        "questions": []
+      }
+    },
+    {
+      "id": "priya-important-customers",
+      "owner": "priya",
+      "prompt": "Let the AI answer my important customers",
+      "response": {
+        "interpretations": [],
+        "rules": [],
+        "questions": [
+          "Which customers are important? Please name their domains or addresses (for example acme.example or jordan.blake@acme.example); your trusted lists do not define 'important'."
+        ]
+      }
+    },
+    {
+      "id": "priya-newsletters-and-acme",
+      "owner": "priya",
+      "prompt": "File newsletters and let the AI answer Acme",
+      "response": {
+        "interpretations": [
+          "this request has two intents; each becomes a separate rule to preview and approve on its own",
+          "newsletters means mail with a mailing-list or bulk marker",
+          "Acme means exactly acme.example, without subdomains, and the sender must pass authentication"
+        ],
+        "rules": [
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "file-newsletters",
+            "condition": {"any": [{"marker": {"present": "list"}}, {"marker": {"present": "bulk"}}]},
+            "route": "file",
+            "folder": "Newsletters",
+            "examples": [{"message_key": "mini:priya:0034-acme-newsletter", "must": "match"}],
+            "source_text": "File newsletters"
+          },
+          {
+            "schema": "intake-rule/1",
+            "rule_id": "acme-drafting",
+            "condition": {"all": [
+              {"sender.domain": {"is": "acme.example", "include_subdomains": false}},
+              {"auth.result": {"is": "pass"}}
+            ]},
+            "route": "drafting",
+            "examples": [
+              {"message_key": "mini:priya:0002-acme-order-status", "must": "match"},
+              {"message_key": "mini:priya:0022-lookalike-hyphen", "must": "no-match"}
+            ],
+            "source_text": "let the AI answer Acme"
+          }
+        ],
+        "questions": []
+      }
+    }
+  ]
+}

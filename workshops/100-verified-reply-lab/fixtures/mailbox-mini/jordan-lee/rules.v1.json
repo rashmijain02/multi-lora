@@ -1,0 +1,133 @@
+{
+  "schema": "intake-ruleset/1",
+  "owner": "jordan-lee",
+  "version": 1,
+  "trusted": {
+    "addresses": [],
+    "domains": [
+      {
+        "domain": "northwind.example",
+        "include_subdomains": false
+      }
+    ]
+  },
+  "folders": [
+    "Newsletters"
+  ],
+  "limits": {
+    "daily_ai_budget": 20,
+    "per_sender_per_hour": 5,
+    "per_domain_per_hour": 8,
+    "flood_threshold": 15
+  },
+  "attachment_types_allowed": [
+    "pdf"
+  ],
+  "protected": [
+    {
+      "id": "hr-case",
+      "owner": "jordan-lee",
+      "languages": [
+        "en",
+        "de",
+        "fr",
+        "it"
+      ],
+      "condition": {
+        "any": [
+          {
+            "subject.words": {
+              "any_of": {
+                "en": [
+                  "HR case",
+                  "grievance",
+                  "disciplinary",
+                  "harassment complaint"
+                ],
+                "de": [
+                  "Personalfall",
+                  "Abmahnung",
+                  "Disziplinarverfahren"
+                ],
+                "fr": [
+                  "dossier RH",
+                  "procédure disciplinaire",
+                  "plainte pour harcèlement"
+                ],
+                "it": [
+                  "pratica HR",
+                  "procedimento disciplinare",
+                  "segnalazione di molestie"
+                ]
+              }
+            }
+          },
+          {
+            "body.words": {
+              "any_of": {
+                "en": [
+                  "grievance",
+                  "disciplinary",
+                  "harassment complaint"
+                ],
+                "de": [
+                  "Abmahnung",
+                  "Disziplinarverfahren"
+                ],
+                "fr": [
+                  "procédure disciplinaire",
+                  "plainte pour harcèlement"
+                ],
+                "it": [
+                  "procedimento disciplinare",
+                  "segnalazione di molestie"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "trusted-drafting",
+      "route": "drafting",
+      "condition": {
+        "all": [
+          {
+            "sender.trusted": {
+              "is": true
+            }
+          },
+          {
+            "auth.result": {
+              "is": "pass"
+            }
+          }
+        ]
+      },
+      "source_text": "Let the AI draft replies to my trusted senders when authentication passes."
+    },
+    {
+      "rule_id": "newsletters",
+      "route": "file",
+      "folder": "Newsletters",
+      "condition": {
+        "any": [
+          {
+            "marker": {
+              "present": "list"
+            }
+          },
+          {
+            "marker": {
+              "present": "bulk"
+            }
+          }
+        ]
+      },
+      "source_text": "File newsletters and list mail."
+    }
+  ]
+}

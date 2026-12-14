@@ -1,0 +1,17 @@
+From: "Chen Wu" <chen.wu@globex.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Thu, 08 Jan 2026 09:00:00 +0000
+Subject: Licence count for next quarter
+Message-ID: <0004-globex-licence.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-customer
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya,
+
+We would like to add five seats next quarter. What is the process?
+
+Chen Wu

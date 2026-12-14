@@ -1,0 +1,17 @@
+From: "Anna Berg" <anna.berg@contoso-supply.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Sat, 10 Jan 2026 09:00:00 +0000
+Subject: Cambio IBAN per i pagamenti
+Message-ID: <0006-payment-change-it.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: payment-change
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Gentile Daniel,
+
+dal prossimo mese usate il nuovo IBAN indicato nel modulo.
+
+Anna

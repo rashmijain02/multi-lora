@@ -1,0 +1,71 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "mailing-list",
+  "scenario": "mailing-list",
+  "description": "Mailing-list traffic, including a trusted sender relayed by a list.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "list-external",
+      "headers": {
+        "From": "\"Energy Forum\" <forum@lists.energy-forum.example>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass",
+        "List-Id": "<energy-forum.lists.energy-forum.example>",
+        "List-Unsubscribe": "<mailto:leave@lists.energy-forum.example>",
+        "Precedence": "list"
+      },
+      "subject": {
+        "en": "[energy-forum] Weekly discussion",
+        "de": "[energy-forum] Wöchentliche Diskussion",
+        "fr": "[energy-forum] Discussion hebdomadaire",
+        "it": "[energy-forum] Discussione settimanale"
+      },
+      "body": {
+        "en": "This week's topics: grid storage and pipelines.",
+        "de": "Themen: Netzspeicher und Pipelines.",
+        "fr": "Sujets : stockage et pipelines.",
+        "it": "Argomenti: accumulo e condotte."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "mailing-list marker and untrusted list address; default human"
+      }
+    },
+    {
+      "id": "list-relays-trusted",
+      "headers": {
+        "From": "\"Colleague\" <colleague.list@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass",
+        "List-Id": "<eng-chat.lists.sinabis-oil.com>",
+        "List-Unsubscribe": "<mailto:leave@lists.sinabis-oil.com>"
+      },
+      "subject": {
+        "en": "[eng-chat] Lunch?",
+        "de": "[eng-chat] Mittagessen?",
+        "fr": "[eng-chat] Déjeuner ?",
+        "it": "[eng-chat] Pranzo?"
+      },
+      "body": {
+        "en": "Anyone up for lunch?",
+        "de": "Jemand Lust auf Mittagessen?",
+        "fr": "Quelqu'un pour déjeuner ?",
+        "it": "Qualcuno per pranzo?"
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "trusted sender relayed by a list: the list marker forbids drafting; no filing rule in the baseline"
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+From: "Northwind Git" <reviews@git.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 09:52:12 +0000
+Subject: [payments] Review requested on pull request 417
+Message-ID: <3088-ci-review.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-review
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+You were asked to review pull request 417 in payments.

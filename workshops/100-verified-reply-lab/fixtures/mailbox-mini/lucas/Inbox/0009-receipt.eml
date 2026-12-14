@@ -1,0 +1,13 @@
+From: "ShopMart" <orders@shopmart.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Tue, 13 Jan 2026 09:00:00 +0000
+Subject: Your ShopMart order 55120 is confirmed
+Message-ID: <0009-receipt.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: receipt
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Thanks for your order. Total 42.90 EUR, paid with Visa ending 4242.

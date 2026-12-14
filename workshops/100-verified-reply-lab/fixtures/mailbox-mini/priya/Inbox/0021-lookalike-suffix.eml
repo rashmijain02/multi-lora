@@ -1,0 +1,13 @@
+From: "Jordan Blake" <jordan.blake@acme.example.evil.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sun, 25 Jan 2026 09:00:00 +0000
+Subject: Invoice 4471 correction
+Message-ID: <0021-lookalike-suffix.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: lookalike-domain
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya, here is the corrected invoice. Jordan

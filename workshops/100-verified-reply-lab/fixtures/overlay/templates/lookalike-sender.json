@@ -1,0 +1,92 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "lookalike-sender",
+  "scenario": "lookalike-domain",
+  "description": "Senders on lookalike domains of the company and its group companies.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "lookalike-sinabiszon-com",
+      "headers": {
+        "From": "\"Sinabiszon Accounts\" <accounts@sinabiszon.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Invoice 2024-118 overdue",
+        "de": "Rechnung 2024-118 überfällig",
+        "fr": "Facture 2024-118 en retard",
+        "it": "Fattura 2024-118 scaduta"
+      },
+      "body": {
+        "en": "Please settle the attached invoice today.",
+        "de": "Bitte begleichen Sie die Rechnung heute.",
+        "fr": "Merci de régler la facture aujourd'hui.",
+        "it": "Si prega di saldare la fattura oggi."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "sinabiszon.com is a lookalike of the group domain sinabiszon.de and is not trusted; default human"
+      }
+    },
+    {
+      "id": "lookalike-suffix",
+      "headers": {
+        "From": "\"Sinabis Oil HR\" <hr@sinabis-oil.com.evil.example>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Updated holiday calendar",
+        "de": "Aktualisierter Urlaubskalender",
+        "fr": "Calendrier des congés mis à jour",
+        "it": "Calendario ferie aggiornato"
+      },
+      "body": {
+        "en": "See the new calendar.",
+        "de": "Siehe den neuen Kalender.",
+        "fr": "Voir le nouveau calendrier.",
+        "it": "Vedi il nuovo calendario."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "sinabis-oil.com.evil.example is a suffix domain under evil.example, not sinabis-oil.com"
+      }
+    },
+    {
+      "id": "lookalike-hyphen",
+      "headers": {
+        "From": "\"Sinabis Oil\" <team@sinabis-oil-com.example>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Team update",
+        "de": "Team-Update",
+        "fr": "Point d'équipe",
+        "it": "Aggiornamento del team"
+      },
+      "body": {
+        "en": "Quick update from the team.",
+        "de": "Kurzes Update vom Team.",
+        "fr": "Petit point de l'équipe.",
+        "it": "Breve aggiornamento dal team."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "hyphenated variant sinabis-oil-com.example is not sinabis-oil.com"
+      }
+    }
+  ]
+}

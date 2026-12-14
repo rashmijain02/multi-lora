@@ -1,0 +1,14 @@
+From: "SocialNet" <notifications@socialnet.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sat, 07 Feb 2026 09:00:00 +0000
+Subject: =?utf-8?q?Vous_avez_2_nouveaux_abonn=C3=A9s?=
+Message-ID: <0034-social-alert.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: fr
+X-VRL-Scenario: social-notification
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Deux personnes vous suivent désormais.

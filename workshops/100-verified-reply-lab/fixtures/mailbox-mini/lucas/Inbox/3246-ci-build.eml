@@ -1,0 +1,20 @@
+From: "Northwind CI" <builds@ci.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 11:27:00 +0000
+Subject: [mobile] hotfix: build 1031 failed (job integration)
+Message-ID: <3246-ci-build.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-build
+X-VRL-Build: mobile/hotfix/1031/failed
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Repository: mobile
+Branch: hotfix
+Build: 1031
+Job: integration
+Status: failed
+Log: https://ci.northwind.example/mobile/builds/1031

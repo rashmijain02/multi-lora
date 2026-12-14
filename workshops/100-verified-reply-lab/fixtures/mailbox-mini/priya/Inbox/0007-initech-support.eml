@@ -1,0 +1,17 @@
+From: "Peter Gibbons" <peter.gibbons@initech.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sun, 11 Jan 2026 09:00:00 +0000
+Subject: Export fails on large reports
+Message-ID: <0007-initech-support.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-customer
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi,
+
+Exporting reports larger than 50 pages stops at page 49. Is this known?
+
+Peter

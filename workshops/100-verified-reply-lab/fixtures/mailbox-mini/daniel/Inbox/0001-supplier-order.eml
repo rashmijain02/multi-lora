@@ -1,0 +1,17 @@
+From: "Anna Berg" <anna.berg@contoso-supply.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Mon, 05 Jan 2026 09:00:00 +0000
+Subject: Order confirmation PO-3318
+Message-ID: <0001-supplier-order.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-supplier
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello Daniel,
+
+We confirm PO-3318 for delivery on 12 March.
+
+Anna Berg

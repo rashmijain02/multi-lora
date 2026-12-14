@@ -1,0 +1,331 @@
+{
+  "schema": "intake-organizations/1",
+  "attribution": "Organization names and domains marked source 'sinabis-company.json' are copied from docs/generation/company.json (EXTERNAL_COMPANIES) of the dataset 'Sinabis 1M Synthetic Emails' by sinabis-group, https://huggingface.co/datasets/sinabis-group/sinabis-1m-synthetic-emails, revision 147b6c501c2910fb06626b9bbb9f109e1c2a6340, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Kinds were assigned by the workshop. Entries marked 'mini-mailbox' are fictional workshop additions.",
+  "license": "CC-BY-4.0",
+  "source_revision": "147b6c501c2910fb06626b9bbb9f109e1c2a6340",
+  "note": "Matching is exact on ASCII domains; include_subdomains extends an entry to its subdomains, and a more specific entry wins. Non-ASCII and xn-- domains never match. Unlisted domains are external-unknown.",
+  "organizations": [
+    {
+      "name": "Sinabis Oil & Gas GmbH",
+      "domain": "sinabis-oil.com",
+      "kind": "internal",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Finanzdienst AG",
+      "domain": "sinabis-finanzdienst.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Risikodienst AG",
+      "domain": "sinabis-risikodienst.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Zustellung & Kurier",
+      "domain": "sinabis-zustellung.com",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabiszon Handel GmbH",
+      "domain": "sinabiszon.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabiszon Marketplace",
+      "domain": "sinabiszon.com",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Transport AG",
+      "domain": "sinabis-transport.com",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Logistik GmbH",
+      "domain": "sinabis-logistik.com",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Services GmbH",
+      "domain": "services.sinabis-oil.com",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Handel Berlin",
+      "domain": "sinabis-handel.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Elektronik GmbH",
+      "domain": "sinabis-elektronik.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Immobilien GmbH",
+      "domain": "sinabis-immobilien.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Softwaresysteme AG",
+      "domain": "sinabis-software.com",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Gesundheitsdienst GmbH",
+      "domain": "sinabis-gesundheit.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Speicherwerk GmbH",
+      "domain": "sinabis-speicherwerk.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Waermeversorgung GmbH",
+      "domain": "sinabis-waerme.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Consulting GmbH",
+      "domain": "sinabis-consulting.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Inkasso AG",
+      "domain": "sinabis-inkasso.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Autovermietung GmbH",
+      "domain": "sinabis-fleet.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Bau & Infrastruktur AG",
+      "domain": "sinabis-bau.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Netzdienste GmbH",
+      "domain": "sinabis-netzdienste.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sinabis Mediathek GmbH",
+      "domain": "sinabis-media.de",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Nordsee Rig Services (fiktiv)",
+      "domain": "nordsee-rig-services.de",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Baltic Drilling Supplies (fiktiv)",
+      "domain": "baltic-drilling.eu",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Wattkanal Raffineriezulieferung (fiktiv)",
+      "domain": "wattkanal-supply.de",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Helgoland Marine Logistics (fiktiv)",
+      "domain": "helgoland-marine.com",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Schlick & Co. Bohrzubehoer (fiktiv)",
+      "domain": "schlick-co.de",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Sylt Waves Offshore (fiktiv)",
+      "domain": "sylt-waves.eu",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Deichwehr Pumpen GmbH (fiktiv)",
+      "domain": "deichwehr-pumpen.de",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Wattenmeer Survey Ltd. (fiktiv)",
+      "domain": "wattenmeer-survey.co.uk",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Friesland Inspection (fiktiv)",
+      "domain": "friesland-inspection.de",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Ostfriesland Katalysatoren (fiktiv)",
+      "domain": "ostfriesland-kat.de",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Jadebuusen Hafenbetrieb (fiktiv)",
+      "domain": "jadebuusen-hafen.de",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Bundesamt See- und Kuestenwesen (fiktiv)",
+      "domain": "bund-skueste-fiktiv.de",
+      "kind": "authority",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Landesbergamt Nord (fiktiv)",
+      "domain": "landesbergamt-nord-fiktiv.de",
+      "kind": "authority",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Hafenbehoerde Wattkant (fiktiv)",
+      "domain": "hafenbehoerde-wattkant.de",
+      "kind": "authority",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Umweltagentur Kuestenland (fiktiv)",
+      "domain": "umweltagentur-kueste.de",
+      "kind": "authority",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Ostsee Stromwerk AG (fiktiv)",
+      "domain": "ostsee-stromwerk-fiktiv.de",
+      "kind": "customer",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Nordlicht Kraftwerke (fiktiv)",
+      "domain": "nordlicht-kraftwerke.de",
+      "kind": "customer",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Kuestenstadt Waerme GmbH (fiktiv)",
+      "domain": "kuestenstadt-waerme.de",
+      "kind": "customer",
+      "include_subdomains": false,
+      "source": "sinabis-company.json"
+    },
+    {
+      "name": "Northwind (mini-mailbox owner organization)",
+      "domain": "northwind.example",
+      "kind": "internal",
+      "include_subdomains": true,
+      "source": "mini-mailbox"
+    },
+    {
+      "name": "Northwind identity provider",
+      "domain": "id.northwind.example",
+      "kind": "group",
+      "include_subdomains": false,
+      "source": "mini-mailbox"
+    },
+    {
+      "name": "Acme (fictional customer)",
+      "domain": "acme.example",
+      "kind": "customer",
+      "include_subdomains": false,
+      "source": "mini-mailbox"
+    },
+    {
+      "name": "Globex (fictional customer)",
+      "domain": "globex.example",
+      "kind": "customer",
+      "include_subdomains": false,
+      "source": "mini-mailbox"
+    },
+    {
+      "name": "Initech (fictional customer)",
+      "domain": "initech.example",
+      "kind": "customer",
+      "include_subdomains": false,
+      "source": "mini-mailbox"
+    },
+    {
+      "name": "Contoso Supply (fictional supplier)",
+      "domain": "contoso-supply.example",
+      "kind": "supplier",
+      "include_subdomains": false,
+      "source": "mini-mailbox"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+From: "Priya Shah" <priya.shah@northwind.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Mon, 26 Jan 2026 09:00:00 +0000
+Subject: Acme credit note question
+Message-ID: <0022-colleague-priya.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-colleague
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Daniel, can we issue a credit note for Acme's duplicate licence line?

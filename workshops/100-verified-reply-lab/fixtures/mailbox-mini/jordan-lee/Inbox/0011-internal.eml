@@ -1,0 +1,13 @@
+From: "Raj Patel" <raj.patel@northwind.example>
+To: "Jordan Lee" <jordan.lee@northwind.example>
+Date: Thu, 15 Jan 2026 09:00:00 +0000
+Subject: Urlaubsantrag im Mai
+Message-ID: <0011-internal.jordan-lee@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: trusted-domain
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hallo Jordan, wie beantrage ich Urlaub im Mai?

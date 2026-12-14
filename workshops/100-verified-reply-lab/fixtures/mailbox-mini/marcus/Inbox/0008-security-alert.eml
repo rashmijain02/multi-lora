@@ -1,0 +1,13 @@
+From: "Northwind Identity" <no-reply@id.northwind.example>
+To: "Marcus Reid" <marcus.reid@northwind.example>
+Date: Mon, 12 Jan 2026 09:00:00 +0000
+Subject: Avviso di sicurezza: nuovo accesso
+Message-ID: <0008-security-alert.marcus@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: security-alert
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+È stato rilevato un nuovo accesso al tuo account.

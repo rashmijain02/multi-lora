@@ -1,0 +1,14 @@
+From: "Northwind Git" <reviews@git.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 10:39:00 +0000
+Subject: [mobile] Review requested on pull request 416
+Message-ID: <3166-ci-review.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-review
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+You were asked to review pull request 416 in mobile.

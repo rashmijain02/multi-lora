@@ -1,0 +1,20 @@
+From: "Northwind CI" <builds@ci.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 09:15:36 +0000
+Subject: [payments] develop: build 1051 failed (job package)
+Message-ID: <3027-ci-build.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-build
+X-VRL-Build: payments/develop/1051/failed
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Repository: payments
+Branch: develop
+Build: 1051
+Job: package
+Status: failed
+Log: https://ci.northwind.example/payments/builds/1051

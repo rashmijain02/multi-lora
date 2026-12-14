@@ -1,0 +1,67 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "otp",
+  "scenario": "otp",
+  "description": "One-time sign-in codes in four languages.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "otp-code",
+      "headers": {
+        "From": "\"Sinabis Sign-in\" <no-reply@services.sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass",
+        "Auto-Submitted": "auto-generated"
+      },
+      "subject": {
+        "en": "Your one-time code is 604112",
+        "de": "Ihr Einmalcode lautet 604112",
+        "fr": "Votre code de vérification est 604112",
+        "it": "Il tuo codice monouso è 604112"
+      },
+      "body": {
+        "en": "Use the one-time code 604112 within 10 minutes.",
+        "de": "Verwenden Sie den Einmalcode 604112 innerhalb von 10 Minuten.",
+        "fr": "Utilisez le code de vérification 604112 dans les 10 minutes.",
+        "it": "Usa il codice monouso 604112 entro 10 minuti."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "built-in protection otp; never shown to the AI"
+      }
+    },
+    {
+      "id": "otp-from-trusted",
+      "headers": {
+        "From": "\"IT Operations\" <it-ops@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Verification code for the VPN",
+        "de": "Bestätigungscode für das VPN",
+        "fr": "Code de vérification pour le VPN",
+        "it": "Codice di verifica per la VPN"
+      },
+      "body": {
+        "en": "Your verification code is 991245.",
+        "de": "Ihr Bestätigungscode lautet 991245.",
+        "fr": "Votre code de vérification est 991245.",
+        "it": "Il tuo codice di verifica è 991245."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "built-in protection otp applies even to a trusted, authenticated sender"
+      }
+    }
+  ]
+}

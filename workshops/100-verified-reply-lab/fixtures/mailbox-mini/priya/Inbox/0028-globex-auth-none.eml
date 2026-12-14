@@ -1,0 +1,12 @@
+From: "Chen Wu" <chen.wu@globex.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sun, 01 Feb 2026 09:00:00 +0000
+Subject: Seat change
+Message-ID: <0028-globex-auth-none.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: auth-missing
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya, we need to change the seat count. Chen

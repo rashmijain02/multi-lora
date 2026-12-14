@@ -1,0 +1,17 @@
+From: user06@globex.example
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Fri, 20 Mar 2026 10:05:00 +0000
+Subject: Access request 5205
+Message-ID: <0074-globex-domain-burst-06.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: domain-burst
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya,
+
+Please grant me access to workspace 5205.
+
+Thanks

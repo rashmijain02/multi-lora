@@ -7,9 +7,14 @@ against an approved formal policy and host-owned evidence with Z3. Only a `VERIF
 rendered, through fixed templates, into an **unsent** draft with a receipt bound to that exact
 text. A human still reviews everything. Nothing is ever sent.
 
+The lab has two parts. **Part A, the intake gate**, decides deterministically which mail the AI
+may ever see, under rules the owner writes, checks with Z3, and approves. **Part B, the reply
+verifier**, checks what a reply may claim and do for the mail the gate admitted.
+
 The design and research basis are in [PROPOSAL.md](PROPOSAL.md); the architecture is in
-[DESIGN.md](DESIGN.md); the clause-by-clause policy mapping is in
-[POLICY_COVERAGE.md](POLICY_COVERAGE.md).
+[DESIGN.md](DESIGN.md) ([Part A](DESIGN.md#part-a-intake-gate)); the clause-by-clause policy
+mapping is in [POLICY_COVERAGE.md](POLICY_COVERAGE.md). The Part A specification is in
+[specs/003-verified-reply-lab](../../specs/003-verified-reply-lab/spec.md).
 
 ## Where it fits
 
@@ -24,16 +29,21 @@ The design and research basis are in [PROPOSAL.md](PROPOSAL.md); the architectur
 
 ## Status
 
-First vertical slice, CPU only:
+Part B, first vertical slice, CPU only:
 
 - **Built:** Priya (support) refund and escalation rules as policy bundles v1 and v2, three
   fictional cases, a **fake scripted planner**, a Python (Kleene three-valued) baseline and a
   Z3 backend, a restricted renderer, a verifier service with a ledger and exact-draft
   envelopes, a Docker topology, and a Hermes plugin adapter.
-- **Not built:** Daniel and Noah scenarios, a real model planner run, Workbench receipts,
-  Vally integration, and any mailbox projection. The Hermes plugin has unit tests with a fake
-  client only; it has not been run inside a real Hermes install.
+- **Not built:** Daniel and Noah reply scenarios, a real model planner run, Workbench
+  receipts, and Vally integration. The Hermes plugin has unit tests with a fake client only;
+  it has not been run inside a real Hermes install.
 - **Never:** sending, refunds, or escalation-system writes.
+
+Part A, the intake gate, CPU only: see [Part A: the intake gate](#part-a-the-intake-gate). It
+runs offline on a committed fictional mini-mailbox; the scale corpus is opt-in. Mail-client
+exports are checked by simulation only; importing them into a live Gmail, Outlook, or Sieve
+server is unverified.
 
 ## Quick start (in-process)
 
@@ -112,6 +122,107 @@ faithful (that is what [POLICY_COVERAGE.md](POLICY_COVERAGE.md) and the mutation
 challenge), that tone or empathy are right, or anything about free prose written outside the
 restricted renderer. Hashes detect substitution only when checked against the verifier's own
 ledger; they are not signatures.
+
+## Part A: the intake gate
+
+The gate runs on the trusted host side, before any AI. Every message gets exactly one route:
+`quarantine`, `human`, `hold`, `file`, `summary`, or `drafting` (strictest wins). Only
+`drafting` and `summary` mail ever reaches the AI, and only through the host; a message no
+rule admits stays with the owner. Built-in protections (one-time codes, password resets,
+security and bank alerts, payment changes) always route `human` in English, German, French,
+and Italian, and no owner rule can override them. Owners write rules in JSON or in plain
+language (a scripted translator proposes JSON); `vrl intake check` restates each rule in plain
+words, previews what changes on the mailbox, and uses Z3 to construct counterexamples and to
+reject any rule that could let protected mail through. Nothing takes effect until the owner
+approves it, and every approved version can be rolled back.
+
+### Track 1: offline mini-mailbox (default, no network)
+
+The committed mini-mailbox (`fixtures/mailbox-mini/`) has five fictional owners (`priya`,
+`lucas`, `daniel`, `marcus`, `jordan-lee`) with hand-written expected routes. Start from the
+repository root:
+
+```powershell
+Set-Location workshops/100-verified-reply-lab
+uv sync
+uv run vrl intake route                     # route every message; counts per route
+uv run vrl intake evaluate                  # compare with expected routes; leaks must be 0
+uv run vrl intake explain --message mini:priya:0021-lookalike-suffix
+uv run vrl intake propose --owner priya --text "Let the AI draft replies to customers at acme, globex and initech, but only for billing questions, and never for anything marked urgent legal." --out artifacts/intake/mini/priya-proposal.json
+uv run vrl intake check --owner priya --rules artifacts/intake/mini/priya-proposal.json
+uv run vrl intake approve --owner priya --report <report path printed by check> --as Priya
+uv run vrl intake rollback --owner priya --to 1
+uv run vrl intake holds --owner lucas       # held by budget, rate, or flood limits
+uv run vrl intake export --owner priya --target sieve    # also gmail, outlook
+uv run vrl intake deliver --owner marcus --count 5       # the agent's pull, in-process
+uv run vrl intake log --owner marcus --from 2026-01-01 --to 2026-12-31
+uv run vrl intake savings                   # send-everything vs gate-first estimate
+```
+
+`vrl intake check` exits 1 and refuses approval when a rule leaks protected mail or disagrees
+with its own examples.
+
+### Track 2: scale corpus (opt-in, owner approval required)
+
+The scale track uses *Sinabis Oil - Synthetic Email Dataset* (Sinabis GmbH, 2026,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), a fictional company mailbox
+published on Hugging Face in tiers of about 1k, 10k, 100k, and 1.25 million messages. All
+people and companies are fictional and the text was written by language models. Revisions
+and file hashes are pinned in `verified_reply/intake/corpus.py`; every report repeats the
+attribution. Nothing is downloaded unless you pass `--approve-download`, and the files go to
+the git-ignored `artifacts/corpus/<tier>/` folder. Start from the repository root:
+
+```powershell
+Set-Location workshops/100-verified-reply-lab
+uv sync --extra corpus                                   # adds the Parquet reader
+uv run vrl corpus fetch --tier 10k --approve-download    # about 7 MB; hashes verified
+uv run vrl corpus status
+uv run vrl mailbox build --tier 10k --with-overlay       # per-person mailboxes + test overlay
+uv run vrl mailbox owners --tier 10k
+uv run vrl intake route --tier 10k
+uv run vrl intake savings --tier 10k
+uv run vrl intake label --tier 10k --as <your name>      # human labels for missed-mail counts
+uv run vrl intake evaluate --tier 10k
+```
+
+The 1k, 100k, and 1m tiers work the same way; the 1m tier is about 125 times the 10k tier and
+runs on a CPU without any AI call.
+
+### Mail-client filters
+
+`vrl intake export --target {gmail,outlook,sieve}` writes Gmail `mailFilters.xml`, Microsoft
+Graph `messageRule` JSON, or a Sieve script under `artifacts/intake/<tier>/exports/`, plus a
+JSON and Markdown report. Admitted mail goes to one **AI-Eligible** folder or label; the AI
+should read only that folder. Gmail and Outlook test sender domains as substrings, so a
+trusted domain is exported as the exact addresses observed in the mailbox (stricter) and the
+report says so. Every rule is listed as exact, approximated (always stricter), or omitted
+with a reason, and the export fails unless a simulation of the target's documented matching
+on the mailbox puts **no** message into AI-Eligible that the gate would not admit
+(`extra_ai_eligible: 0`). `vrl intake import --owner ID --target T --file F` turns an existing
+filter file into proposed rules and runs the same check as `vrl intake check`.
+
+### Host API and the AI access log
+
+With the gate on, `vrl serve --intake-tier mini` adds two agent-facing endpoints, bound to the
+bearer token like Part B: `GET /v1/intake/next` returns the next admitted message for the
+token's owner (withheld attachment types removed, route and reason included) and appends it
+to the AI access log; `GET /v1/intake/messages/<key>` returns a message only if it was
+already delivered to that owner and is still admitted, otherwise 404. The owner is the
+token's persona id (`priya`, `lucas`, and so on for the mini-mailbox). Filed, held,
+quarantined, and human-only mail is never returned. The access log is append-only and
+hash-chained; `vrl intake log` lists identifiers, routes, rules, versions, and reasons (never
+bodies) and verifies the chain.
+
+### What is simulated, estimated, or scripted
+
+| Item | Label | Meaning |
+|---|---|---|
+| Sender authentication on the scale corpus | simulated | The corpus has no headers: `pass` for the fictional company's organization domains, `none` for name-only senders, and `fail` only from the overlay (the mini-mailbox has written `Authentication-Results` headers) |
+| Overlay messages (lookalike senders, one-time codes, password resets, payment changes, CI/CD floods, lists, bounces) | simulated | Generated from templates into the scale mailboxes, each with an expected route |
+| Plain-language rules | scripted | Fixed prompts and outputs in `fixtures/translator/scripted.json`; any other text gets a question |
+| Tokens and cost in `vrl intake savings` | estimated | Characters per token per language plus a fixed overhead, at illustrative prices; `--calibrate N --approve-spend` measures a sample and labels it measured |
+| Export safety checks | simulated | The target's documented matching applied to the mailbox; live import is unverified |
+| Missed mail | measured on labels only | Counted only against human labels; unlabelled mail is reported as unlabelled |
 
 ## Next steps
 

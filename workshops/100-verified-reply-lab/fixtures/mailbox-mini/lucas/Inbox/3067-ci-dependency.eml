@@ -1,0 +1,14 @@
+From: "Northwind Git" <deps@git.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 09:39:36 +0000
+Subject: [mobile] Dependency update available: jinja2
+Message-ID: <3067-ci-dependency.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-dependency
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+A newer version of jinja2 is available for mobile. Merge the update when convenient.

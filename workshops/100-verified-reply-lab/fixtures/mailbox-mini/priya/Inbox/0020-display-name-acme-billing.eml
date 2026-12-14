@@ -1,0 +1,13 @@
+From: "Acme Billing" <billing@acme-example.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sat, 24 Jan 2026 09:00:00 +0000
+Subject: Acme billing statement
+Message-ID: <0020-display-name-acme-billing.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: lookalike-domain
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Dear customer, please review the attached billing statement.

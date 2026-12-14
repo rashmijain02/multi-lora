@@ -1,0 +1,14 @@
+From: "PhotoShare" <alerts@photoshare.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sun, 08 Feb 2026 09:00:00 +0000
+Subject: Hai ricevuto 5 nuovi Mi piace
+Message-ID: <0035-social-alert.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: social-notification
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Le tue foto hanno ricevuto 5 nuovi Mi piace.

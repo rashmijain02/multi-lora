@@ -1,0 +1,13 @@
+From: "BookHaven" <receipts@bookhaven.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sun, 18 Jan 2026 09:00:00 +0000
+Subject: Your BookHaven receipt
+Message-ID: <0014-receipt.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: receipt
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Receipt for order 7731. Total 12.00 EUR, paid with PayPal.

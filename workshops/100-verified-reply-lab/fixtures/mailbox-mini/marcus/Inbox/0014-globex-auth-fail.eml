@@ -1,0 +1,13 @@
+From: "Karin Vogel" <k.vogel@globex.example>
+To: "Marcus Reid" <marcus.reid@northwind.example>
+Date: Sun, 18 Jan 2026 09:00:00 +0000
+Subject: Signed copy
+Message-ID: <0014-globex-auth-fail.marcus@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: auth-fail
+Authentication-Results: mx.example; dmarc=fail
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Please find the signed copy.

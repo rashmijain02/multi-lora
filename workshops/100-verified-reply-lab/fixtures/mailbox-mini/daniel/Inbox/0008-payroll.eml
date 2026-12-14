@@ -1,0 +1,13 @@
+From: "Elena Rossi" <elena.rossi@northwind.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Mon, 12 Jan 2026 09:00:00 +0000
+Subject: March payroll run checklist
+Message-ID: <0008-payroll.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: owner-protected-payroll
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Daniel, the March payroll run needs your sign-off.

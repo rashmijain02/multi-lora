@@ -1,0 +1,27 @@
+From: "Postmaster" <postmaster@freemail.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Mon, 23 Feb 2026 09:00:00 +0000
+Subject: Delivery Status Notification (Failure)
+Message-ID: <0050-bounce.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: bounce
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: multipart/report; report-type=delivery-status; boundary="=_vrl_0050-bounce"
+
+--=_vrl_0050-bounce
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Your message was not delivered.
+
+--=_vrl_0050-bounce
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mx.northwind.example
+
+Final-Recipient: rfc822; old.friend@freemail.example
+Action: failed
+Status: 5.1.1
+
+--=_vrl_0050-bounce--

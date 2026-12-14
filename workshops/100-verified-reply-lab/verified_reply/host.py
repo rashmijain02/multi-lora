@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
@@ -33,6 +34,7 @@ SCOPE_STATEMENT = (
     "invariants. Human review and current execution authorization remain required."
 )
 _HEX64 = frozenset("0123456789abcdef")
+_INTAKE_KEY = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,127}$")
 
 
 class AuthError(Exception):
@@ -130,6 +132,8 @@ class VerifierHost:
         envelope_ttl_seconds: int = 3600,
         clock: Callable[[], float] = time.time,
         z3_timeout_ms: int = 2000,
+        intake: Any = None,
+        intake_owners: Mapping[str, str] | None = None,
     ) -> None:
         if default_backend not in BACKENDS:
             raise ValueError(f"Unknown backend {default_backend!r}.")
@@ -141,6 +145,9 @@ class VerifierHost:
         self.envelope_ttl_seconds = envelope_ttl_seconds
         self.clock = clock
         self.z3_timeout_ms = z3_timeout_ms
+        # Part A: an IntakeDelivery (or None when the gate is not configured on this host).
+        self.intake = intake
+        self.intake_owners = dict(intake_owners or {})
 
     def _backend(self, name: str | None) -> Any:
         name = self.default_backend if name is None else name
@@ -267,6 +274,34 @@ class VerifierHost:
         if snapshot_digest != envelope["snapshot_digest"]:
             reasons.append("evidence_changed")
         return {"valid": not reasons, "reasons": reasons, "envelope_id": envelope_id}
+
+    def _intake_owner(self, token: str | None) -> str:
+        persona = self.principals.persona_for(token)
+        if self.intake is None:
+            raise Refused("The intake gate is not configured on this host.")
+        return self.intake_owners.get(persona, persona)
+
+    def intake_next(self, token: str | None) -> dict[str, Any]:
+        """The next admitted message for the token's mailbox owner, logged before it is returned.
+
+        The owner is ``intake_owners[persona]`` or, by default, the persona id itself (the mini
+        owners ``priya``, ``lucas``, ``daniel``, ``marcus``, ``jordan-lee``).
+        """
+        owner = self._intake_owner(token)
+        payload = self.intake.next(owner)
+        if payload is None:
+            return {"delivered": False, "message": None}
+        return {"delivered": True, **payload}
+
+    def intake_message(self, token: str | None, key: str) -> dict[str, Any]:
+        """A message already delivered to this owner and still admitted; otherwise NotFound."""
+        owner = self._intake_owner(token)
+        if not isinstance(key, str) or not _INTAKE_KEY.match(key):
+            raise NotFound("Not found.")
+        try:
+            return self.intake.message(owner, key)
+        except LookupError:
+            raise NotFound("Not found.") from None
 
     def status(self) -> dict[str, Any]:
         return {

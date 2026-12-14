@@ -1,0 +1,13 @@
+From: "Karin Vogel" <k.vogel@globex.example>
+To: "Marcus Reid" <marcus.reid@northwind.example>
+Date: Wed, 14 Jan 2026 09:00:00 +0000
+Subject: Meeting room for Thursday
+Message-ID: <0010-trusted.marcus@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-sender
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Marcus, can we use the large meeting room on Thursday?

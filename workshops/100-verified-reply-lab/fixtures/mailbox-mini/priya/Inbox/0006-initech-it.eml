@@ -1,0 +1,18 @@
+From: "Luca Bianchi" <luca.bianchi@initech.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sat, 10 Jan 2026 09:00:00 +0000
+Subject: Domanda sulla fattura di febbraio
+Message-ID: <0006-initech-it.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: trusted-customer
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Buongiorno Priya,
+
+la fattura di febbraio riporta un importo diverso dal preventivo. Può verificare?
+
+Cordiali saluti,
+Luca Bianchi

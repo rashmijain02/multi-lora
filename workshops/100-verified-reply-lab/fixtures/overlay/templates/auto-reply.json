@@ -1,0 +1,41 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "auto-reply",
+  "scenario": "auto-reply",
+  "description": "Out-of-office automatic replies.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "auto-reply-colleague",
+      "headers": {
+        "From": "\"Colleague\" <colleague.ooo@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass",
+        "Auto-Submitted": "auto-replied"
+      },
+      "subject": {
+        "en": "Automatic reply: out of office",
+        "de": "Automatische Antwort: Abwesenheit",
+        "fr": "Réponse automatique : absence",
+        "it": "Risposta automatica: fuori sede"
+      },
+      "body": {
+        "en": "I am out of the office until next week.",
+        "de": "Ich bin bis nächste Woche abwesend.",
+        "fr": "Je suis absent jusqu'à la semaine prochaine.",
+        "it": "Sono fuori sede fino alla prossima settimana."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "automatic reply from a trusted sender: no reply plan may ever be created; no filing rule in the baseline"
+      }
+    }
+  ]
+}

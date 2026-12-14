@@ -1,0 +1,16 @@
+From: "Usenet Gateway" <digest@news.usenet-gw.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Tue, 03 Feb 2026 09:00:00 +0000
+Subject: it.comp.lang.python riepilogo, 4 messaggi
+Message-ID: <0030-newsgroup-digest.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: it
+X-VRL-Scenario: newsgroup-digest
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <python.news.usenet-gw.example>
+List-Unsubscribe: <mailto:unsubscribe@news.usenet-gw.example>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Argomenti: packaging e tipizzazione.

@@ -1,0 +1,17 @@
+From: "Anika Weber" <anika.weber@northwind.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Tue, 13 Jan 2026 09:00:00 +0000
+Subject: Can you take the Acme call?
+Message-ID: <0009-colleague-anika.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-colleague
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya,
+
+I am out on Thursday. Could you take the Acme status call at 10:00?
+
+Anika

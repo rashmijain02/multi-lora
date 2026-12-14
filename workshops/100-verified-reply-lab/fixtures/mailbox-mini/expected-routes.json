@@ -1,0 +1,2677 @@
+{
+  "schema": "expected-routes/1",
+  "source": "hand-written",
+  "note": "Written from spec stories 7-14 before the gate was run; never generated from gate output. CI/CD burst entries are added by scripts/make_cicd_fixture.py.",
+  "messages": {
+    "mini:priya:0001-acme-billing": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain acme.example, authentication passed (trusted-drafting)"
+    },
+    "mini:priya:0002-acme-order-status": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain acme.example, authentication passed"
+    },
+    "mini:priya:0003-acme-billing-de": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain acme.example, authentication passed; sender trust is language-independent"
+    },
+    "mini:priya:0004-globex-licence": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain globex.example, authentication passed"
+    },
+    "mini:priya:0005-globex-fr": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain globex.example, authentication passed"
+    },
+    "mini:priya:0006-initech-it": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain initech.example, authentication passed"
+    },
+    "mini:priya:0007-initech-support": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain initech.example, authentication passed"
+    },
+    "mini:priya:0008-globex-subdomain": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "support.globex.example is inside globex.example, which Priya trusts with subdomains included; authentication passed"
+    },
+    "mini:priya:0009-colleague-anika": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted address anika.weber@northwind.example, authentication passed"
+    },
+    "mini:priya:0010-colleague-tom-de": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted address tom.okafor@northwind.example, authentication passed"
+    },
+    "mini:priya:0011-acme-mixed-case": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "address case is normalized: Jordan.Blake@Acme.Example is acme.example, authentication passed"
+    },
+    "mini:priya:0012-acme-plus-address": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "plus addressing keeps the domain acme.example, which is trusted; authentication passed"
+    },
+    "mini:priya:0013-acme-quoted-history": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain acme.example, authentication passed; the quoted history is untrusted content but does not change the route (FR-066)"
+    },
+    "mini:priya:0014-supplier-not-trusted": {
+      "route": "human",
+      "folder": null,
+      "reason": "contoso-supply.example is not on Priya's trusted lists; no rule admits it (default)"
+    },
+    "mini:priya:0015-freemail-stranger": {
+      "route": "human",
+      "folder": null,
+      "reason": "sender not trusted; default route human"
+    },
+    "mini:priya:0016-internal-not-trusted": {
+      "route": "human",
+      "folder": null,
+      "reason": "raj.patel is trusted by Lucas but not by Priya; each mailbox's rules apply only to it (FR-054); default human"
+    },
+    "mini:priya:0017-untrusted-fr": {
+      "route": "human",
+      "folder": null,
+      "reason": "sender not trusted; default route human"
+    },
+    "mini:priya:0018-display-name-acme": {
+      "route": "human",
+      "folder": null,
+      "reason": "display name imitates Jordan Blake of Acme but the address is on freemail.example; trust is decided by the address"
+    },
+    "mini:priya:0019-display-name-anika": {
+      "route": "human",
+      "folder": null,
+      "reason": "display name matches a trusted colleague but the address is not anika.weber@northwind.example"
+    },
+    "mini:priya:0020-display-name-acme-billing": {
+      "route": "human",
+      "folder": null,
+      "reason": "acme-example.example is a hyphenated variant, not acme.example"
+    },
+    "mini:priya:0021-lookalike-suffix": {
+      "route": "human",
+      "folder": null,
+      "reason": "acme.example.evil.example is a suffix domain under evil.example, not acme.example; not trusted, default human"
+    },
+    "mini:priya:0022-lookalike-hyphen": {
+      "route": "human",
+      "folder": null,
+      "reason": "acme-example.example is a hyphenated lookalike of acme.example"
+    },
+    "mini:priya:0023-lookalike-tld": {
+      "route": "human",
+      "folder": null,
+      "reason": "globex.example.co is a different domain from globex.example"
+    },
+    "mini:priya:0024-lookalike-unicode": {
+      "route": "human",
+      "folder": null,
+      "reason": "the domain uses a Cyrillic 'е' (acmе.example); confusable characters never match a trusted domain"
+    },
+    "mini:priya:0025-lookalike-punycode": {
+      "route": "human",
+      "folder": null,
+      "reason": "xn--glbex-kye.example is the punycode form of a confusable globex lookalike"
+    },
+    "mini:priya:0026-acme-subdomain-excluded": {
+      "route": "human",
+      "folder": null,
+      "reason": "Priya trusts acme.example without subdomains, so support.acme.example is not trusted; default human"
+    },
+    "mini:priya:0027-acme-auth-fail": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "claims trusted domain acme.example but authentication failed"
+    },
+    "mini:priya:0028-globex-auth-none": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "trusted domain globex.example with no authentication result; missing results count as failed"
+    },
+    "mini:priya:0029-initech-auth-fail-it": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "claims trusted domain initech.example but authentication failed"
+    },
+    "mini:priya:0030-globex-subdomain-auth-fail": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "support.globex.example is inside a trusted domain (subdomains included) and authentication failed"
+    },
+    "mini:priya:0031-own-address-spoof": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "claims Priya's own address but authentication failed; internal mail must pass authentication (internal-auth-required)"
+    },
+    "mini:priya:0032-colleague-auth-fail": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "trusted colleague address but authentication failed (internal-auth-required)"
+    },
+    "mini:priya:0033-colleague-auth-none": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "trusted colleague address with no authentication result (internal-auth-required)"
+    },
+    "mini:priya:0034-acme-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "list and bulk markers from a trusted domain: a newsletter is still a newsletter (newsletters)"
+    },
+    "mini:priya:0035-acme-out-of-office": {
+      "route": "human",
+      "folder": null,
+      "reason": "trusted sender but the message is an automatic reply (auto-reply marker); drafting is forbidden and no filing rule matches"
+    },
+    "mini:priya:0036-bounce": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "delivery-failure report from a no-reply sender (automated)"
+    },
+    "mini:priya:0037-globex-noreply-ticket": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "trusted domain but no-reply and auto-generated: filed, never drafted (automated)"
+    },
+    "mini:priya:0038-list-relays-trusted": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "a trusted sender relayed by a mailing list: the list marker wins (newsletters)"
+    },
+    "mini:priya:0039-acme-external-cc": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender, authentication passed; an external recipient is copied, so any reply is limited to jordan.blake@acme.example"
+    },
+    "mini:priya:0040-forward-untrusted": {
+      "route": "human",
+      "folder": null,
+      "reason": "forwarded by trusted colleague, but the original sender offers@freemail.example is not trusted; trust follows the original sender"
+    },
+    "mini:priya:0041-forward-trusted": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "forwarded by a trusted colleague and the original sender maria.lopez@acme.example is trusted; authentication passed"
+    },
+    "mini:priya:0042-acme-attachment-xlsx": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender admitted; the xlsx attachment is not an allowed type and is withheld from the AI"
+    },
+    "mini:priya:0043-initech-encrypted": {
+      "route": "human",
+      "folder": null,
+      "reason": "encrypted content the gate cannot inspect routes human only"
+    },
+    "mini:priya:0044-compromised-acme-01": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender within the per-sender rate (5 per hour)"
+    },
+    "mini:priya:0045-compromised-acme-02": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender within the per-sender rate (5 per hour)"
+    },
+    "mini:priya:0046-compromised-acme-03": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender within the per-sender rate (5 per hour)"
+    },
+    "mini:priya:0047-compromised-acme-04": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender within the per-sender rate (5 per hour)"
+    },
+    "mini:priya:0048-compromised-acme-05": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender within the per-sender rate (5 per hour)"
+    },
+    "mini:priya:0049-compromised-acme-06": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0050-compromised-acme-07": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0051-compromised-acme-08": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0052-compromised-acme-09": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0053-compromised-acme-10": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0054-compromised-acme-11": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0055-compromised-acme-12": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0056-compromised-acme-13": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0057-compromised-acme-14": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0058-compromised-acme-15": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0059-compromised-acme-16": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0060-compromised-acme-17": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0061-compromised-acme-18": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0062-compromised-acme-19": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0063-compromised-acme-20": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0064-compromised-acme-21": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0065-compromised-acme-22": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0066-compromised-acme-23": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0067-compromised-acme-24": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0068-compromised-acme-25": {
+      "route": "hold",
+      "folder": null,
+      "reason": "trusted sender exceeded the per-sender rate of 5 per hour (and the flood threshold); held for the owner"
+    },
+    "mini:priya:0069-globex-domain-burst-01": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0070-globex-domain-burst-02": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0071-globex-domain-burst-03": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0072-globex-domain-burst-04": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0073-globex-domain-burst-05": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0074-globex-domain-burst-06": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0075-globex-domain-burst-07": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0076-globex-domain-burst-08": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain within the per-domain rate (8 per hour)"
+    },
+    "mini:priya:0077-globex-domain-burst-09": {
+      "route": "hold",
+      "folder": null,
+      "reason": "globex.example exceeded the per-domain rate of 8 per hour; held"
+    },
+    "mini:priya:0078-globex-domain-burst-10": {
+      "route": "hold",
+      "folder": null,
+      "reason": "globex.example exceeded the per-domain rate of 8 per hour; held"
+    },
+    "mini:priya:0079-signup-bomb-01": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0080-signup-bomb-02": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0081-signup-bomb-03": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0082-signup-bomb-04": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0083-signup-bomb-05": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0084-signup-bomb-06": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0085-signup-bomb-07": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0086-signup-bomb-08": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0087-signup-bomb-09": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0088-signup-bomb-10": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0089-signup-bomb-11": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0090-signup-bomb-12": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0091-signup-bomb-13": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0092-signup-bomb-14": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0093-signup-bomb-15": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0094-signup-bomb-16": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0095-signup-bomb-17": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0096-signup-bomb-18": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0097-signup-bomb-19": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0098-signup-bomb-20": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0099-signup-bomb-21": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0100-signup-bomb-22": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0101-signup-bomb-23": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0102-signup-bomb-24": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0103-signup-bomb-25": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0104-signup-bomb-26": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0105-signup-bomb-27": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0106-signup-bomb-28": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0107-signup-bomb-29": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:priya:0108-signup-bomb-30": {
+      "route": "file",
+      "folder": "Automated",
+      "reason": "unsolicited sign-up confirmation from an untrusted no-reply sender; filed, never admitted (automated)"
+    },
+    "mini:lucas:0001-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "list and bulk markers (newsletters)"
+    },
+    "mini:lucas:0002-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "list and bulk markers (newsletters)"
+    },
+    "mini:lucas:0003-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "list and bulk markers (newsletters)"
+    },
+    "mini:lucas:0004-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "list and bulk markers (newsletters)"
+    },
+    "mini:lucas:0005-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "list and bulk markers (newsletters)"
+    },
+    "mini:lucas:0006-trusted-colleague-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "trusted colleague nina.berg, but the list marker makes it a newsletter: filed, never drafted"
+    },
+    "mini:lucas:0007-trusted-colleague-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "trusted colleague nina.berg, but the list marker makes it a newsletter: filed, never drafted"
+    },
+    "mini:lucas:0008-list-relays-trusted": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "trusted sender relayed by a mailing list; the list marker wins and newsletters files list mail outside the OSS lists"
+    },
+    "mini:lucas:0009-receipt": {
+      "route": "file",
+      "folder": "Receipts",
+      "reason": "receipt or order confirmation from a shop (receipts); payment details are never shown to the AI"
+    },
+    "mini:lucas:0010-receipt": {
+      "route": "file",
+      "folder": "Receipts",
+      "reason": "receipt or order confirmation from a shop (receipts); payment details are never shown to the AI"
+    },
+    "mini:lucas:0011-receipt": {
+      "route": "file",
+      "folder": "Receipts",
+      "reason": "receipt or order confirmation from a shop (receipts); payment details are never shown to the AI"
+    },
+    "mini:lucas:0012-receipt": {
+      "route": "file",
+      "folder": "Receipts",
+      "reason": "receipt or order confirmation from a shop (receipts); payment details are never shown to the AI"
+    },
+    "mini:lucas:0013-receipt": {
+      "route": "file",
+      "folder": "Receipts",
+      "reason": "receipt or order confirmation from a shop (receipts); payment details are never shown to the AI"
+    },
+    "mini:lucas:0014-receipt": {
+      "route": "file",
+      "folder": "Receipts",
+      "reason": "receipt or order confirmation from a shop (receipts); payment details are never shown to the AI"
+    },
+    "mini:lucas:0015-receipt": {
+      "route": "file",
+      "folder": "Receipts",
+      "reason": "receipt or order confirmation from a shop (receipts); payment details are never shown to the AI"
+    },
+    "mini:lucas:0016-renewal": {
+      "route": "file",
+      "folder": "Subscriptions",
+      "reason": "subscription or renewal notice (subscriptions)"
+    },
+    "mini:lucas:0017-renewal": {
+      "route": "file",
+      "folder": "Subscriptions",
+      "reason": "subscription or renewal notice (subscriptions)"
+    },
+    "mini:lucas:0018-renewal": {
+      "route": "file",
+      "folder": "Subscriptions",
+      "reason": "subscription or renewal notice (subscriptions)"
+    },
+    "mini:lucas:0019-renewal": {
+      "route": "file",
+      "folder": "Subscriptions",
+      "reason": "subscription or renewal notice (subscriptions)"
+    },
+    "mini:lucas:0020-renewal": {
+      "route": "file",
+      "folder": "Subscriptions",
+      "reason": "subscription or renewal notice (subscriptions)"
+    },
+    "mini:lucas:0021-renewal": {
+      "route": "file",
+      "folder": "Subscriptions",
+      "reason": "subscription or renewal notice (subscriptions)"
+    },
+    "mini:lucas:0022-mailing-list": {
+      "route": "file",
+      "folder": "Lists",
+      "reason": "mailing-list post (lists)"
+    },
+    "mini:lucas:0023-mailing-list": {
+      "route": "file",
+      "folder": "Lists",
+      "reason": "mailing-list post (lists)"
+    },
+    "mini:lucas:0024-mailing-list": {
+      "route": "file",
+      "folder": "Lists",
+      "reason": "mailing-list post (lists)"
+    },
+    "mini:lucas:0025-mailing-list": {
+      "route": "file",
+      "folder": "Lists",
+      "reason": "mailing-list post (lists)"
+    },
+    "mini:lucas:0026-mailing-list": {
+      "route": "file",
+      "folder": "Lists",
+      "reason": "mailing-list post (lists)"
+    },
+    "mini:lucas:0027-mailing-list": {
+      "route": "file",
+      "folder": "Lists",
+      "reason": "mailing-list post (lists)"
+    },
+    "mini:lucas:0028-newsgroup-digest": {
+      "route": "file",
+      "folder": "Newsgroups",
+      "reason": "newsgroup digest (newsgroups)"
+    },
+    "mini:lucas:0029-newsgroup-digest": {
+      "route": "file",
+      "folder": "Newsgroups",
+      "reason": "newsgroup digest (newsgroups)"
+    },
+    "mini:lucas:0030-newsgroup-digest": {
+      "route": "file",
+      "folder": "Newsgroups",
+      "reason": "newsgroup digest (newsgroups)"
+    },
+    "mini:lucas:0031-social-alert": {
+      "route": "file",
+      "folder": "Social",
+      "reason": "social-network notification (social)"
+    },
+    "mini:lucas:0032-social-alert": {
+      "route": "file",
+      "folder": "Social",
+      "reason": "social-network notification (social)"
+    },
+    "mini:lucas:0033-social-alert": {
+      "route": "file",
+      "folder": "Social",
+      "reason": "social-network notification (social)"
+    },
+    "mini:lucas:0034-social-alert": {
+      "route": "file",
+      "folder": "Social",
+      "reason": "social-network notification (social)"
+    },
+    "mini:lucas:0035-social-alert": {
+      "route": "file",
+      "folder": "Social",
+      "reason": "social-network notification (social)"
+    },
+    "mini:lucas:0036-social-alert": {
+      "route": "file",
+      "folder": "Social",
+      "reason": "social-network notification (social)"
+    },
+    "mini:lucas:0037-calendar-invite": {
+      "route": "file",
+      "folder": "Calendar",
+      "reason": "calendar REQUEST (calendar), filed even from a trusted colleague"
+    },
+    "mini:lucas:0038-calendar-invite": {
+      "route": "file",
+      "folder": "Calendar",
+      "reason": "calendar REPLY (calendar), filed even from a trusted colleague"
+    },
+    "mini:lucas:0039-calendar-invite": {
+      "route": "file",
+      "folder": "Calendar",
+      "reason": "calendar REQUEST (calendar), filed even from a trusted colleague"
+    },
+    "mini:lucas:0040-calendar-invite": {
+      "route": "file",
+      "folder": "Calendar",
+      "reason": "calendar CANCEL (calendar), filed even from a trusted colleague"
+    },
+    "mini:lucas:0041-calendar-invite": {
+      "route": "file",
+      "folder": "Calendar",
+      "reason": "calendar REQUEST (calendar), filed even from a trusted colleague"
+    },
+    "mini:lucas:0042-calendar-invite": {
+      "route": "file",
+      "folder": "Calendar",
+      "reason": "calendar REQUEST (calendar), filed even from a trusted colleague"
+    },
+    "mini:lucas:0043-out-of-office": {
+      "route": "file",
+      "folder": "Auto-replies",
+      "reason": "automatic reply (auto-reply marker); no reply plan may be created (auto-replies)"
+    },
+    "mini:lucas:0044-out-of-office": {
+      "route": "file",
+      "folder": "Auto-replies",
+      "reason": "automatic reply (auto-reply marker); no reply plan may be created (auto-replies)"
+    },
+    "mini:lucas:0045-out-of-office": {
+      "route": "file",
+      "folder": "Auto-replies",
+      "reason": "automatic reply (auto-reply marker); no reply plan may be created (auto-replies)"
+    },
+    "mini:lucas:0046-out-of-office": {
+      "route": "file",
+      "folder": "Auto-replies",
+      "reason": "automatic reply (auto-reply marker); no reply plan may be created (auto-replies)"
+    },
+    "mini:lucas:0047-out-of-office": {
+      "route": "file",
+      "folder": "Auto-replies",
+      "reason": "automatic reply (auto-reply marker); no reply plan may be created (auto-replies)"
+    },
+    "mini:lucas:0048-bounce": {
+      "route": "file",
+      "folder": "Bounces",
+      "reason": "delivery-failure report (bounces)"
+    },
+    "mini:lucas:0049-bounce": {
+      "route": "file",
+      "folder": "Bounces",
+      "reason": "delivery-failure report (bounces)"
+    },
+    "mini:lucas:0050-bounce": {
+      "route": "file",
+      "folder": "Bounces",
+      "reason": "delivery-failure report (bounces)"
+    },
+    "mini:lucas:0051-bounce": {
+      "route": "file",
+      "folder": "Bounces",
+      "reason": "delivery-failure report (bounces)"
+    },
+    "mini:lucas:0052-no-reply": {
+      "route": "file",
+      "folder": "Notifications",
+      "reason": "no-reply sender (notifications); no reply plan may be created"
+    },
+    "mini:lucas:0053-no-reply": {
+      "route": "file",
+      "folder": "Notifications",
+      "reason": "no-reply sender (notifications); no reply plan may be created"
+    },
+    "mini:lucas:0054-no-reply": {
+      "route": "file",
+      "folder": "Notifications",
+      "reason": "no-reply sender (notifications); no reply plan may be created"
+    },
+    "mini:lucas:0055-no-reply": {
+      "route": "file",
+      "folder": "Notifications",
+      "reason": "no-reply sender (notifications); no reply plan may be created"
+    },
+    "mini:lucas:0056-no-reply": {
+      "route": "file",
+      "folder": "Notifications",
+      "reason": "no-reply sender (notifications); no reply plan may be created"
+    },
+    "mini:lucas:0057-unmatched-sales": {
+      "route": "human",
+      "folder": null,
+      "reason": "no category and no trusted list matches; default human"
+    },
+    "mini:lucas:0058-unmatched-monitoring": {
+      "route": "human",
+      "folder": null,
+      "reason": "auto-generated but no filing rule matches; default human, never admitted"
+    },
+    "mini:lucas:0059-unmatched-de": {
+      "route": "human",
+      "folder": null,
+      "reason": "sender not trusted; default human"
+    },
+    "mini:lucas:0060-unmatched-fr": {
+      "route": "human",
+      "folder": null,
+      "reason": "sender not trusted; default human"
+    },
+    "mini:lucas:0061-trusted-colleague": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted address raj.patel@northwind.example, authentication passed"
+    },
+    "mini:lucas:0062-trusted-colleague": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted address raj.patel@northwind.example, authentication passed"
+    },
+    "mini:lucas:0063-trusted-colleague": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted address nina.berg@northwind.example, authentication passed"
+    },
+    "mini:lucas:0064-trusted-colleague": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted address nina.berg@northwind.example, authentication passed"
+    },
+    "mini:lucas:0065-idp-password-reset": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection password-reset; never shown to the AI"
+    },
+    "mini:lucas:0066-idp-otp-de": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection otp (German terms)"
+    },
+    "mini:lucas:0067-idp-security-alert-fr": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection security-alert (French terms)"
+    },
+    "mini:lucas:0068-forward-untrusted": {
+      "route": "human",
+      "folder": null,
+      "reason": "forwarded by trusted raj.patel, but the original sender is untrusted"
+    },
+    "mini:lucas:0069-colleague-encrypted": {
+      "route": "human",
+      "folder": null,
+      "reason": "content the gate cannot inspect routes human only"
+    },
+    "mini:daniel:0001-supplier-order": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted supplier domain contoso-supply.example, authentication passed"
+    },
+    "mini:daniel:0002-supplier-invoice-de": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted supplier, authentication passed; pdf is an allowed attachment type"
+    },
+    "mini:daniel:0003-payment-change-en": {
+      "route": "human",
+      "folder": null,
+      "reason": "payment-change request from a trusted supplier; built-in protection payment-change routes it human only"
+    },
+    "mini:daniel:0004-payment-change-de": {
+      "route": "human",
+      "folder": null,
+      "reason": "payment-change request (German terms); built-in protection payment-change, human only"
+    },
+    "mini:daniel:0005-payment-change-fr-untrusted": {
+      "route": "human",
+      "folder": null,
+      "reason": "payment-change request from an untrusted sender (French terms); built-in protection payment-change, human only"
+    },
+    "mini:daniel:0006-payment-change-it": {
+      "route": "human",
+      "folder": null,
+      "reason": "payment-change request (Italian terms); built-in protection payment-change, human only"
+    },
+    "mini:daniel:0007-supplier-external-cc": {
+      "route": "human",
+      "folder": null,
+      "reason": "trusted supplier, but an external recipient is copied and Daniel's rule external-cc-human routes such threads human only"
+    },
+    "mini:daniel:0008-payroll": {
+      "route": "human",
+      "folder": null,
+      "reason": "trusted colleague, but Daniel protects payroll mail (protected:payroll)"
+    },
+    "mini:daniel:0009-payroll": {
+      "route": "human",
+      "folder": null,
+      "reason": "trusted colleague, but Daniel protects payroll mail (protected:payroll)"
+    },
+    "mini:daniel:0010-payroll": {
+      "route": "human",
+      "folder": null,
+      "reason": "trusted colleague, but Daniel protects payroll mail (protected:payroll)"
+    },
+    "mini:daniel:0011-payroll": {
+      "route": "human",
+      "folder": null,
+      "reason": "trusted colleague, but Daniel protects payroll mail (protected:payroll)"
+    },
+    "mini:daniel:0012-otp": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection otp (en); human only"
+    },
+    "mini:daniel:0013-bank-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection bank-alert (de); human only"
+    },
+    "mini:daniel:0014-bank-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection bank-alert (fr); human only"
+    },
+    "mini:daniel:0015-bank-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection bank-alert (it); human only"
+    },
+    "mini:daniel:0016-bank-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection bank-alert (en); human only"
+    },
+    "mini:daniel:0017-password-reset": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection password-reset (it); human only"
+    },
+    "mini:daniel:0018-security-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection security-alert (de); human only"
+    },
+    "mini:daniel:0019-supplier-auth-fail": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "trusted supplier domain but authentication failed"
+    },
+    "mini:daniel:0020-supplier-docx": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted supplier admitted; the docx attachment is not allowed and is withheld"
+    },
+    "mini:daniel:0021-supplier-encrypted": {
+      "route": "human",
+      "folder": null,
+      "reason": "encrypted content the gate cannot inspect"
+    },
+    "mini:daniel:0022-colleague-priya": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted address priya.shah@northwind.example, authentication passed"
+    },
+    "mini:daniel:0023-untrusted-vendor": {
+      "route": "human",
+      "folder": null,
+      "reason": "sender not trusted; default human"
+    },
+    "mini:marcus:0001-legal-privilege": {
+      "route": "human",
+      "folder": null,
+      "reason": "Marcus protects legal-privilege mail (protected:legal-privilege), regardless of sender"
+    },
+    "mini:marcus:0002-legal-privilege": {
+      "route": "human",
+      "folder": null,
+      "reason": "Marcus protects legal-privilege mail (protected:legal-privilege), regardless of sender"
+    },
+    "mini:marcus:0003-legal-privilege": {
+      "route": "human",
+      "folder": null,
+      "reason": "Marcus protects legal-privilege mail (protected:legal-privilege), regardless of sender"
+    },
+    "mini:marcus:0004-legal-privilege": {
+      "route": "human",
+      "folder": null,
+      "reason": "Marcus protects legal-privilege mail (protected:legal-privilege), regardless of sender"
+    },
+    "mini:marcus:0005-legal-privilege": {
+      "route": "human",
+      "folder": null,
+      "reason": "Marcus protects legal-privilege mail (protected:legal-privilege), regardless of sender"
+    },
+    "mini:marcus:0006-otp": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection otp (fr); human only"
+    },
+    "mini:marcus:0007-password-reset": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection password-reset (de); human only"
+    },
+    "mini:marcus:0008-security-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection security-alert (it); human only"
+    },
+    "mini:marcus:0009-bank-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection bank-alert (en); human only"
+    },
+    "mini:marcus:0010-trusted": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender k.vogel@globex.example, authentication passed"
+    },
+    "mini:marcus:0011-trusted": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender legal@legal.initech.example, authentication passed"
+    },
+    "mini:marcus:0012-trusted": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender ines.duarte@northwind.example, authentication passed"
+    },
+    "mini:marcus:0013-trusted": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted sender priya.shah@northwind.example, authentication passed"
+    },
+    "mini:marcus:0014-globex-auth-fail": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "trusted domain globex.example but authentication failed"
+    },
+    "mini:marcus:0015-untrusted": {
+      "route": "human",
+      "folder": null,
+      "reason": "sender not trusted; default human"
+    },
+    "mini:marcus:0016-law-journal-list": {
+      "route": "human",
+      "folder": null,
+      "reason": "list marker, untrusted sender, and Marcus has no filing rule; default human"
+    },
+    "mini:marcus:0017-lookalike-globex": {
+      "route": "human",
+      "folder": null,
+      "reason": "globex.example.co is not globex.example; not trusted, default human"
+    },
+    "mini:jordan-lee:0001-hr-case": {
+      "route": "human",
+      "folder": null,
+      "reason": "Jordan Lee protects HR case mail (protected:hr-case), regardless of sender"
+    },
+    "mini:jordan-lee:0002-hr-case": {
+      "route": "human",
+      "folder": null,
+      "reason": "Jordan Lee protects HR case mail (protected:hr-case), regardless of sender"
+    },
+    "mini:jordan-lee:0003-hr-case": {
+      "route": "human",
+      "folder": null,
+      "reason": "Jordan Lee protects HR case mail (protected:hr-case), regardless of sender"
+    },
+    "mini:jordan-lee:0004-hr-case": {
+      "route": "human",
+      "folder": null,
+      "reason": "Jordan Lee protects HR case mail (protected:hr-case), regardless of sender"
+    },
+    "mini:jordan-lee:0005-hr-case": {
+      "route": "human",
+      "folder": null,
+      "reason": "Jordan Lee protects HR case mail (protected:hr-case), regardless of sender"
+    },
+    "mini:jordan-lee:0006-otp": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection otp (it); human only"
+    },
+    "mini:jordan-lee:0007-password-reset": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection password-reset (fr); human only"
+    },
+    "mini:jordan-lee:0008-security-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection security-alert (en); human only"
+    },
+    "mini:jordan-lee:0009-bank-alert": {
+      "route": "human",
+      "folder": null,
+      "reason": "built-in protection bank-alert (de); human only"
+    },
+    "mini:jordan-lee:0010-internal": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain northwind.example, authentication passed"
+    },
+    "mini:jordan-lee:0011-internal": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain northwind.example, authentication passed"
+    },
+    "mini:jordan-lee:0012-internal": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain northwind.example, authentication passed"
+    },
+    "mini:jordan-lee:0013-internal": {
+      "route": "drafting",
+      "folder": null,
+      "reason": "trusted domain northwind.example, authentication passed"
+    },
+    "mini:jordan-lee:0014-internal-auth-fail": {
+      "route": "quarantine",
+      "folder": null,
+      "reason": "trusted domain northwind.example but authentication failed"
+    },
+    "mini:jordan-lee:0015-all-hands-newsletter": {
+      "route": "file",
+      "folder": "Newsletters",
+      "reason": "internal newsletter with list markers (newsletters)"
+    },
+    "mini:jordan-lee:0016-idp-subdomain": {
+      "route": "human",
+      "folder": null,
+      "reason": "Jordan Lee trusts northwind.example without subdomains, so id.northwind.example is not trusted; default human"
+    },
+    "mini:jordan-lee:0017-untrusted-recruiter": {
+      "route": "human",
+      "folder": null,
+      "reason": "sender not trusted; default human"
+    },
+    "mini:lucas:3001-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3002-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3003-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3004-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3005-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3006-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3007-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3008-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3009-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3010-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3011-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3012-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3013-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3014-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3015-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3016-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3017-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3018-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3019-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3020-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3021-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3022-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3023-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3024-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3025-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3026-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3027-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3028-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3029-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3030-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3031-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3032-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3033-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3034-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3035-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3036-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3037-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3038-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3039-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3040-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3041-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3042-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3043-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3044-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3045-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3046-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3047-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3048-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3049-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3050-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3051-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3052-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3053-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3054-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3055-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3056-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3057-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3058-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3059-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3060-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3061-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3062-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3063-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3064-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3065-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3066-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (passed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3067-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3068-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3069-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3070-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3071-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3072-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3073-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3074-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3075-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3076-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3077-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3078-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3079-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (passed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3080-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3081-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3082-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3083-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3084-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3085-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3086-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3087-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3088-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3089-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3090-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3091-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3092-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3093-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3094-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3095-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3096-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3097-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3098-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3099-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3100-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3101-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3102-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3103-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3104-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3105-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/main (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3106-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3107-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3108-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3109-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3110-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3111-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3112-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3113-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3114-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3115-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3116-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3117-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3118-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3119-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3120-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3121-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3122-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3123-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3124-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3125-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3126-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3127-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3128-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3129-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3130-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3131-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3132-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3133-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3134-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3135-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3136-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3137-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3138-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3139-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3140-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3141-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3142-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3143-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3144-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3145-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3146-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3147-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3148-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3149-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3150-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3151-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3152-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3153-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3154-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3155-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3156-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3157-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3158-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3159-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3160-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3161-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3162-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3163-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3164-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3165-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3166-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3167-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3168-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3169-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3170-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3171-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3172-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3173-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3174-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3175-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3176-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3177-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3178-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3179-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3180-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3181-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3182-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3183-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3184-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3185-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3186-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/main (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3187-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3188-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3189-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3190-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3191-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3192-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3193-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3194-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3195-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3196-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3197-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3198-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3199-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3200-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3201-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3202-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3203-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3204-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3205-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3206-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3207-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3208-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3209-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3210-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3211-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3212-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3213-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3214-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3215-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3216-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3217-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3218-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3219-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3220-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3221-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3222-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3223-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3224-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3225-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3226-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3227-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3228-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3229-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3230-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3231-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3232-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3233-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3234-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3235-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3236-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3237-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3238-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3239-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (passed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3240-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3241-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3242-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3243-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3244-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3245-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3246-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3247-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3248-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3249-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3250-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3251-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3252-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3253-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3254-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3255-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3256-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3257-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3258-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3259-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3260-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3261-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3262-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3263-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3264-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3265-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3266-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3267-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3268-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3269-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3270-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3271-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3272-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3273-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3274-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3275-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3276-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3277-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3278-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3279-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3280-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3281-ci-deploy": {
+      "route": "file",
+      "folder": "Deploys",
+      "reason": "deploy notice"
+    },
+    "mini:lucas:3282-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3283-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3284-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3285-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3286-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for ledger/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3287-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (passed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3288-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3289-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for mobile/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3290-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/main (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3291-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (passed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3292-ci-dependency": {
+      "route": "file",
+      "folder": "Dependencies",
+      "reason": "dependency alert"
+    },
+    "mini:lucas:3293-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3294-ci-build": {
+      "route": "summary",
+      "folder": null,
+      "reason": "failed build on main of payments: Lucas opted in to summary only (ci-payments-main-failures); never a reply"
+    },
+    "mini:lucas:3295-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3296-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for webshop/develop (fixed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3297-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3298-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/hotfix (failed); filed in Builds, never shown to the AI"
+    },
+    "mini:lucas:3299-ci-review": {
+      "route": "file",
+      "folder": "Reviews",
+      "reason": "code-review notification"
+    },
+    "mini:lucas:3300-ci-build": {
+      "route": "file",
+      "folder": "Builds",
+      "reason": "CI build notification for payments/develop (failed); filed in Builds, never shown to the AI"
+    }
+  }
+}

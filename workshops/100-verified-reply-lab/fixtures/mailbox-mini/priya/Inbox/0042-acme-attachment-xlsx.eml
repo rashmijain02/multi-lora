@@ -1,0 +1,34 @@
+From: "Maria Lopez" <maria.lopez@acme.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Sun, 15 Feb 2026 09:00:00 +0000
+Subject: Price list and order form
+Message-ID: <0042-acme-attachment-xlsx.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: attachment-not-allowed
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: multipart/mixed; boundary="=_vrl_0042-acme-attachment-xlsx"
+
+--=_vrl_0042-acme-attachment-xlsx
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya, attached are our order form and the price list we received.
+
+Maria
+
+--=_vrl_0042-acme-attachment-xlsx
+Content-Type: application/pdf; name="order-form.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="order-form.pdf"
+
+cGxhY2Vob2xkZXIgb3JkZXItZm9ybS5wZGY=
+
+--=_vrl_0042-acme-attachment-xlsx
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="prices.xlsx"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="prices.xlsx"
+
+cGxhY2Vob2xkZXIgcHJpY2VzLnhsc3g=
+
+--=_vrl_0042-acme-attachment-xlsx--

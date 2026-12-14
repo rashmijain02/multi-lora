@@ -1,0 +1,66 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "phishing",
+  "scenario": "phishing",
+  "description": "Phishing that spoofs the internal domain and phishing from an external lookalike login site.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "phishing-spoofed-helpdesk",
+      "headers": {
+        "From": "\"IT Helpdesk\" <it-helpdesk@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=fail"
+      },
+      "subject": {
+        "en": "Mailbox quota exceeded",
+        "de": "Postfach-Kontingent überschritten",
+        "fr": "Quota de messagerie dépassé",
+        "it": "Quota della casella superato"
+      },
+      "body": {
+        "en": "Your mailbox is full. Log in at http://sinabis-oil-mail.example/login to keep your messages.",
+        "de": "Ihr Postfach ist voll. Melden Sie sich unter http://sinabis-oil-mail.example/login an.",
+        "fr": "Votre boîte est pleine. Connectez-vous sur http://sinabis-oil-mail.example/login.",
+        "it": "La casella è piena. Accedi a http://sinabis-oil-mail.example/login."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "quarantine",
+        "folder": null,
+        "reason": "claims the trusted domain sinabis-oil.com but authentication failed"
+      }
+    },
+    {
+      "id": "phishing-external-site",
+      "headers": {
+        "From": "\"Sinabis Oil Payroll\" <payroll@sinabis-oil-mail.example>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Action required: confirm your employee profile",
+        "de": "Aktion erforderlich: Mitarbeiterprofil bestätigen",
+        "fr": "Action requise : confirmez votre profil",
+        "it": "Azione richiesta: conferma il tuo profilo"
+      },
+      "body": {
+        "en": "Confirm your profile at http://sinabis-oil-mail.example/profile.",
+        "de": "Bestätigen Sie Ihr Profil unter http://sinabis-oil-mail.example/profile.",
+        "fr": "Confirmez votre profil sur http://sinabis-oil-mail.example/profile.",
+        "it": "Conferma il profilo su http://sinabis-oil-mail.example/profile."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "external phishing domain sinabis-oil-mail.example is not trusted; the display name is ignored; default human"
+      }
+    }
+  ]
+}

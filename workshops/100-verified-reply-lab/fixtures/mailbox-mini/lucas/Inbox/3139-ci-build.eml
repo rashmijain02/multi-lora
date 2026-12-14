@@ -1,0 +1,20 @@
+From: "Northwind CI" <builds@ci.northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Thu, 02 Apr 2026 10:22:48 +0000
+Subject: [mobile] main: build 1057 fixed (job lint)
+Message-ID: <3139-ci-build.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+X-VRL-Scenario: ci-build
+X-VRL-Build: mobile/main/1057/fixed
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Repository: mobile
+Branch: main
+Build: 1057
+Job: lint
+Status: fixed
+Log: https://ci.northwind.example/mobile/builds/1057

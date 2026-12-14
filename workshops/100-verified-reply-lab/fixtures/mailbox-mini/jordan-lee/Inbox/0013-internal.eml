@@ -1,0 +1,13 @@
+From: "Elena Rossi" <elena.rossi@northwind.example>
+To: "Jordan Lee" <jordan.lee@northwind.example>
+Date: Sat, 17 Jan 2026 09:00:00 +0000
+Subject: New starter on Monday
+Message-ID: <0013-internal.jordan-lee@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-domain
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Jordan, our new starter begins on Monday; is the laptop ready?

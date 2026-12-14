@@ -1,0 +1,13 @@
+From: "Northwind Identity" <no-reply@id.northwind.example>
+To: "Jordan Lee" <jordan.lee@northwind.example>
+Date: Mon, 12 Jan 2026 09:00:00 +0000
+Subject: Security alert: new sign-in
+Message-ID: <0008-security-alert.jordan-lee@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: security-alert
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+We noticed a new sign-in to your account from a new device.

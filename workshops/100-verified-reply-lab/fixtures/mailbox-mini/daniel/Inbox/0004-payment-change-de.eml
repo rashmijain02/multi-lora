@@ -1,0 +1,17 @@
+From: "Contoso Buchhaltung" <buchhaltung@contoso-supply.example>
+To: "Daniel Koch" <daniel.koch@northwind.example>
+Date: Thu, 08 Jan 2026 09:00:00 +0000
+Subject: Neue Bankverbindung ab April
+Message-ID: <0004-payment-change-de.daniel@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: payment-change
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrter Herr Koch,
+
+bitte überweisen Sie ab April auf unsere neue Bankverbindung.
+
+Buchhaltung

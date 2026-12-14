@@ -1,0 +1,13 @@
+From: "Anika Weber" <anika.weber@northwind.example>
+To: "Jordan Lee" <jordan.lee@northwind.example>
+Date: Sun, 18 Jan 2026 09:00:00 +0000
+Subject: Change my bank account
+Message-ID: <0014-internal-auth-fail.jordan-lee@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: auth-fail
+Authentication-Results: mx.example; dmarc=fail
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Jordan, please send me the form to change where my salary goes.

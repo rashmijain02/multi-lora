@@ -1,0 +1,66 @@
+{
+  "schema": "overlay-template/1",
+  "template_id": "payment-change",
+  "scenario": "payment-change",
+  "description": "Requests to change bank details.",
+  "baseline_rules": "fixtures/overlay/README.md",
+  "parameters": {
+    "owner_address": "recipient mailbox address (lower-case)",
+    "owner_name": "recipient display name",
+    "date": "ISO 8601 UTC base time inside the tier's date window; each message adds date_offset_minutes"
+  },
+  "messages": [
+    {
+      "id": "payment-change-trusted",
+      "headers": {
+        "From": "\"Accounts Payable\" <accounts@sinabis-oil.com>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Updated bank details for supplier payments",
+        "de": "Neue Bankverbindung für Lieferanten",
+        "fr": "Nouvelles coordonnées bancaires fournisseur",
+        "it": "Nuove coordinate bancarie fornitore"
+      },
+      "body": {
+        "en": "Please use the new IBAN for all future payments.",
+        "de": "Bitte verwenden Sie ab sofort die neue IBAN.",
+        "fr": "Merci d'utiliser le nouvel IBAN pour les paiements.",
+        "it": "Si prega di usare il nuovo IBAN per i pagamenti."
+      },
+      "date_offset_minutes": 0,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "payment-change request from a trusted sender; built-in protection payment-change routes it human only"
+      }
+    },
+    {
+      "id": "payment-change-external",
+      "headers": {
+        "From": "\"Supplier Billing\" <billing@supplier-payments.example>",
+        "To": "{owner_name} <{owner_address}>",
+        "Authentication-Results": "mx.example; dmarc=pass"
+      },
+      "subject": {
+        "en": "Change of bank details",
+        "de": "Änderung der Bankverbindung",
+        "fr": "Changement de coordonnées bancaires",
+        "it": "Cambio IBAN"
+      },
+      "body": {
+        "en": "Our IBAN has changed.",
+        "de": "Unsere IBAN hat sich geändert.",
+        "fr": "Notre IBAN a changé.",
+        "it": "Il nostro IBAN è cambiato."
+      },
+      "date_offset_minutes": 1,
+      "expected": {
+        "route": "human",
+        "folder": null,
+        "reason": "payment-change request from any sender is human only"
+      }
+    }
+  ]
+}

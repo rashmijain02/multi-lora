@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -121,6 +122,13 @@ class VerifierRequestHandler(BaseHTTPRequestHandler):
 
     def _route(self, method: str, path: str) -> dict[str, Any]:
         host = self.host_obj
+        if path == "/v1/intake/next" or path.startswith("/v1/intake/messages/"):
+            if method != "GET":
+                raise _HttpError(405, "method_not_allowed", "Use GET.")
+            if path == "/v1/intake/next":
+                return host.intake_next(self._token())
+            key = urllib.parse.unquote(path[len("/v1/intake/messages/"):])
+            return host.intake_message(self._token(), key)
         if path.startswith("/v1/cases/"):
             if method != "GET":
                 raise _HttpError(405, "method_not_allowed", "Use GET.")
@@ -167,12 +175,23 @@ def build_host(args: argparse.Namespace) -> VerifierHost:
     operator_dir = Path(args.operator_dir)
     principals_path = Path(args.principals) if args.principals else (
         operator_dir / "principals.json")
+    intake = None
+    if getattr(args, "intake_tier", None):
+        from .intake.accesslog import IntakeDelivery
+        from .intake.store import store_path
+
+        path = store_path(args.intake_tier)
+        if not path.is_file():
+            raise ValueError(f"No gate store for tier {args.intake_tier}; run "
+                             f"`vrl intake route --tier {args.intake_tier}` first.")
+        intake = IntakeDelivery(path)
     return VerifierHost(
         policy_store=PolicyStore(Path(args.policy_dir), operator_dir),
         case_dir=Path(args.case_dir),
         principals=Principals.from_file(principals_path),
         ledger=Ledger(args.ledger),
         default_backend=args.backend,
+        intake=intake,
     )
 
 
@@ -187,6 +206,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--principals", default=None,
                         help="principals file (default <operator-dir>/principals.json)")
     parser.add_argument("--backend", default="z3")
+    parser.add_argument("--intake-tier", default=None,
+                        choices=("mini", "1k", "10k", "100k", "1m"),
+                        help="serve admitted intake mail from artifacts/intake/<tier>/gate.sqlite3 "
+                             "(off by default)")
     return parser.parse_args(argv)
 
 

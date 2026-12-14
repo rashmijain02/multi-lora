@@ -4,7 +4,7 @@
   "order": 11,
   "label": "Workshop 10",
   "title": "Verified Reply Lab",
-  "summary": "A planner proposes a typed reply plan; a separate Z3 verifier checks it against an approved formal policy and trusted evidence before a fixed renderer produces an unsent draft with an exact-draft receipt. First slice: Priya refunds, fake planner, no sending.",
+  "summary": "Part A: a deterministic intake gate decides which mail the AI may ever see, under owner rules checked with Z3, with mail-client exports and an AI access log. Part B: a planner proposes a typed reply plan; a Z3 verifier checks it against an approved formal policy and trusted evidence before a fixed renderer produces an unsent draft with a receipt. No sending.",
   "status": "partial",
   "optional": true,
   "hardware": "CPU only; Docker Desktop for the container demo",
@@ -16,7 +16,8 @@
     {"path": "POLICY_COVERAGE.md", "title": "Policy coverage"}
   ],
   "readiness": [
-    {"label": "Python environment", "path": "workshops/100-verified-reply-lab/.venv"}
+    {"label": "Python environment", "path": "workshops/100-verified-reply-lab/.venv"},
+    {"label": "Scale corpus, 10k tier (opt-in download)", "path": "workshops/100-verified-reply-lab/artifacts/corpus/10k/manifest.json"}
   ],
   "commands": [
     {"kind": "setup", "label": "Install dependencies", "cwd": "workshops/100-verified-reply-lab", "run": "uv sync"},
@@ -24,7 +25,15 @@
     {"kind": "check", "label": "Lint", "cwd": "workshops/100-verified-reply-lab", "run": "uv run ruff check ."},
     {"kind": "try", "label": "Run the in-process demo", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl demo"},
     {"kind": "try", "label": "Compare Python and Z3", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl compare"},
-    {"kind": "try", "label": "Run the Docker demo", "cwd": "workshops/100-verified-reply-lab", "run": "uv run python scripts/docker_demo.py", "note": "Needs Docker Desktop with Linux containers. Add --down to remove the containers."}
+    {"kind": "try", "label": "Run the Docker demo", "cwd": "workshops/100-verified-reply-lab", "run": "uv run python scripts/docker_demo.py", "note": "Needs Docker Desktop with Linux containers. Add --down to remove the containers."},
+    {"kind": "try", "label": "Part A: route the mini-mailbox", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl intake route"},
+    {"kind": "check", "label": "Part A: evaluate routes against expectations", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl intake evaluate"},
+    {"kind": "try", "label": "Part A: propose a rule in plain language", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl intake propose --owner priya --text \"Let the AI draft replies to customers at acme, globex and initech, but only for billing questions, and never for anything marked urgent legal.\" --out artifacts/intake/mini/priya-proposal.json", "note": "Scripted translator: only the prompts in fixtures/translator/scripted.json are answered."},
+    {"kind": "try", "label": "Part A: check the proposed rule with Z3", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl intake check --owner priya --rules artifacts/intake/mini/priya-proposal.json"},
+    {"kind": "try", "label": "Part A: export filters (gmail, outlook, sieve)", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl intake export --owner priya --target sieve", "note": "Exits 1 unless the simulated safety check finds no extra AI-Eligible mail. Live import into mail clients is unverified."},
+    {"kind": "try", "label": "Part A: savings estimate", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl intake savings"},
+    {"kind": "setup", "label": "Part A: fetch the 10k scale corpus", "cwd": "workshops/100-verified-reply-lab", "run": "uv sync --extra corpus; uv run vrl corpus fetch --tier 10k --approve-download", "note": "Opt-in network download (about 7 MB) of the CC BY 4.0 Sinabis Oil synthetic email dataset; --approve-download is the owner's approval. Then run vrl mailbox build --tier 10k --with-overlay."},
+    {"kind": "try", "label": "Part A: savings on the 10k tier", "cwd": "workshops/100-verified-reply-lab", "run": "uv run vrl intake savings --tier 10k", "note": "Needs the fetched corpus and vrl mailbox build --tier 10k --with-overlay."}
   ],
   "prompts": [
     {"label": "Why a solver?", "prompt": "In the Verified Reply Lab, the Python baseline uses Kleene three-valued logic and Z3 checks two queries per obligation. Explain the Kleene gap using the priya-refund-unknown clarification plan, and when a plain Python rule engine would be enough."},

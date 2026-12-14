@@ -1,0 +1,13 @@
+From: "Raj Patel" <raj.patel@northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Fri, 06 Mar 2026 09:00:00 +0000
+Subject: Review of the cache patch
+Message-ID: <0061-trusted-colleague.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: trusted-colleague
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Lucas, could you review my cache patch before Friday?

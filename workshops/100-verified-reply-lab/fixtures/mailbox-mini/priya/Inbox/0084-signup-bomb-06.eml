@@ -1,0 +1,14 @@
+From: "Site 06" <noreply@site06-signup.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Fri, 13 Mar 2026 01:05:00 +0000
+Subject: =?utf-8?q?Best=C3=A4tigen_Sie_Ihr_Abonnement?=
+Message-ID: <0084-signup-bomb-06.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: de
+X-VRL-Scenario: subscription-bombing
+Authentication-Results: mx.example; dmarc=pass
+Auto-Submitted: auto-generated
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Danke für Ihre Anmeldung! Bitte bestätigen.

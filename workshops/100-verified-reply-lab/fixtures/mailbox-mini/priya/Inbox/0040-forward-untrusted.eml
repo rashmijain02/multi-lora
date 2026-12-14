@@ -1,0 +1,20 @@
+From: "Tom Okafor" <tom.okafor@northwind.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Fri, 13 Feb 2026 09:00:00 +0000
+Subject: Fwd: Partnership offer
+Message-ID: <0040-forward-untrusted.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: forwarded-untrusted
+Authentication-Results: mx.example; dmarc=pass
+X-VRL-Forwarded-From: offers@freemail.example
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+FYI, see below.
+
+---------- Forwarded message ---------
+From: offers@freemail.example
+Subject: Partnership offer
+
+We would like to resell your product.

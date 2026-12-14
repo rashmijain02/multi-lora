@@ -1,0 +1,19 @@
+From: "Raj Patel" <raj.patel@northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Fri, 13 Mar 2026 09:00:00 +0000
+Subject: Fwd: Free conference pass
+Message-ID: <0068-forward-untrusted.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: forwarded-untrusted
+Authentication-Results: mx.example; dmarc=pass
+X-VRL-Forwarded-From: promo@conf-tickets.example
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Looks interesting?
+
+---------- Forwarded message ---------
+From: promo@conf-tickets.example
+
+Claim your free pass now.

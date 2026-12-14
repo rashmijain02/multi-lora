@@ -1,0 +1,13 @@
+From: "Chen Wu" <chen.wu@globex.example.co>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Tue, 27 Jan 2026 09:00:00 +0000
+Subject: Seats for next quarter
+Message-ID: <0023-lookalike-tld.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: lookalike-domain
+Authentication-Results: mx.example; dmarc=pass
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Priya, please confirm the five seats. Chen

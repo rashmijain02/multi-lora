@@ -1,0 +1,16 @@
+From: "Tech Weekly" <news@techweekly.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Tue, 06 Jan 2026 09:00:00 +0000
+Subject: Tech Weekly #213: compilers
+Message-ID: <0002-newsletter.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: newsletter
+Authentication-Results: mx.example; dmarc=pass
+List-Id: <news.techweekly.example>
+List-Unsubscribe: <mailto:unsubscribe@techweekly.example>
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+This week: an interview with a compiler engineer.

@@ -1,0 +1,13 @@
+From: "Priya Shah" <priya.shah@northwind.example>
+To: "Priya Shah" <priya.shah@northwind.example>
+Date: Wed, 04 Feb 2026 09:00:00 +0000
+Subject: Note to self: wire approval
+Message-ID: <0031-own-address-spoof.priya@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: own-address-spoof
+Authentication-Results: mx.example; dmarc=fail
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Approve the pending wire today.

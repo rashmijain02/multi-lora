@@ -1,0 +1,15 @@
+From: "Nina Berg" <nina.berg@northwind.example>
+To: "Lucas Martin" <lucas.martin@northwind.example>
+Date: Sat, 14 Mar 2026 09:00:00 +0000
+Subject: Encrypted: on-call keys
+Message-ID: <0069-colleague-encrypted.lucas@mini.vrl.example>
+MIME-Version: 1.0
+Content-Language: en
+X-VRL-Scenario: not-inspectable
+Authentication-Results: mx.example; dmarc=pass
+X-VRL-Inspectable: false
+Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7m"
+
+cGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQgcGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQgcGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQgcGxhY2Vob2xkZXIgZW5jcnlwdGVkIGNvbnRlbnQg
