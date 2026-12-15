@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import importlib
 
-AREAS = ("cmd_gate", "cmd_rules", "cmd_corpus", "cmd_export", "cmd_ops", "cmd_measure")
+AREAS = (
+    "cmd_gate", "cmd_rules", "cmd_corpus", "cmd_export", "cmd_ops", "cmd_measure", "cmd_viewer",
+)
 
 
 def register_intake(sub: argparse._SubParsersAction) -> None:

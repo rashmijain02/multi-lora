@@ -148,6 +148,7 @@ def test_export_eml_and_mbox(built):
     assert parsed["message_id"] == f"<m1@{DOM}>"
     assert parsed["in_reply_to"] == f"<m0@{DOM}>"
     assert "X-VRL-Auth-Simulated: true" in files[0].read_text(encoding="utf-8")
+    assert all("Content-Language:" in f.read_text(encoding="utf-8") for f in files)
     mailboxes.export(TIER, "alice.keller", fmt="mbox", store=built["store"], out_root=out_root,
                      corpus_root=built["corpus_root"], state_root=built["state_root"])
     assert (out_root / TIER / "alice.keller" / "Sent.mbox").exists()

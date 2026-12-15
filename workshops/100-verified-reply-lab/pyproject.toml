@@ -7,6 +7,9 @@ dependencies = ["z3-solver>=4.13,<5"]
 
 [project.optional-dependencies]
 corpus = ["pyarrow>=17,<23"]
+# PII scrubbing (vrl corpus pairs --scrub, viewer "Scrubbed (PII)" mode) through the shared,
+# domain-free library packages/synthdata (imported lazily; base install works without it).
+privacy = ["synthdata[fake,presidio]"]
 
 [project.scripts]
 vrl = "verified_reply.cli:main"
@@ -23,6 +26,10 @@ packages = ["verified_reply"]
 
 [tool.uv]
 default-groups = ["dev"]
+
+[tool.uv.sources]
+synthdata = { path = "../../packages/synthdata", editable = true }
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

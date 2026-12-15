@@ -588,12 +588,13 @@ def to_email(header: dict, body: str, extra: dict[str, str]) -> EmailMessage:
         ref = f"<{header['in_reply_to'].strip('<>')}>"
         msg["In-Reply-To"] = ref
         msg["References"] = ref
+    msg.set_content(body or "", charset="utf-8")
+    # set_content() clears Content-* headers, so Content-Language must be set after it.
     if header.get("lang"):
         msg["Content-Language"] = header["lang"]
     for k, v in extra.items():
         if v not in (None, ""):
             msg[k] = str(v)
-    msg.set_content(body or "", charset="utf-8")
     return msg
 
 

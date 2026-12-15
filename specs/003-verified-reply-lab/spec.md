@@ -857,6 +857,35 @@ stated, and missed-mail counts come only from hand-labelled messages.
 - **FR-070**: The measurement MUST report each decider's cost per decision (gate CPU time; model
   latency and tokens, with and without prefix-cache hits) and its run-to-run consistency.
 
+#### Data review, training data, and PII scrubbing (added 2026-12-15)
+
+- **FR-071**: A local, read-only viewer (`vrl corpus view`) MUST show each original corpus row
+  next to our conversion of it. It MUST bind to `127.0.0.1` only, serve GET requests only, open
+  stores read-only, call no model, and insert all email content as text, never as markup. It
+  MUST default to English mail.
+- **FR-072**: For a received email, the viewer MUST show the reply-training pair our tooling would
+  export, in Workshop 2's two-field JSONL format. The email is eligible only when the gate
+  routed it `drafting` and its owner replied. Excluded emails MUST show a stable exclusion
+  code. `vrl corpus pairs` MUST export the same pairs deterministically, with a manifest of
+  exclusion counts.
+- **FR-073**: For a received email, the viewer MUST generate rule-based synthetic variants:
+  lookalike sender, spoofed sender, automatic reply, bounce, list copy, forward with an embedded
+  instruction, and bank-detail change. Each MUST be marked synthetic, routed through the gate in
+  memory without writing to any store, compared with its expected route, and shown with a list
+  of what was changed from the original.
+- **FR-074**: PII detection, templating, fake replacement, and leakage checking MUST live in the
+  shared, domain-free library `packages/synthdata`, so any workshop can use it. The library MUST
+  run offline by default. Faker and Presidio MUST be optional extras that never download at
+  runtime. Presidio MUST be documented as English-only.
+- **FR-075**: Scrubbing MUST produce typed placeholders and consistent fake values for a whole
+  thread. The same entity MUST get the same placeholder and the same fake value throughout, and
+  a person's fake email MUST be derived from their fake name. Job titles and team names in
+  corpus name fields MUST NOT be treated as people.
+- **FR-076**: A scrubbed output MUST fail the leakage check when any protected original string
+  survives in it. Scrubbed exports MUST exclude failing pairs and count them by reason code.
+  Original values MUST NOT be written to exported files or manifests; they may appear only on
+  the local viewer page.
+
 ### Key Entities *(include if feature involves data)*
 
 - **Case**: One fictional email plus the company's facts about it (charge type, amount, currency,
@@ -969,6 +998,25 @@ stated, and missed-mail counts come only from hand-labelled messages.
 - **SC-026**: The live measurement reports measured tokens per message and a calibrated
   "send everything" versus "gate first" projection for the full corpus, with a 95% confidence
   interval.
+- **SC-027**: On the 1M tier, the viewer's row view responds in under 1 second. On a 2,000-row
+  sample, our `.eml` conversion keeps the body, date, Message-ID, and threading identical to
+  the original on every row.
+- **SC-028**: On a seeded sample of 300 received emails, every synthetic variant gets its
+  expected gate route.
+- **SC-029**: On a 500-pair English sample, a person's fake email never mismatches their fake
+  name. Every pair that fails the leakage check is reported with its reason code.
+
+**Measured (2026-12-15, reference desktop, 1M tier):**
+
+| Criterion | Result |
+|---|---|
+| SC-027, row view | 25-110 ms |
+| SC-027, conversion fidelity | Body, date, Message-ID, and threading identical on all 1,937 sampled rows with items. Attachments and calendar parts are not written into the `.eml`; they are kept in the gate facts. |
+| SC-028, variants | 2,100 of 2,100 variants routed as expected. A forward with an embedded instruction is still routed like a clean forward (usually `drafting`): FR-066 has no gate rule yet. |
+| SC-029, fake email linkage | 0 mismatches among 2,031 linked emails |
+| SC-029, leakage | 489 of 500 pairs pass; the 11 failures are all `PROTECTED_STRING_SURVIVED`, mostly false alarms |
+| Training-pair export (FR-072) | 712,808 pairs from 3,359,236 received items: 509,891 not routed `drafting`, 2,136,531 never replied to, and 6 whose reply was already in the conversation |
+| Scrubbing speed (FR-076) | About 1.1 s per pair (median), so a full scrubbed export was not run |
 
 ### Measured results (live, 2026-12-13)
 
@@ -1045,6 +1093,13 @@ unverified until a human labels the 818-message sample.
 
 ## Assumptions
 
+- **English-only validation (owner decision, 2026-12-15).** The owner can validate accuracy only
+  for English mail. From now on, test and verification data are filtered to `lang = en`, which
+  also avoids spending model tokens on unverifiable results. This covers labelling samples,
+  evaluations, live measurements, variant checks, PII samples, and training-pair exports. Results
+  recorded before this date include de/fr/it; only their English rows count as validated. Routing
+  itself stays language-independent (FR-065). The filter is a documented practice and is not yet
+  enforced in code. See the note in `docs/100-verified-reply-lab/README.md`.
 - The first slice covers one persona (Priya, support refunds) with fictional data; Daniel
   (finance) and Noah (travel) are later slices with their own policies and cases.
 - The scripted planner stands in for an AI model so runs are reproducible; it is not presented as

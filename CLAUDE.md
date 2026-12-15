@@ -45,6 +45,23 @@ Read `AGENTS.md` and `_agent/rules/repository-relative-paths.mdc` before editing
 - Local-only data is git-ignored (`.gitignore`): email workshop `data/` and `artifacts/`, AutoResearch `upstream/` and `runs/`, SLM `runs/`, Workshop 4 `artifacts/` and some `config/` files, `.env*`, `.venv/`.
 - Evidence discipline (curriculum): label claims Confirmed / Observed / Implementation-specific / Version-dependent / Inferred / Unverified / Contradicted, with source, access date, and version. Keep distinct: runtime LoRA support vs model-profile support vs NIM multi-LoRA vs Foundry native adapter deployment, and managed endpoint vs serverless pay-per-token.
 
+## Shared packages
+
+`packages/` holds shared, domain-free libraries that workshops consume as optional path
+dependencies (like Workshop 9 consumes Workshop 4). The first is `packages/synthdata`: PII
+detection (corpus dictionaries the caller passes, standard-library patterns, optional offline
+English-only Presidio), typed placeholders, deterministic Faker values, and Workshop 9's
+leakage gates (reason codes and counts only). Rules:
+
+- No dataset or workshop knowledge inside a package; the workshop adapter builds dictionaries
+  (for example `workshops/100-verified-reply-lab/verified_reply/intake/privacy.py`).
+- Offline by default: extras are imported lazily; models download at setup, never at runtime.
+- Consume with an optional extra plus `[tool.uv.sources] synthdata = { path =
+  "../../packages/synthdata", editable = true }`; the workshop's base install must still work.
+- Each package has its own `pyproject.toml`, `uv.lock`, README, and tests. From
+  `packages/synthdata`: `uv run --extra fake --extra presidio pytest -q` and
+  `uv run ruff check .`.
+
 ## Commands (run from the repository root unless noted)
 
 Python workshops use `uv`. Single test: `uv run pytest tests/test_file.py::test_name -q` from inside the workshop folder.

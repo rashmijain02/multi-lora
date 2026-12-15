@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verified Reply Lab - data viewer</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <strong>Verified Reply Lab &middot; data viewer</strong>
+    <span id="tierinfo" class="muted"></span>
+    <nav class="tabs">
+      <button id="tabA" class="tab active" type="button">Corpus &rarr; our conversion</button>
+      <button id="tabB" class="tab" type="button">Real corpus mail vs our synthetic overlay</button>
+    </nav>
+  </div>
+  <div id="controlsA" class="controls">
+    <button id="prevA" type="button" title="Previous matching row (Left arrow)">&larr; Prev</button>
+    <button id="nextA" type="button" title="Next matching row (Right arrow)">Next &rarr;</button>
+    <label>Row <input id="jumpA" type="number" min="0" step="1"></label>
+    <button id="goA" type="button">Go</button>
+    <label>Language <select id="fLang"></select></label>
+    <label>Owner <input id="fOwner" list="ownerList" placeholder="any owner" size="18"></label>
+    <datalist id="ownerList"></datalist>
+    <label>Route <select id="fRoute"></select></label>
+    <label>Org kind <select id="fOrg"></select></label>
+    <label>Subject <input id="fQ" placeholder="search text" size="14"></label>
+    <button id="applyA" type="button">Apply</button>
+    <button id="clearA" type="button">Clear</button>
+    <button id="toggleListA" type="button">Hide list</button>
+    <span id="statusA" class="status"></span>
+  </div>
+  <div id="controlsB" class="controls hidden">
+    <button id="prevB" type="button" title="Previous synthetic message (Left arrow)">&larr; Prev</button>
+    <button id="nextB" type="button" title="Next synthetic message (Right arrow)">Next &rarr;</button>
+    <label>Template <select id="bTemplate"></select></label>
+    <label>Scenario <select id="bScenario"></select></label>
+    <label>Owner <select id="bOwner"></select></label>
+    <label>Language <select id="bLang"></select></label>
+    <label>Expected route <select id="bExpected"></select></label>
+    <label>Neighbours <select id="bN"></select></label>
+    <button id="toggleListB" type="button">Hide list</button>
+    <span id="statusB" class="status"></span>
+  </div>
+</header>
+<main>
+  <section id="viewA">
+    <div id="listA" class="list"></div>
+    <div class="panes">
+      <div class="pane" id="leftA"><p class="muted">Loading...</p></div>
+      <div class="pane" id="rightA"></div>
+    </div>
+  </section>
+  <section id="viewB" class="hidden">
+    <div id="listB" class="list"></div>
+    <div id="statsB" class="stats"></div>
+    <div class="panes">
+      <div class="pane" id="leftB"></div>
+      <div class="pane" id="rightB"></div>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="legend">
+    <span class="badge corpus">corpus</span> Sinabis corpus (LLM-generated dataset, CC BY 4.0)
+    <span class="badge synthetic">synthetic</span> workshop overlay, AI-authored template, not human-reviewed
+    <span class="badge simulated">simulated</span> sender authentication is simulated (the corpus has no mail headers)
+    Routes:
+    <span class="badge route-quarantine">quarantine</span>
+    <span class="badge route-human">human</span>
+    <span class="badge route-hold">hold</span>
+    <span class="badge route-file">file</span>
+    <span class="badge route-summary">summary</span>
+    <span class="badge route-drafting">drafting</span>
+    <span class="badge route-sent">sent (not routed)</span>
+  </div>
+  <div id="attribution" class="muted"></div>
+  <div class="muted">Read-only, loopback only. Nothing here is sent anywhere; no model is called.</div>
+</footer>
+</body>
+</html>

@@ -16,6 +16,23 @@ The design and research basis are in [PROPOSAL.md](PROPOSAL.md); the architectur
 mapping is in [POLICY_COVERAGE.md](POLICY_COVERAGE.md). The Part A specification is in
 [specs/003-verified-reply-lab](../../specs/003-verified-reply-lab/spec.md).
 
+> **Note: English-only test and verification data (owner decision, 2026-12-15).** Accuracy
+> results are trusted only for English messages. The owner reviews them by eye and cannot judge
+> German, French, or Italian, so non-English results cannot be validated. Running model
+> measurements on non-English mail also spends tokens on results nobody can check.
+>
+> - **Recorded results are not yet English-only.** The figures recorded so far (mini mailbox
+>   534 messages in 4 languages, overlay rotating en/de/fr/it, live vLLM runs, 1M training-pair
+>   counts) were produced before this decision and include all four languages. Read their
+>   English rows as the validated ones.
+> - **Future runs filter to English.** Labelling samples, evaluations, live measurements,
+>   variant checks, PII scrubbing samples, and training-pair exports should use only `lang = en`.
+>   The code still supports all four languages; the filter is not enforced in code yet. Until
+>   it is, use the viewer's Language filter and select `en`.
+> - **Keep the multilingual routing behaviour.** The gate still routes every language;
+>   FR-065 (routing by sender and markers in any language) stays a requirement. Only
+>   accuracy claims and test data are restricted.
+
 ## Where it fits
 
 | Earlier stream | What it established | What this lab adds |
@@ -232,3 +249,96 @@ bodies) and verifies the chain.
    `vr_get_case`, `vr_submit_plan`, and `vr_render_verified` (see [DESIGN.md](DESIGN.md#hermes-integration)).
 3. Read-only verification receipts in the [Persona Portal](../080-persona-portal/README.md)
    Workbench, next to the existing drafts.
+
+## Viewing the data side by side
+
+`vrl corpus view` opens a local, read-only web page for judging our data by eye. Start from the
+repository root:
+
+```powershell
+Set-Location workshops/100-verified-reply-lab
+uv run vrl corpus view --tier 1m
+```
+
+The page is at `http://127.0.0.1:8797/`. It listens on loopback only, serves GET requests only,
+calls no model, and opens the gate store read-only. Options: `--tier 10k|1m` (default `1m` when
+fetched, otherwise `10k`; the mini fixtures have no Parquet originals), `--port` (the command
+stops and names the process if the port is in use), `--rebuild-index`, and `--no-browser`.
+
+- **Corpus → our conversion**: the left pane shows each original Parquet row with every column
+  and its raw value. The right pane shows each mailbox item made from that row: the `.eml` text
+  that `vrl mailbox export` writes, the gate facts (authentication is labelled simulated), and
+  the gate decision. A field-by-field table and an optional body line diff show where they
+  differ. Rows that produced no item say why: a duplicate copy, a name-only sender, or a
+  recipient with no mailbox or outside their active window.
+- **Real corpus mail vs our synthetic overlay**: each of the 240 overlay messages appears with
+  its template, scenario, expected route, the gate's actual route, and a PASS/FAIL badge. Next to
+  it are up to 10 real messages from the same owner's inbox, nearest in time, with side-by-side
+  statistics.
+
+On first use the command builds a cache at `artifacts/viewer/<tier>/index.sqlite3`. It holds
+each row's file, row group, and offset, and the mailbox items for each row. The item keys come
+from `mailboxes.mailbox_items` itself and are checked against the gate store. The 1M build took
+about 2 minutes (1.07 GB) on the reference host. The build resumes per Parquet file and is
+reused until the corpus, the mailboxes, or the gate store changes.
+
+The right pane of the first tab has three modes. **Our .eml** shows the conversion described
+above. **Training example** shows the reply-training pair our tooling builds from the received
+email. It uses Workshop 2's two-field JSONL format and is produced only when the gate routed the
+email `drafting` and its owner replied. **Synthetic variants** shows seven rule-based attack and
+noise variants of the email (lookalike or spoofed sender, automatic reply, bounce, list copy,
+forward with an embedded instruction, and a bank-detail change). Each variant is routed through
+the gate in memory, so nothing is stored, and is compared with its expected route. To export
+every pair, run this from `workshops/100-verified-reply-lab`:
+
+```powershell
+uv run vrl corpus pairs --tier 1m
+```
+
+The command writes `artifacts/training/<tier>/reply-pairs.jsonl` and a manifest with the
+exclusion counts.
+
+### Scrubbing personal data (PII)
+
+A fourth mode, **Scrubbed (PII)**, shows the received email (or its training pair) with personal
+data replaced, in two versions side by side:
+
+- **Templated**: typed placeholders such as `{PERSON_1}`, `{EMAIL_1}`, `{PHONE_1}`, `{IBAN_1}`.
+- **Fake values**: consistent, realistic fake values from Faker. The same input always gives the
+  same output, and a person's fake email is built from their fake name.
+
+Below them are an entity table (original, placeholder, fake value, detector) and a leakage
+check. The check fails if any original name, address, phone number, ID, or host survives in
+either version. Originals appear only on this local page, never in exported files. To export
+scrubbed pairs, add `--scrub placeholders` or `--scrub fake` to `vrl corpus pairs`. Pairs that
+fail the leakage check are counted in the manifest and left out.
+
+The logic lives in the shared library [`packages/synthdata`](../../packages/synthdata/README.md);
+`verified_reply/intake/privacy.py` only supplies this corpus's people and organizations. The
+library has three detectors, applied in priority order:
+
+1. A dictionary of the corpus's own people, addresses, and organizations. Job titles and team
+   names that the corpus puts in name fields (for example "Project Controls Lead") are left
+   out, so ordinary words are not scrubbed.
+2. Pattern detectors for email, URL, phone, IBAN, BIC, VAT and register IDs, addresses, and
+   numbered IDs.
+3. Presidio with spaCy's English model, for PERSON and LOCATION only.
+
+The extra is optional. Install it once from `workshops/100-verified-reply-lab`:
+
+```powershell
+uv sync --extra corpus --extra privacy
+uv run --extra corpus --extra privacy vrl corpus view --tier 1m
+```
+
+Everything runs offline. The spaCy model is downloaded once at install time, and nothing
+downloads or calls a service at runtime.
+
+**Limitations**
+
+- Presidio covers English only. In other languages only the dictionary and patterns apply, so
+  unknown names can be missed.
+- Scrubbing takes about 1 second per pair. A full English export (about 390,000 pairs) is
+  projected at about 139 hours and has not been run.
+- On a 500-pair English sample, 489 pairs passed the leakage check and 11 failed. The failures
+  inspected were mostly false alarms, such as "Block C" tagged as a location.
